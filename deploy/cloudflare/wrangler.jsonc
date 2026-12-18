@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Replace every "replace-me" value before deploying: see README.md in this folder.
+  // The Worker refuses to start the API while a replace-me URL or R2 endpoint is still set.
+  "name": "demarly",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "PUBLIC_API_URL": "https://demarly.replace-me.workers.dev",
+    "PUBLIC_WEB_URL": "https://demarly.replace-me.workers.dev",
+    "MCP_ORIGINS": "https://demarly.replace-me.workers.dev,https://claude.ai,https://chatgpt.com",
+    "STORAGE_BACKEND": "r2",
+    "R2_BUCKET": "replace-me-demarly-blobs",
+    "R2_ENDPOINT_URL": "https://replace-me-account-id.r2.cloudflarestorage.com"
+  },
+  "containers": [
+    {
+      "class_name": "ApiContainer",
+      "image": "./api.Dockerfile",
+      "image_build_context": "../..",
+      "image_vars": { "API_CONTAINER_REVISION": "2" },
+      "instance_type": "basic",
+      "max_instances": 1
+    },
+    {
+      "class_name": "WebContainer",
+      "image": "./web.Dockerfile",
+      "image_build_context": "../..",
+      "instance_type": "basic",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "API", "class_name": "ApiContainer" },
+      { "name": "WEB", "class_name": "WebContainer" }
+    ]
+  },
+  "exports": {
+    "ApiContainer": { "type": "durable-object", "storage": "sqlite" },
+    "WebContainer": { "type": "durable-object", "storage": "sqlite" }
+  }
+}

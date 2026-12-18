@@ -1,0 +1,2 @@
+# AWS S3 client used by the optional R2 backend in the hosted API image.
+minio==7.2.20

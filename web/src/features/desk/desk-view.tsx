@@ -1,0 +1,168 @@
+"use client";
+// /desk: threads rail, the open thread, and Needs you. Wide screens show all three; narrower ones
+// move the rail and Needs you into sheets.
+import { Menu } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { useNeedsYouCount } from "@/components/shell/needs-you";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAgents } from "@/features/agents/hooks";
+import { errorText } from "@/features/handoffs/load-error";
+import { SURFACES } from "@/lib/brand";
+
+import { deskApi } from "./api";
+import { Composer } from "./composer";
+import { refreshDesk, useDeskEvents, useIsMedium, useIsWide, useNeedsYouList, useThreads } from "./hooks";
+import { NeedsYouPanel } from "./needs-you-panel";
+import { EmptyDesk, ThreadPane } from "./thread-view";
+import { ThreadsRail, threadHref } from "./threads-rail";
+
+export const NEEDS_YOU_HREF = "/desk?needs=1";
+
+/** Keeps the shell's top-bar count current. Mount it once on any page that should drive it. */
+export function NeedsYouSync() {
+  const { data } = useNeedsYouList();
+  useDeskEvents();
+  useNeedsYouCount(data ? data.counts.total : null, NEEDS_YOU_HREF);
+  return null;
+}
+
+function NewThreadPane({ actions }: { actions?: React.ReactNode }) {
+  const router = useRouter();
+  const agents = useAgents();
+  return (
+    <>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule px-4 py-3 md:px-6">
+        <h1 className="min-w-0 flex-1 truncate font-display text-section">New thread</h1>
+        {actions}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-12 md:px-6">
+        <EmptyDesk />
+      </div>
+      <Composer
+        agents={agents.data}
+        agentsError={!!agents.error && !agents.data}
+        openHandoff={null}
+        block={null}
+        autoFocus
+        onSend={async (text) => {
+          try {
+            const thread = await deskApi.createThread("");
+            await deskApi.post(thread.id, text);
+            await refreshDesk();
+            router.replace(threadHref(thread.id));
+          } catch (err) {
+            throw new Error(errorText(err, "Could not start the thread."));
+          }
+        }}
+      />
+    </>
+  );
+}
+
+export function DeskView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const threadId = params.get("thread");
+  const wantsNew = params.get("new") === "1";
+  const needsParam = params.get("needs") === "1";
+
+  const threads = useThreads("false");
+  const needs = useNeedsYouList();
+  // Live refresh and the top-bar count come from <NeedsYouSync />, mounted once in the app layout.
+
+  const wide = useIsWide();
+  const medium = useIsMedium();
+  const [railOpen, setRailOpen] = useState(false);
+
+  // With nothing chosen, open the most recent thread. "New thread" asks for a blank one with ?new=1.
+  const latest = threads.data?.[0]?.id ?? null;
+  useEffect(() => {
+    if (!threadId && !wantsNew && latest) router.replace(threadHref(latest));
+  }, [threadId, wantsNew, latest, router]);
+
+  const total = needs.data?.counts.total ?? 0;
+  const needsPanel = (
+    <NeedsYouPanel data={needs.data} error={needs.error} isLoading={needs.isLoading} onRetry={() => void needs.mutate()} />
+  );
+
+  const actions = (
+    <>
+      {!medium ? (
+        <Button variant="secondary" size="sm" onClick={() => setRailOpen(true)}>
+          <Menu aria-hidden="true" /> Threads
+        </Button>
+      ) : null}
+      {!wide ? (
+        <Button variant="secondary" size="sm" render={<Link href={threadId ? `/desk?thread=${threadId}&needs=1` : NEEDS_YOU_HREF} scroll={false} />} nativeButton={false}>
+          Needs you
+          {total > 0 ? <Badge variant="attention">{total}</Badge> : null}
+        </Button>
+      ) : null}
+    </>
+  );
+
+  const closeNeeds = () => {
+    const next = new URLSearchParams(params.toString());
+    next.delete("needs");
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  const waiting = !threadId && !wantsNew && (threads.isLoading || !!latest);
+
+  return (
+    <div className="flex h-full min-h-[32rem] w-full">
+      {medium ? (
+        <aside aria-label="Threads" className="w-60 shrink-0 border-r border-rule bg-surface-muted/60">
+          <ThreadsRail selectedId={threadId} />
+        </aside>
+      ) : (
+        <Sheet open={railOpen} onOpenChange={setRailOpen}>
+          <SheetContent side="left" className="w-[min(20rem,90vw)] bg-surface-muted">
+            <SheetHeader className="sr-only">
+              <SheetTitle>Threads</SheetTitle>
+              <SheetDescription>Switch between desk threads.</SheetDescription>
+            </SheetHeader>
+            <ThreadsRail selectedId={threadId} onNavigate={() => setRailOpen(false)} />
+          </SheetContent>
+        </Sheet>
+      )}
+
+      <section aria-label={SURFACES.desk} className="flex min-w-0 flex-1 flex-col">
+        {threadId ? (
+          <ThreadPane threadId={threadId} actions={actions} />
+        ) : waiting ? (
+          <div className="flex flex-1 flex-col gap-4 p-6" aria-busy="true">
+            <Skeleton className="h-5 w-1/3" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : (
+          <NewThreadPane actions={actions} />
+        )}
+      </section>
+
+      {wide ? (
+        <aside aria-label="Needs you" className="w-76 shrink-0 border-l border-rule bg-surface-muted/60">
+          {needsPanel}
+        </aside>
+      ) : (
+        <Sheet open={needsParam} onOpenChange={(o) => !o && closeNeeds()}>
+          <SheetContent side="right" className="w-[min(26rem,100%)]">
+            <SheetHeader className="sr-only">
+              <SheetTitle>Needs you</SheetTitle>
+              <SheetDescription>Approvals, questions and failed handoffs.</SheetDescription>
+            </SheetHeader>
+            {needsPanel}
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
+  );
+}

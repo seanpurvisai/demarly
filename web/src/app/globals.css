@@ -1,0 +1,527 @@
+/*
+ * Demarly v2 design tokens (redesign, 2026-12, docs/build/REDESIGN.md).
+ *
+ * Layer 1  --pr-ink-*   The Pattern Room palette, verbatim from the brand kit
+ *                       (pattern-room/identity/tokens.json v1.1.0). Reference only.
+ * Layer 2  semantic     --background, --surface, --foreground, --primary ... Two themes:
+ *                       dark (the default, on :root and [data-theme="dark"]) and light
+ *                       ([data-theme="light"]). Primitives use only these, through Tailwind.
+ * Layer 3  --aui-*      The affectUI token bridge, so components lifted from affectUI
+ *                       (segmented-control, tool-call-card ...) render in our colours.
+ *
+ * The theme is the data-theme attribute on <html>, set before first paint by the inline
+ * script in src/components/theme/theme-script.ts. Any element may carry data-theme to
+ * render a subtree in the other theme (the kitchen sink does this).
+ *
+ * Contrast (WCAG 2.x, sRGB relative luminance) for every pair is in docs/build/DEV-web.md and
+ * on /dev/ui. Text pairs are 4.5:1 or more; control borders, focus ring and fills 3:1 or more.
+ * Translucent tokens (hover, selected, *-soft) were checked composited on the grounds they sit on.
+ */
+@import "tailwindcss";
+
+/* `dark:` follows the nearest theme root only roughly (any dark ancestor). For logos and
+   other theme-only content use the `dark-only` / `light-only` utilities, which inherit
+   from the nearest [data-theme] exactly. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
+/* ---------- Layer 1: brand palette (verbatim, reference only) ---------- */
+:root {
+  --pr-ink-flax: #f5edde;
+  --pr-ink-ink: #30201e;
+  --pr-ink-lime: #586222;
+  --pr-ink-sheet: #fff9f0;
+  --pr-ink-unbleached: #e8dbca;
+  --pr-ink-clay: #5c4841;
+  --pr-ink-warp: #c9b8a6;
+  --pr-ink-thread: #877263;
+  --pr-ink-lacquer: #49521b;
+  --pr-ink-seal: #394213;
+  --pr-ink-ochre: #715109;
+  --pr-ink-pale-ochre: #ebc875;
+  --pr-ink-charcoal: #392a27;
+  --pr-ink-umber: #493632;
+  --pr-ink-linen: #d6c3b3;
+  --pr-ink-dark-rule: #6a554e;
+  --pr-ink-dark-thread: #b5a095;
+  --pr-ink-lime-thread: #b9c77a;
+  --pr-ink-pale-hover: #c9d594;
+  --pr-ink-pale-pressed: #d8e0ad;
+
+  /* Theme-independent scales */
+  --font-mono-stack:
+    ui-monospace, "Cascadia Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1); /* the one easing (affectUI's) */
+  --duration-fast: 120ms; /* colour and opacity feedback */
+  --duration-base: 180ms; /* popovers, menus, small moves */
+  --duration-slow: 280ms; /* dialogs, sheets, layout glides */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+}
+
+/* ---------- Layer 2: dark (default) ----------
+   Neutrals are the brand ink (#30201E, hue ~7deg) taken down to a warm near-black. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --theme-dark-display: contents;
+  --theme-light-display: none;
+
+  --sunken: #100c0b; /* app frame and rail, wells */
+  --background: #161211; /* main canvas */
+  --surface: #1e1918; /* cards, panels, inputs */
+  --raised: #272120; /* a step above surface: card on card, segmented thumb */
+  --overlay: #2a2321; /* menus, popovers, dialogs, toasts */
+  --surface-muted: #1a1514; /* code, table head, tracks, disabled fills */
+  --hover: rgb(245 237 222 / 0.06); /* flax wash; composited on surface #2b2624 */
+  --selected: rgb(185 199 122 / 0.12); /* lime wash; on surface #312e24 */
+
+  --rule: #2f2826; /* quiet border: cards, separators */
+  --rule-strong: #433936; /* stronger edge: overlays, secondary buttons, hover edges */
+  --control: #82716a; /* input, checkbox and switch outlines: 3.42:1 on overlay, 4.04 on ground */
+
+  --foreground: #f5edde; /* flax: 16.1 on ground, 13.7 on overlay */
+  --muted-foreground: #b8a99e; /* 8.2 ground, 6.0 on hovered overlay */
+  --subtle-foreground: #a6978c; /* placeholders, meta: 6.6 ground, 4.6 on hovered overlay */
+
+  --accent: #b9c77a; /* lime thread: text and marks. 10.3 ground, 7.8 selected */
+  --accent-soft: rgb(185 199 122 / 0.14);
+  --primary: #b9c77a; /* one solid action per view */
+  --primary-hover: #c9d594;
+  --primary-pressed: #d8e0ad;
+  --primary-foreground: #1d1714; /* 9.8 on primary, 12.9 on pressed */
+  --ring: #b9c77a; /* focus: 10.3 ground, 8.7 overlay */
+
+  --danger: #f0a090; /* 9.0 ground, 6.4 on its soft fill */
+  --danger-hover: #f5b9ab;
+  --danger-pressed: #f8cdc3;
+  --danger-foreground: #1d1714;
+  --danger-soft: rgb(240 160 144 / 0.14);
+  --attention: #ebc875; /* pale ochre: 11.7 ground */
+  --attention-soft: rgb(235 200 117 / 0.14);
+  --success: #8dd0a4; /* 10.6 ground */
+  --success-soft: rgb(141 208 164 / 0.14);
+  --info: #9cc2f0; /* 10.0 ground */
+  --info-soft: rgb(156 194 240 / 0.14);
+
+  --tooltip: #3b3330;
+  --tooltip-foreground: #f5edde;
+  --scrim: rgb(8 6 5 / 0.62);
+
+  /* Elevation. Edges come from borders; shadows only lift. */
+  --elev-xs: 0 1px 1px rgb(0 0 0 / 0.28);
+  --elev-sm: inset 0 1px 0 rgb(255 245 235 / 0.035), 0 1px 2px rgb(0 0 0 / 0.32);
+  --elev-md: inset 0 1px 0 rgb(255 245 235 / 0.04), 0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --elev-lg: inset 0 1px 0 rgb(255 245 235 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 4px 8px -4px rgb(0 0 0 / 0.35);
+  --elev-xl: inset 0 1px 0 rgb(255 245 235 / 0.05), 0 24px 64px -12px rgb(0 0 0 / 0.7), 0 8px 16px -8px rgb(0 0 0 / 0.4);
+}
+
+/* ---------- Layer 2: light ---------- */
+[data-theme="light"] {
+  color-scheme: light;
+  --theme-dark-display: none;
+  --theme-light-display: contents;
+
+  --sunken: #efe8dd;
+  --background: #f8f4ed;
+  --surface: #fffdf9;
+  --raised: #ffffff;
+  --overlay: #fffefb;
+  --surface-muted: #f2ece2;
+  --hover: rgb(48 32 30 / 0.05); /* ink wash; on surface #f5f2ee */
+  --selected: rgb(88 98 34 / 0.1); /* lime ink wash; on surface #eeeee3 */
+
+  --rule: #e6ddd0;
+  --rule-strong: #d3c6b5;
+  --control: #958072; /* 3.39 on ground, 3.70 on surface */
+
+  --foreground: #30201e; /* ink: 14.0 ground, 15.2 surface */
+  --muted-foreground: #5c4841; /* clay: 7.7 ground */
+  --subtle-foreground: #74615a; /* 5.2 ground, 4.7 on hovered ground */
+
+  --accent: #586222; /* lime ink: 5.9 ground, 5.3 selected */
+  --accent-soft: rgb(88 98 34 / 0.1);
+  --primary: #586222;
+  --primary-hover: #49521b;
+  --primary-pressed: #394213;
+  --primary-foreground: #fffbf3; /* 6.4 on primary */
+  --ring: #586222;
+
+  --danger: #a3311f;
+  --danger-hover: #86271a;
+  --danger-pressed: #6c1d12;
+  --danger-foreground: #fffbf3;
+  --danger-soft: rgb(163 49 31 / 0.1);
+  --attention: #7a5708;
+  --attention-soft: rgb(122 87 8 / 0.1);
+  --success: #2f6b3f;
+  --success-soft: rgb(47 107 63 / 0.1);
+  --info: #2c5d94;
+  --info-soft: rgb(44 93 148 / 0.1);
+
+  --tooltip: #30201e;
+  --tooltip-foreground: #f5edde;
+  --scrim: rgb(48 32 30 / 0.4);
+
+  --elev-xs: 0 1px 1px rgb(48 32 30 / 0.05);
+  --elev-sm: 0 1px 2px rgb(48 32 30 / 0.06), 0 1px 1px -1px rgb(48 32 30 / 0.06);
+  --elev-md: 0 4px 12px -2px rgb(48 32 30 / 0.09), 0 2px 4px -2px rgb(48 32 30 / 0.06);
+  --elev-lg: 0 12px 32px -8px rgb(48 32 30 / 0.16), 0 4px 8px -4px rgb(48 32 30 / 0.08);
+  --elev-xl: 0 24px 64px -12px rgb(48 32 30 / 0.24), 0 8px 16px -8px rgb(48 32 30 / 0.1);
+}
+
+/* ---------- Layer 3: affectUI bridge (both themes follow the semantic tokens) ---------- */
+:root,
+[data-theme] {
+  --aui-font: var(--font-instrument-sans), "Instrument Sans", "Segoe UI", Arial, sans-serif;
+  --aui-font-mono: var(--font-mono-stack);
+  --aui-radius: 6px;
+  --aui-radius-sm: 4px;
+  --aui-radius-lg: 10px;
+  --aui-ink: var(--foreground);
+  --aui-muted: var(--muted-foreground);
+  --aui-placeholder: var(--subtle-foreground);
+  --aui-surface: var(--surface);
+  --aui-subtle: var(--surface-muted);
+  --aui-overlay: var(--overlay);
+  --aui-code: var(--surface-muted);
+  --aui-border: var(--rule);
+  --aui-border-strong: var(--rule-strong);
+  --aui-primary: var(--primary);
+  --aui-on-primary: var(--primary-foreground);
+  --aui-focus: var(--ring);
+  --aui-danger: var(--danger);
+  --aui-danger-soft: var(--danger-soft);
+  --aui-warning: var(--attention);
+  --aui-warning-soft: var(--attention-soft);
+  --aui-success: var(--success);
+  --aui-success-soft: var(--success-soft);
+  --aui-info: var(--accent);
+  --aui-info-soft: var(--accent-soft);
+  /* Palette: "running" is the lime thread in Demarly, not blue. */
+  --aui-blue: var(--accent);
+  --aui-green: var(--success);
+  --aui-amber: var(--attention);
+  --aui-orange: var(--attention);
+  --aui-red: var(--danger);
+  --aui-purple: var(--info);
+  --aui-cyan: var(--info);
+  --aui-shadow-card: 0 0 0 1px var(--rule), var(--elev-sm);
+  --aui-shadow-popover: 0 0 0 1px var(--rule-strong), var(--elev-lg);
+  --aui-ease: var(--ease);
+}
+
+/* ---------- Tailwind theme bridge ---------- */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-sunken: var(--sunken);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
+  --color-surface-muted: var(--surface-muted);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-control: var(--control);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-pressed: var(--primary-pressed);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-pressed: var(--danger-pressed);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft: var(--danger-soft);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-tooltip: var(--tooltip);
+  --color-tooltip-foreground: var(--tooltip-foreground);
+  --color-scrim: var(--scrim);
+
+  /* Fonts. next/font/local sets --font-young-serif and --font-instrument-sans on <html>.
+     `font-display` is the display STYLE (Instrument Sans semibold, tight). Young Serif is
+     `font-brand`: the wordmark and, optionally, the page title. */
+  --font-*: initial;
+  --font-sans: var(--font-instrument-sans), "Instrument Sans", "Segoe UI", Arial, sans-serif;
+  --font-display: var(--font-instrument-sans), "Instrument Sans", "Segoe UI", Arial, sans-serif;
+  --font-brand: var(--font-young-serif), "Young Serif", Georgia, serif;
+  --font-mono: var(--font-mono-stack);
+
+  /* Software type scale. 12px is the floor. */
+  --text-caption: 0.75rem; /* 12 */
+  --text-caption--line-height: 1rem;
+  --text-small: 0.8125rem; /* 13: controls, rows, most UI text */
+  --text-small--line-height: 1.25rem;
+  --text-body: 0.9375rem; /* 15: reading text, descriptions, transcripts */
+  --text-body--line-height: 1.5rem;
+  --text-section: 1rem; /* 16 semibold: panel, dialog and section titles */
+  --text-section--line-height: 1.5rem;
+  --text-title: 1.5rem; /* 24: page title */
+  --text-title--line-height: 2rem;
+  --text-display: clamp(1.75rem, 3vw, 2.5rem);
+  --text-display--line-height: 1.1;
+
+  /* Radii: controls 6, cards 10, dialogs 16. */
+  --radius-*: initial;
+  --radius-xs: 4px; /* chips, keys, badges */
+  --radius-sm: 6px; /* buttons, inputs, menu items */
+  --radius-md: 8px; /* nav items, larger controls */
+  --radius-lg: 10px; /* cards, panels, menus, popovers */
+  --radius-xl: 12px; /* large cards, the main canvas */
+  --radius-2xl: 16px; /* dialogs, sheets */
+  --radius-3xl: 20px;
+
+  /* Shadows (theme-aware through the variables above). */
+  --shadow-*: initial;
+  --shadow-xs: var(--elev-xs);
+  --shadow-sm: var(--elev-sm);
+  --shadow-md: var(--elev-md);
+  --shadow-lg: var(--elev-lg);
+  --shadow-xl: var(--elev-xl);
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
+
+  --ease-out: var(--ease);
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --tracking-display: -0.015em;
+  --tracking-brand: -0.02em;
+
+}
+
+/* ---------- Base ---------- */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--rule);
+  }
+
+  html {
+    background: var(--sunken);
+    color: var(--foreground);
+    /* No faux bold or faux italic: Young Serif has one weight and neither family has italics. */
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  /* Any element that carries data-theme paints its own ground and text, so a themed
+     subtree (kitchen sink previews) reads correctly. */
+  [data-theme]:not(html) {
+    color: var(--foreground);
+  }
+
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: var(--tracking-display);
+    text-wrap: balance;
+  }
+
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 600;
+  }
+
+  /* The display style: Instrument Sans semibold, tight. Utilities such as font-normal still win. */
+  .font-display {
+    font-weight: 600;
+    letter-spacing: var(--tracking-display);
+  }
+
+  /* Young Serif is 400 only. Any element set in it stays 400, whatever utility is applied. */
+  .font-brand {
+    font-weight: 400 !important;
+    letter-spacing: var(--tracking-brand);
+  }
+
+  em,
+  i {
+    font-style: normal;
+    font-weight: 600;
+  }
+
+  a {
+    color: inherit;
+    text-underline-offset: 0.2em;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: 0.875em;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    color: var(--foreground);
+  }
+
+  :focus-visible {
+    outline: var(--focus-width) solid var(--ring);
+    outline-offset: var(--focus-offset);
+  }
+
+  /* Slim scrollbars that follow the theme (color-scheme handles the rest). */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule-strong) transparent;
+  }
+
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline-color: Highlight;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* ---------- Utilities ---------- */
+@utility tabular {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* Theme-only content (logos, art). Inherits from the nearest [data-theme], so it is exact even
+   in nested themed regions. The element itself takes `display: contents` when shown. */
+@utility dark-only {
+  display: var(--theme-dark-display);
+}
+@utility light-only {
+  display: var(--theme-light-display);
+}
+
+/* Selected mark: a 2px lime bar on the left edge, inset from the ends, painted as a background
+   layer so it never shifts layout. Kept from v1 for rows and rails. */
+@utility selected-bar {
+  background-image: linear-gradient(var(--primary), var(--primary));
+  background-size: 2px calc(100% - 12px);
+  background-repeat: no-repeat;
+  background-position: left center;
+}
+
+/* Hairline-plus-lift for cards (the affectUI clean card). */
+@utility elevation-card {
+  box-shadow: var(--elev-sm);
+}
+@utility elevation-popover {
+  box-shadow: var(--elev-lg);
+}
+@utility elevation-dialog {
+  box-shadow: var(--elev-xl);
+}
+
+/* Pressed micro-motion for buttons and chips. */
+@utility press {
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease);
+  &:active:not(:disabled):not([data-disabled]):not([aria-busy="true"]) {
+    transform: scale(0.97);
+  }
+}
+
+/* "Working" dots: three dots breathing in turn. Reduced motion stops them; the word carries it. */
+@keyframes working-pulse {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+
+@utility working-dot {
+  opacity: 0.28;
+  animation: working-pulse 1.2s var(--ease) infinite;
+}
+
+/* Skeleton: one soft light sweep (affectUI shimmer), slow. */
+@keyframes skeleton-sweep {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@utility skeleton-pulse {
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in srgb, var(--foreground) 6%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-sweep 1.8s linear infinite;
+}
+
+/* Enter motion for popups (Base UI data-starting-style / data-ending-style). */
+@utility popup-motion {
+  transform-origin: var(--transform-origin, center);
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease);
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* Toasts rise in from below (reduced motion: they simply appear). */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@utility toast-enter {
+  animation: toast-in var(--duration-slow) var(--ease) both;
+}

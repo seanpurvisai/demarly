@@ -1,0 +1,4 @@
+dist/
+.test-tmp/
+node_modules/
+.npm-cache/

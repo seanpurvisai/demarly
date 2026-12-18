@@ -1,0 +1,23 @@
+**
+!deploy/
+!deploy/cloudflare/
+!deploy/cloudflare/next.config.ts
+!web/
+!web/**
+web/node_modules/
+web/.next*/
+web/.env*
+web/**/.env*
+web/.git/
+web/coverage/
+web/out/
+web/**/next-env.d.ts
+web/**/*.tsbuildinfo
+# Never send local secrets or runtime data to the build.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/data/
+**/.wrangler/
+**/node_modules/

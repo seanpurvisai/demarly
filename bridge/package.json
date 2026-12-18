@@ -1,0 +1,21 @@
+{
+  "name": "demarly-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "demarly-bridge": "./dist/cli.js" },
+  "files": ["dist"],
+  "scripts": {
+    "start": "node src/cli.ts",
+    "prepare": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "dependencies": { "ws": "^8.18.3" },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.9.3"
+  }
+}

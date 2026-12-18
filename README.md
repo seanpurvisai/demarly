@@ -1,0 +1,330 @@
+<p align="center">
+  <img src="docs/images/homepage.png" alt="Demarly ? One orchestration desk for your agent workforce" width="100%">
+</p>
+
+**Demarly is a free, self-hosted workspace for the agents you already use.** Give a task to a Dot in ChatGPT, Duet on Claude, a Grok Bot, or Hermes on your own server. They can share knowledge and connected apps, and you review proposed writes before they go through.
+
+Run Demarly on your computer or server. Your workspace lives in your own Postgres database.
+
+<p>
+  <a href="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-586222">
+</p>
+
+![The Desk: one request fanned out to two agents, each replying in the same thread](docs/images/desk.png)
+
+## What it does
+
+- **One desk for every agent.** Ask in plain language. Demarly sends the request to the agent that fits,
+  or to several at once with `@mentions`, and their results come back to the same thread. `/status`,
+  `/agents` and `/ask` work from the composer.
+- **An agent map.** See every agent you have connected, where it runs (its own cloud, your server or a
+  machine Demarly manages), and what it is working on now.
+- **Shared connectors.** Connect Gmail, Slack, HubSpot, Linear and the rest of the
+  [Composio](https://composio.dev) catalogue once, then choose which agents may use which apps. Reads go
+  straight through. Every write waits for your approval.
+- **A shared knowledge base.** Pages with `[[wiki links]]`, a graph view, uploads (PDF, Word, Markdown,
+  text, CSV), structured records, a change log and a retrieval test. Agents read it and propose edits;
+  you accept or reject the proposals.
+- **Needs you.** Approvals, questions from agents and failed tasks collect in one panel on the Desk.
+  Approvals are also listed under Connectors.
+- **Managed agents (optional).** Start an agent on a cloud VM that Demarly provisions for it, pick its
+  model, give it routines on a schedule, and watch its screen live.
+- **One MCP endpoint.** Each agent gets its own link, `/mcp/l/{link}`, over Streamable HTTP with OAuth 2.1.
+  Through it the agent reads knowledge, calls connectors, picks up handoffs and hands work to other agents.
+
+| | |
+|---|---|
+| ![Agent map with sixteen agents grouped by where they run](docs/images/agent-map.png) | ![A managed agent running with its live computer view](docs/images/agent-computer.png) |
+| The agent map | A managed agent and its live computer view |
+| ![Connected apps in the connector library](docs/images/connectors.png) | ![Seven connector writes waiting for approval](docs/images/approvals.png) |
+| Connectors | Approvals waiting for you |
+| ![Knowledge graph with one page selected](docs/images/knowledge-graph.png) | ![A knowledge page with linked pages](docs/images/knowledge-page.png) |
+| The knowledge graph | A knowledge page |
+
+<details>
+<summary>Dark theme</summary>
+
+![The Desk in the dark theme](docs/images/desk-dark.png)
+
+</details>
+
+## Supported agents
+
+Demarly does not run your agents' reasoning. Each agent keeps working where it already lives and talks to
+Demarly through its MCP link. How quickly an agent picks up new work depends on what its platform allows.
+
+| Agent | How it connects | How it picks up work | Status |
+|---|---|---|---|
+| OpenAI Dot (ChatGPT) | MCP connector in ChatGPT, OAuth sign-in | Woken through an MCP event subscription when its inbox changes; otherwise checks when you ask | Beta |
+| Claude Duet (claude.ai) | Custom connector in Claude, OAuth sign-in | Checks its inbox when you ask it, or while it works a Demarly task. It cannot be woken from outside | Beta |
+| Grok Bot | MCP connector in the Grok app | An inbox routine every 10 minutes, plus a webhook wake when the Bot exposes one | Beta |
+| Muse | MCP connector | Checks when you ask; an optional browser doorbell can nudge it | Experimental |
+| Hermes on your VPS | Demarly VPS connector next to Hermes, calling the Hermes Runs API | Starts at once, with live progress and a stop button | Beta |
+| Other agent on your VPS | Demarly VPS connector, MCP over stdio | Mailbox with a local wake URL | Beta |
+| Managed agent | A cloud VM Demarly provisions, with a model through OpenRouter | Starts at once, with a live computer view | Beta; needs your own Boat and OpenRouter accounts |
+
+The VPS connector is a small Go service that keeps an outbound WebSocket to Demarly, so your server needs
+no open inbound port. See [docs/guides/HERMES-VPS.md](docs/guides/HERMES-VPS.md).
+
+## Quick start
+
+You can run the whole stack in Docker, or run the API and web app on your machine for development.
+
+### Option 1: Docker only
+
+Requires Docker with Compose v2.23 or newer, and `uv` to generate the owner password hash.
+
+```sh
+git clone https://github.com/seanpurvisai/demarly.git
+cd demarly
+cp .env.example .env
+```
+
+Fill in three values in `.env`:
+
+```sh
+# Owner sign-in: prompts for a password and prints a hash. Paste it in single quotes.
+uv run --project api python -m demarly.scripts.hash_password
+# Key that encrypts stored credentials. Back it up with the database.
+uv run --project api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Database password.
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+```dotenv
+OWNER_PASSWORD_HASH='$scrypt$...'
+SECRETS_KEY=...
+POSTGRES_PASSWORD=...
+```
+
+Then start it:
+
+```sh
+docker compose --profile full up -d --build --wait
+```
+
+Open <http://localhost:8080> and sign in with your owner password. The first build takes several minutes.
+Postgres, the API, the web app and a small proxy start together, and migrations run on start. Every port
+binds to `127.0.0.1`. The full guide, with backups and updates, is
+[docs/guides/SELF-HOST.md](docs/guides/SELF-HOST.md).
+
+### Option 2: Local development
+
+Requires Docker (for Postgres only), [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you),
+and Node 24 with npm.
+
+```sh
+git clone https://github.com/seanpurvisai/demarly.git
+cd demarly
+cd web && npm install && cd ..
+cd api && uv sync
+uv run python -m demarly.scripts.dev
+```
+
+The dev launcher starts Postgres with pgvector on port 5433, applies migrations, then runs the API on
+<http://localhost:8100> and the web app on <http://localhost:3100>. Open the web app. Local mode needs no
+configuration and no sign-in: requests from this machine act as the owner. Stop everything with Ctrl+C.
+
+## Try it with sample data
+
+A seeded workspace for Fieldnote, a fictional company, shows every screen with real-looking work in it:
+16 agents, 51 knowledge pages, 19 connected apps, 12 Desk threads and 7 approvals waiting. Every name,
+company and address in it is made up, and every email address uses `example.com`.
+
+From `api/`, with Postgres running:
+
+```sh
+uv run python -m demarly.scripts.seed_demo --database demarly_demo
+```
+
+Then start Demarly on that database with the sample connector catalogue and the simulated managed-agent
+computers:
+
+```sh
+# macOS, Linux, Git Bash
+CONNECTORS_DEMO=1 DEMARLY_MANAGED_AGENTS_PROVIDER=fake uv run python -m demarly.scripts.dev --database demarly_demo
+```
+
+```powershell
+# PowerShell
+$env:CONNECTORS_DEMO = "1"; $env:DEMARLY_MANAGED_AGENTS_PROVIDER = "fake"
+uv run python -m demarly.scripts.dev --database demarly_demo
+```
+
+The seed refuses to write to a database that already has agents in it. Pass `--reset` to rebuild the
+sample database from scratch. The sample connectors return canned results and the simulated computers call
+no model, so the sample workspace needs no accounts or API keys.
+
+## Configuration
+
+Everything is set through environment variables. `.env.example` lists them all with comments; copy it to
+`.env` at the repo root. The ones most people need:
+
+| Variable | What it does |
+|---|---|
+| `AUTH_MODE` | `local` (default) trusts requests from this machine as the owner. `password` requires the owner password. |
+| `OWNER_PASSWORD_HASH` | Hash from `uv run --project api python -m demarly.scripts.hash_password`. Required for `password` mode. |
+| `SECRETS_KEY` | Encrypts stored credentials. Required for `password` mode. Back it up. |
+| `DEMARLY_PUBLIC_URL` | Your public HTTPS origin when running the Docker stack behind a proxy or tunnel. |
+| `MCP_ORIGINS` | Browser MCP client origins you allow, for example `https://claude.ai,https://chatgpt.com`. |
+| `COMPOSIO_API_KEY` | Enables the full Composio catalogue and real app connections. Without it, connectors run as a small offline demo. |
+| `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` | Any OpenAI-compatible embeddings endpoint. Adds semantic search; without it, search is keyword only. |
+| `ROUTER_MODEL_BASE_URL`, `ROUTER_MODEL_API_KEY`, `ROUTER_MODEL` | An optional small OpenAI-compatible model for routing. Without it, Demarly routes by rules and asks you when unsure. |
+| `DEMARLY_MANAGED_AGENTS_PROVIDER` | `boat` for real managed agents (with `OPENROUTER_API_KEY` and the `DEMARLY_BOAT_*` settings), `fake` for a local simulator. Unset turns managed agents off. |
+| `CONNECTORS_DEMO` | `1` shows a sample connector catalogue with canned results when no Composio key is set. |
+
+## Self-hosting and security
+
+Demarly holds credentials for your agents and your apps, so treat it like any other admin tool.
+
+- **Local mode is for your own machine only.** In `AUTH_MODE=local` there is no sign-in. The API refuses
+  to bind to a public address or to use a non-loopback public URL unless `AUTH_MODE=password` is set, and
+  it rejects public URLs that are not HTTPS.
+- **Cloud agents need a public HTTPS address.** Claude, ChatGPT, Grok and your VPS reach Demarly over the
+  internet, so put it behind an HTTPS proxy or tunnel. [docs/guides/SELF-HOST.md](docs/guides/SELF-HOST.md)
+  covers the Docker route and [docs/guides/DEPLOY-CLOUDFLARE.md](docs/guides/DEPLOY-CLOUDFLARE.md) covers a
+  Cloudflare tunnel in front of a single host.
+- **Writes wait for you.** Every connector call that changes data in another app becomes an approval.
+  Agents see `pending_approval` until you decide.
+- **Agent text is untrusted.** Knowledge pages, connector results and agent messages are wrapped as
+  untrusted data before any model sees them.
+- **Never expose Postgres.** Keep `DB_BIND` at `127.0.0.1` and back up the database together with
+  `SECRETS_KEY`.
+
+## Connect your first agent
+
+1. Open **Agents** and choose **Connect an agent**.
+2. Pick where the agent lives: OpenAI Dot, Claude Duet, Grok Bot, Muse, Hermes or another agent on your
+   VPS.
+3. Follow the steps the wizard shows. For cloud agents you add Demarly's MCP link as a connector in that
+   agent's app and sign in. For a VPS agent you run one install command on the server; the
+   [Hermes guide](docs/guides/HERMES-VPS.md) walks through it.
+4. The wizard checks the connection and the agent appears on the map. Ask it something on the Desk.
+
+Cloud agents can only reach a Demarly with a public HTTPS address (see above). To try the flow on one
+machine first, use the sample data, which includes agents already connected.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  you([You, in a browser]) --> web[Web app<br/>Next.js]
+  web -->|REST and SSE| api[API<br/>FastAPI]
+  api --> pg[(Postgres 17<br/>+ pgvector)]
+  api --> blob[(File storage)]
+
+  cloud[Cloud agents<br/>Dot, Duet, Grok Bot, Muse] -->|MCP over HTTPS, OAuth 2.1| mcp[MCP endpoint<br/>/mcp/l/link]
+  mcp --> api
+
+  api --> composio[Composio<br/>optional]
+  api --> emb[Embeddings<br/>optional]
+  api --> router[Router model<br/>optional]
+
+  vps[VPS connector<br/>next to Hermes or your agent] -->|outbound WebSocket| api
+  api -->|provision, run, screen| managed[Managed agents<br/>one cloud VM each]
+```
+
+The API is the only thing that talks to the database. Agents never get database or app credentials: they
+get an MCP link scoped to one workspace, and every query filters by the workspace of the verified caller.
+More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and the per-area design notes are in
+[docs/build/](docs/build/SPEC.md).
+
+A typical request, end to end:
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant Desk as Demarly (Desk)
+  participant Agent as Your agent
+  participant KB as Knowledge base
+  participant App as Connected app
+
+  You->>Desk: Ask for something
+  Desk->>Desk: Route by rules, then the optional router model
+  Desk->>Agent: Handoff, plus a wake where the platform allows it
+  Agent->>KB: kb_search, kb_read
+  Agent->>Desk: connectors_execute (a write)
+  Desk-->>You: Approval in Needs you
+  You->>Desk: Approve
+  Desk->>App: Run the tool
+  Desk-->>Agent: Note on the handoff
+  Agent->>Desk: connectors_result, then handoff_finish
+  Desk-->>You: Result in the Desk thread
+```
+
+## Project layout
+
+| Path | What it holds |
+|---|---|
+| `api/` | FastAPI service, MCP endpoint, background jobs, tests (`uv`, Python 3.12) |
+| `web/` | Next.js web app (Desk, Agents, Connectors, Knowledge, Settings) |
+| `db/migrations/` | Plain SQL migrations, applied in order |
+| `vps-connector/` | Go service that links an agent on your server to Demarly |
+| `runtime/managed-agent/` | Runtime that runs inside a managed agent's VM |
+| `runtime/screen-tools/` | Screen and input tools for the managed agent's computer |
+| `skills/demarly/` | Instructions agents load to work with Demarly |
+| `bridge/` | Optional bridge for an agent installed on your own computer (not part of the connect wizard) |
+| `tools/fake_agents/` | Simulated agents for tests and local runs |
+| `deploy/` | Deployment kit for Cloudflare |
+| `docs/` | Architecture, guides and design notes |
+
+## Development
+
+API, from `api/`:
+
+```sh
+uv run ruff check
+uv run pytest
+```
+
+Tests run against real Postgres. They create and drop a throwaway database on the server in
+`TEST_DATABASE_URL` (default `localhost:5433`), so start it first with `docker compose up -d db`.
+
+Web, from `web/`:
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+CI runs these checks plus the managed-agent runtime tests, the VPS connector tests and a secret scan on
+every pull request.
+
+## Known limitations
+
+Demarly is beta software. Expect rough edges, and back up your data.
+
+- One owner per installation. There are no team accounts or roles yet.
+- Cloud agents and VPS agents have to reach Demarly over the network, so in practice it needs a public
+  HTTPS address. On `localhost` you can explore the product with the sample data.
+- Claude Duet cannot be woken from outside. It picks up work when you ask it or while it is already
+  working a Demarly task. Muse is experimental and also checks when asked.
+- The browser doorbell for Grok Bots and Muse is optional and off until you set it up.
+- Managed agents need your own Boat account and OpenRouter API key, and you pay for the VMs and model
+  usage directly.
+- Real app connections need your own Composio API key. Without an embeddings endpoint, knowledge search
+  is keyword only.
+- The API and its migrations may still change between commits on `main`.
+
+## Contributing
+
+Issues and focused pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
+[AGENTS.md](AGENTS.md), and follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). Do not open a public
+issue.
+
+## Licence
+
+See [LICENSE](LICENSE).
+
+## Acknowledgements
+
+Demarly builds on work from other projects. Their notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Young Serif and Instrument Sans typefaces are used
+under the SIL Open Font License.

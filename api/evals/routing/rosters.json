@@ -1,0 +1,354 @@
+{
+  "small": [
+    {
+      "name": "grok",
+      "title": "Social and research",
+      "capabilities": "Drafts posts and threads for X and LinkedIn, tracks competitors, and gathers short research from public sources. Best for public writing, trend checks, and what people are saying in public. Keeps a style close to the house. Does not touch the inbox, the calendar, or any repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "dot",
+      "title": "Inbox and calendar",
+      "capabilities": "Reads the inbox, drafts email answers, and runs the calendar: scheduling, reschedules, and agendas. Best for personal mail and meetings. Knows which invite still needs a yes. Does not post in public, answer support tickets, or edit a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "claude-code",
+      "title": "Demarly-web repo",
+      "capabilities": "Works on the laptop in the demarly-web repo. Implements interface changes, fixes TypeScript errors, and opens pull requests for that Next.js app. Best for frontend bugs and interface tweaks in demarly-web. Does not deploy hosts, edit billing-scripts, or touch the client-portal repo.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "codex",
+      "title": "Billing scripts",
+      "capabilities": "Works in the billing-scripts repo. Builds Python modules, invoice generation, and Stripe webhook handlers. Best for billing logic and those scripts. Does not edit demarly-web, the mobile app, or anyone's mail.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "hermes",
+      "title": "Home lab ops",
+      "capabilities": "Watches the home lab. Checks docker compose, free disk, backups, and restarts unhealthy containers. Fetches logs when a local service looks down. Best for the machines under the desk. Does not write product logic, edit a repo, or handle mail.",
+      "where": "local_harness",
+      "adapter_type": "openclaw_gateway",
+      "status": "ready"
+    }
+  ],
+  "medium": [
+    {
+      "name": "grok",
+      "title": "Social and research",
+      "capabilities": "Drafts posts and threads for X and LinkedIn, tracks competitors, and gathers short research from public sources. Best for public writing, trend checks, and what people are saying in public. Keeps a style close to the house. Does not touch the inbox, the calendar, or any repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "dot",
+      "title": "Inbox and calendar",
+      "capabilities": "Reads the inbox, drafts email answers, and runs the calendar: scheduling, reschedules, and agendas. Best for personal mail and meetings. Knows which invite still needs a yes. Does not post in public, answer support tickets, or edit a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "claude-code",
+      "title": "Demarly-web repo",
+      "capabilities": "Works on the laptop in the demarly-web repo. Implements interface changes, fixes TypeScript errors, and opens pull requests for that Next.js app. Best for frontend bugs and interface tweaks in demarly-web. Does not deploy hosts, edit billing-scripts, or touch the client-portal repo.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "codex",
+      "title": "Billing scripts",
+      "capabilities": "Works in the billing-scripts repo. Builds Python modules, invoice generation, and Stripe webhook handlers. Best for billing logic and those scripts. Does not edit demarly-web, the mobile app, or anyone's mail.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "hermes",
+      "title": "Home lab ops",
+      "capabilities": "Watches the home lab. Checks docker compose, free disk, backups, and restarts unhealthy containers. Fetches logs when a local service looks down. Best for the machines under the desk. Does not write product logic, edit a repo, or handle mail.",
+      "where": "local_harness",
+      "adapter_type": "openclaw_gateway",
+      "status": "ready"
+    },
+    {
+      "name": "openclaw",
+      "title": "Telegram assistant",
+      "capabilities": "Lives in Telegram. Relays voice pings and sets short reminders that should arrive in that chat. Best when the task itself is a Telegram nudge. Does not do deep coding, long documents, or the inbox.",
+      "where": "cloud",
+      "adapter_type": "openclaw_gateway",
+      "status": "ready"
+    },
+    {
+      "name": "muse",
+      "title": "Personal planning",
+      "capabilities": "Plans the day. Sets priorities, runs habit check-ins, and builds packing lists for trips. Remembers aisle seats and morning focus blocks. Best for personal logistics and a plan-my-day pass. Does not send mail, post in public, or edit a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "duet",
+      "title": "Documents",
+      "capabilities": "Drafts and edits long documents: proposals, statements of work (a sow), memos, and policy text. Cares about structure and tone, and can turn rough notes or a call transcript into a polished memo. Best for a file someone will send on. Does not post to social feeds, cut video, or touch a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "scout",
+      "title": "Market research",
+      "capabilities": "Does deep market research. Produces competitor teardowns, pricing comparisons, and sourced research packets with citations. Slower than a quick scan and better when the result must stand up next month. Does not draft social posts, newsletters, or logic.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "nova",
+      "title": "Client portal repo",
+      "capabilities": "Owns the client-portal repo. Builds auth screens, buyer-facing billing pages, and API routes in that codebase. Best for buyer flows inside client-portal. Does not open pull requests in demarly-web, billing-scripts, or the mobile app.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "ledger",
+      "title": "Bookkeeping",
+      "capabilities": "Categorizes bank transactions, sends invoice reminders, and reconciles the monthly books in the bookkeeping spreadsheet. Best for closing the month and explaining a charge. Does not write production logic or chase support tickets.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "paused"
+    },
+    {
+      "name": "reel",
+      "title": "Short video",
+      "capabilities": "Cuts short videos, writes captions for Reels and TikTok, and exports clips from longer recordings such as webinars. Best for a vertical video. Does not design still graphics, write blogs, or manage the inbox.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "offline"
+    }
+  ],
+  "large": [
+    {
+      "name": "grok",
+      "title": "Social and research",
+      "capabilities": "Drafts posts and threads for X and LinkedIn, tracks competitors, and gathers short research from public sources. Best for public writing, trend checks, and what people are saying in public. Keeps a style close to the house. Does not touch the inbox, the calendar, or any repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "dot",
+      "title": "Inbox and calendar",
+      "capabilities": "Reads the inbox, drafts email answers, and runs the calendar: scheduling, reschedules, and agendas. Best for personal mail and meetings. Knows which invite still needs a yes. Does not post in public, answer support tickets, or edit a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "claude-code",
+      "title": "Demarly-web repo",
+      "capabilities": "Works on the laptop in the demarly-web repo. Implements interface changes, fixes TypeScript errors, and opens pull requests for that Next.js app. Best for frontend bugs and interface tweaks in demarly-web. Does not deploy hosts, edit billing-scripts, or touch the client-portal repo.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "codex",
+      "title": "Billing scripts",
+      "capabilities": "Works in the billing-scripts repo. Builds Python modules, invoice generation, and Stripe webhook handlers. Best for billing logic and those scripts. Does not edit demarly-web, the mobile app, or anyone's mail.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "hermes",
+      "title": "Home lab ops",
+      "capabilities": "Watches the home lab. Checks docker compose, free disk, backups, and restarts unhealthy containers. Fetches logs when a local service looks down. Best for the machines under the desk. Does not write product logic, edit a repo, or handle mail.",
+      "where": "local_harness",
+      "adapter_type": "openclaw_gateway",
+      "status": "ready"
+    },
+    {
+      "name": "openclaw",
+      "title": "Telegram assistant",
+      "capabilities": "Lives in Telegram. Relays voice pings and sets short reminders that should arrive in that chat. Best when the task itself is a Telegram nudge. Does not do deep coding, long documents, or the inbox.",
+      "where": "cloud",
+      "adapter_type": "openclaw_gateway",
+      "status": "ready"
+    },
+    {
+      "name": "muse",
+      "title": "Personal planning",
+      "capabilities": "Plans the day. Sets priorities, runs habit check-ins, and builds packing lists for trips. Remembers aisle seats and morning focus blocks. Best for personal logistics and a plan-my-day pass. Does not send mail, post in public, or edit a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "duet",
+      "title": "Documents",
+      "capabilities": "Drafts and edits long documents: proposals, statements of work (a sow), memos, and policy text. Cares about structure and tone, and can turn rough notes or a call transcript into a polished memo. Best for a file someone will send on. Does not post to social feeds, cut video, or touch a repo.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "scout",
+      "title": "Market research",
+      "capabilities": "Does deep market research. Produces competitor teardowns, pricing comparisons, and sourced research packets with citations. Slower than a quick scan and better when the result must stand up next month. Does not draft social posts, newsletters, or logic.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "nova",
+      "title": "Client portal repo",
+      "capabilities": "Owns the client-portal repo. Builds auth screens, buyer-facing billing pages, and API routes in that codebase. Best for buyer flows inside client-portal. Does not open pull requests in demarly-web, billing-scripts, or the mobile app.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "ledger",
+      "title": "Bookkeeping",
+      "capabilities": "Categorizes bank transactions, sends invoice reminders, and reconciles the monthly books in the bookkeeping spreadsheet. Best for closing the month and explaining a charge. Does not write production logic or chase support tickets.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "paused"
+    },
+    {
+      "name": "reel",
+      "title": "Short video",
+      "capabilities": "Cuts short videos, writes captions for Reels and TikTok, and exports clips from longer recordings such as webinars. Best for a vertical video. Does not design still graphics, write blogs, or manage the inbox.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "offline"
+    },
+    {
+      "name": "pixel",
+      "title": "Visual design",
+      "capabilities": "Designs logos, social stills, slide visuals, and simple brand sheets. Saves PNG and PDF pictures. Best for a picture or a deck visual, not a timeline. Does not edit video, write long documents, or change behavior.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "quill",
+      "title": "Blog and SEO",
+      "capabilities": "Writes blog posts and landing-page copy aimed at organic seo, including titles, meta descriptions, and internal links. Best for an article or a page that should rank. Does not run the social calendar or cut video.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "herald",
+      "title": "Customer support",
+      "capabilities": "Drafts responses to customer support tickets, checks how an order-status response should sound, and flags refunds that need a person. Best for the support queue. Does not read personal mail or write the newsletter.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "atlas",
+      "title": "Product analytics",
+      "capabilities": "Reads product analytics, explains funnels, and compiles a metrics recap from the dashboards. Best for conversion and retention numbers, including why a funnel moved. Does not change tracking or draw charts.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "forge",
+      "title": "Mobile app repo",
+      "capabilities": "Works in the mobile-app repo. Builds React Native screens, prepares release builds, and ticks store-listing checklists for iOS and Android. Best for the phone. Does not edit demarly-web or billing-scripts.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "nimbus",
+      "title": "VPS hosting",
+      "capabilities": "Manages DNS, TLS certificates, and nginx on the VPS, and runs uptime checks. Best when the host needs a record, a cert, or a reload. Does not manage home-lab compose files or product repos.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "ready"
+    },
+    {
+      "name": "pip",
+      "title": "Spreadsheet cleanup",
+      "capabilities": "Cleans CSV exports, deduplicates contacts, and runs pandas over one-off spreadsheets. Best for a messy export dropped in chat, especially when two columns disagree. Does not own production billing logic or the bookkeeping close.",
+      "where": "local_harness",
+      "adapter_type": "bridge",
+      "status": "ready"
+    },
+    {
+      "name": "sage",
+      "title": "Contract review",
+      "capabilities": "Reviews contracts and terms for obvious risks, missing dates, and one-sided clauses, then summarizes the agreement in plain language. A first pass, not a lawyer. Best when terms need a reading. Does not negotiate and does not draft the proposal.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "bloom",
+      "title": "Newsletter",
+      "capabilities": "Drafts the Thursday newsletter, chooses the subject line, and queues the send to the list. Best for the weekly letter to subscribers. Does not answer support tickets or personal mail.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "paused"
+    },
+    {
+      "name": "kit",
+      "title": "Onboarding emails",
+      "capabilities": "Writes onboarding emails and in-app empty-state lines for new trials, especially the day-three activation note. Best for the trial sequence and the stall before a first useful action. Does not build the product or write the blog.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "offline"
+    },
+    {
+      "name": "sentry",
+      "title": "Error triage",
+      "capabilities": "Reads production error alerts, groups repeated stack traces, and files a short triage brief. Best when production is throwing and someone needs triage, not a patch. Does not implement the patch or restart hosts.",
+      "where": "cloud",
+      "adapter_type": "runs_http",
+      "status": "working"
+    },
+    {
+      "name": "argo",
+      "title": "Paid search",
+      "capabilities": "Drafts paid-search ads and suggests budget shifts from recent acquisition spend. Best for paid search wording and a spend shift, with the claim tied to the offer. Does not design image creatives or post organic social.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready"
+    },
+    {
+      "name": "lumen",
+      "title": "Meeting notes",
+      "capabilities": "Turns a transcript or rough meeting notes into decisions, owners, and follow-ups. Best right after a call, when someone needs the list of who does what. Does not schedule the meeting or rewrite a full proposal.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "offline"
+    }
+  ],
+  "solo": [
+    {
+      "name": "claude-code",
+      "title": "Demarly-web repo",
+      "capabilities": "Works on the laptop in the demarly-web repo. Implements interface changes, fixes TypeScript errors, and opens pull requests for that Next.js app. Best for frontend bugs and interface tweaks in demarly-web. Does not deploy hosts, edit billing-scripts, or touch the client-portal repo.",
+      "where": "your_machine",
+      "adapter_type": "bridge",
+      "status": "ready"
+    }
+  ]
+}

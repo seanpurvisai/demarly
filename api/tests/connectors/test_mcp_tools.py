@@ -1,0 +1,350 @@
+"""MCP tools: search, execute (read, blocked write, approval, policy allow), result, request,
+scope and grant refusals, and isolation between links and tenants."""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import UUID
+
+import pytest
+
+from demarly.errors import Conflict
+from demarly.features.connectors import approvals, service
+from demarly.features.connectors.tools import (
+    ExecuteArgs,
+    RequestArgs,
+    ResultArgs,
+    SearchArgs,
+    connectors_execute,
+    connectors_request,
+    connectors_result,
+    connectors_search,
+)
+from demarly.mcp import registry
+from demarly.mcp.registry import McpToolError
+from demarly.testing import make_mcp_context, override_service
+
+SEND = {"to": "dana@northwind.example", "subject": "Hello", "body": "Sent by an agent."}
+
+
+async def test_search_lists_only_callable_tools(connect, make_link, ctx_for, grant):
+    await connect("mail")
+    await connect("crm")
+    link = await make_link()
+    found = await connectors_search(ctx_for(link), SearchArgs(query="send an email"))
+    assert found["connected"] == ["crm", "mail"]
+    slugs = [t["slug"] for t in found["tools"]]
+    assert "MAIL_SEARCH_MESSAGES" in slugs
+    assert "MAIL_SEND_EMAIL" not in slugs  # default grant is read
+    tool = found["tools"][0]
+    assert set(tool) == {"slug", "toolkit", "description", "risk", "needs_approval", "arguments"}
+    assert set(tool["arguments"]) == {"properties", "required"}
+
+    await grant(link, "mail", "read_write")
+    found = await connectors_search(ctx_for(link), SearchArgs(query="send an email", toolkit="mail"))
+    send = next(t for t in found["tools"] if t["slug"] == "MAIL_SEND_EMAIL")
+    assert send["risk"] == "write" and send["needs_approval"] is True
+    assert send["arguments"]["required"] == ["to", "subject", "body"]
+    assert all(t["toolkit"] == "mail" for t in found["tools"])
+
+    reader = await make_link(scopes=["connectors:read"])
+    await grant(reader, "mail", "read_write")
+    found = await connectors_search(ctx_for(reader), SearchArgs(query="send email"))
+    assert "MAIL_SEND_EMAIL" not in [t["slug"] for t in found["tools"]]  # no connectors:write
+
+    with pytest.raises(McpToolError) as info:
+        await connectors_search(ctx_for(link), SearchArgs(query="x", toolkit="tasks"))
+    assert info.value.code == "not_connected"
+
+
+async def test_read_executes_at_once_and_reflects_writes(connect, make_link, ctx_for, set_write_policy, grant, db):
+    await connect("tasks")
+    link = await make_link()
+    ctx = ctx_for(link)
+    listed = await connectors_execute(ctx, ExecuteArgs(tool="TASKS_LIST_TASKS", arguments={"status": "open"}))
+    assert listed["status"] == "executed" and listed["truncated"] is False and listed["note"]
+    assert len(listed["data"]["tasks"]) == 3
+
+    await grant(link, "tasks", "read_write")
+    link = await set_write_policy(link, "allow")
+    created = await connectors_execute(ctx, ExecuteArgs(tool="tasks_create_task", arguments={"title": "Ship it"}))
+    assert created["status"] == "executed" and created["data"]["task"]["id"] == "task_0005"
+    again = await connectors_execute(ctx, ExecuteArgs(tool="TASKS_LIST_TASKS", arguments={"status": "open"}))
+    assert "Ship it" in [t["title"] for t in again["data"]["tasks"]]
+
+    rows = await db.fetch(
+        "SELECT actor_type, actor_id, details FROM activity_log WHERE action = 'connector.execute' ORDER BY seq"
+    )
+    assert [r["details"]["tool"] for r in rows] == ["TASKS_LIST_TASKS", "TASKS_CREATE_TASK", "TASKS_LIST_TASKS"]
+    assert all(r["actor_type"] == "link" and r["actor_id"] == link["id"] for r in rows)
+    assert all("arguments" not in r["details"] and "Ship it" not in str(r["details"]) for r in rows)
+    assert all(r["details"]["outcome"] == "ok" for r in rows)
+
+
+async def test_write_blocked_by_default(connect, make_link, ctx_for, db, tenant):
+    await connect("mail")
+    link = await make_link()
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+    assert info.value.code == "forbidden" and info.value.data["reason"] == "write_not_granted"
+    assert await db.fetchval("SELECT count(*) FROM approvals WHERE tenant_id = $1", tenant) == 0
+
+
+async def test_refusals(connect, make_link, ctx_for, grant):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+
+    # Scope: the registry refuses without connectors:read; the handler refuses writes without connectors:write.
+    with pytest.raises(McpToolError) as info:
+        await registry.call_tool(ctx_for(link, scopes=["kb:read"]), "connectors_execute", {"tool": "MAIL_GET_MESSAGE"})
+    assert info.value.code == "forbidden"
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(
+            ctx_for(link, scopes=["connectors:read"]), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND)
+        )
+    assert info.value.data["reason"] == "missing_scope"
+
+    # Grant none.
+    await grant(link, "mail", "none")
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_LIST_MESSAGES"))
+    assert info.value.data["reason"] == "not_granted"
+
+    # Tenant cap read-only beats a read_write grant.
+    await grant(link, "mail", "read_write")
+    conn = await service.get_connection_by_toolkit(link["tenant_id"], "mail")
+    await service.set_tool_mode(link["tenant_id"], conn["id"], "read", None)
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+    assert info.value.data["reason"] == "disabled_by_workspace"
+
+    # Unknown and unconnected tools.
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="SLACK_SEND"))
+    assert info.value.code == "unknown_tool"
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="CRM_LIST_DEALS"))
+    assert info.value.code == "not_connected"
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_FLY_TO_MOON"))
+    assert info.value.code == "unknown_tool"
+
+
+async def test_write_with_approval_then_approve(
+    connect, make_link, ctx_for, grant, principal, event_hub, tenant, next_event
+):
+    from demarly.events import subscription
+
+    await connect("mail")
+    link = await make_link(label="Claude at work")
+    await grant(link, "mail", "read_write")
+    ctx = ctx_for(link)
+    async with subscription(tenant, ["tenant"]) as sub:
+        pending = await connectors_execute(ctx, ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+        created_event = await next_event(sub, "approval")
+    assert pending["status"] == "pending_approval" and pending["request_id"].startswith("apr_")
+    assert created_event.payload["approval"]["status"] == "pending"
+
+    status = await connectors_result(ctx, ResultArgs(request_id=pending["request_id"]))
+    assert status["status"] == "pending" and status["result"] is None
+
+    [needs_you] = await approvals.list_pending(tenant)
+    assert needs_you["public_id"] == pending["request_id"]
+    assert needs_you["link_label"] == "Claude at work"
+    assert needs_you["payload"]["arguments"] == SEND and needs_you["payload"]["tool"] == "MAIL_SEND_EMAIL"
+    assert needs_you["summary"].startswith("Send email via Mail (demo)")
+
+    async with subscription(tenant, ["tenant"]) as sub:
+        decided = await approvals.decide_approval(
+            tenant, UUID(needs_you["id"]), approve=True, decided_by=principal.user_id
+        )
+        decided_event = await next_event(sub, "approval")
+    assert decided["status"] == "executed" and decided["error"] is None
+    assert decided["result"]["data"]["status"] == "sent" and decided["decided_at"]
+    assert decided_event.payload["approval"]["status"] == "executed"
+
+    outcome = await connectors_result(ctx, ResultArgs(request_id=pending["request_id"]))
+    assert outcome["status"] == "executed" and outcome["result"]["data"]["message_id"] == "msg_0005"
+    sent = await connectors_execute(ctx, ExecuteArgs(tool="MAIL_LIST_MESSAGES", arguments={"folder": "sent"}))
+    assert "Hello" in [m["subject"] for m in sent["data"]["messages"]]
+    assert await approvals.list_pending(tenant) == []
+
+
+async def test_reject(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+    pending = await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+    [row] = await approvals.list_pending(tenant)
+    rejected = await approvals.decide_approval(tenant, UUID(row["id"]), approve=False, decided_by=principal.user_id)
+    assert rejected["status"] == "rejected" and rejected["result"] is None
+    outcome = await connectors_result(ctx_for(link), ResultArgs(request_id=pending["request_id"]))
+    assert outcome["status"] == "rejected"
+    with pytest.raises(Conflict):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+
+
+async def test_double_approve_executes_once(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+    await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+    [row] = await approvals.list_pending(tenant)
+
+    calls = 0
+    original = fake_provider.execute
+
+    async def counting(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return await original(*args, **kwargs)
+
+    fake_provider.execute = counting
+    results = await asyncio.gather(
+        *(
+            approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+            for _ in range(3)
+        ),
+        return_exceptions=True,
+    )
+    assert calls == 1
+    executed = [r for r in results if isinstance(r, dict)]
+    conflicts = [r for r in results if isinstance(r, Conflict)]
+    assert len(executed) == 1 and executed[0]["status"] == "executed"
+    assert len(conflicts) == 2 and all(c.code == "already_decided" for c in conflicts)
+
+
+async def test_write_allowed_by_policy_runs_at_once(connect, make_link, ctx_for, grant, set_write_policy, tenant):
+    await connect("crm")
+    link = await make_link()
+    await grant(link, "crm", "read_write")
+    link = await set_write_policy(link, "allow")
+    moved = await connectors_execute(
+        ctx_for(link), ExecuteArgs(tool="CRM_UPDATE_DEAL_STAGE", arguments={"deal_id": "deal_0002", "stage": "won"})
+    )
+    assert moved["status"] == "executed" and moved["data"]["deal"]["stage"] == "won"
+    assert await approvals.list_pending(tenant) == []
+
+    # Destructive tools always go through approval, even with policy allow.
+    conn = await service.get_connection_by_toolkit(tenant, "crm")
+    await service.set_tool_mode(tenant, conn["id"], "custom", ["CRM_DELETE_CONTACT", "CRM_LIST_CONTACTS"])
+    await grant(link, "crm", "custom", ["CRM_DELETE_CONTACT"])
+    pending = await connectors_execute(
+        ctx_for(link), ExecuteArgs(tool="CRM_DELETE_CONTACT", arguments={"contact_id": "con_0001"})
+    )
+    assert pending["status"] == "pending_approval"
+
+
+async def test_failed_execution_is_stored(connect, make_link, ctx_for, grant, principal, tenant):
+    await connect("tasks")
+    link = await make_link()
+    await grant(link, "tasks", "read_write")
+    pending = await connectors_execute(
+        ctx_for(link), ExecuteArgs(tool="TASKS_COMPLETE_TASK", arguments={"task_id": "task_9999"})
+    )
+    [row] = await approvals.list_pending(tenant)
+    decided = await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    assert decided["status"] == "failed" and "task_9999" in decided["error"]
+    outcome = await connectors_result(ctx_for(link), ResultArgs(request_id=pending["request_id"]))
+    assert outcome["status"] == "failed" and outcome["error"]
+
+
+async def test_execution_failure_on_read_raises(connect, make_link, ctx_for):
+    await connect("mail")
+    link = await make_link()
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_GET_MESSAGE", arguments={}))
+    assert info.value.code == "execution_failed"
+
+
+async def test_large_results_are_truncated(connect, make_link, ctx_for, monkeypatch):
+    await connect("mail")
+    link = await make_link()
+    monkeypatch.setattr(service, "MAX_RESULT_CHARS", 200)
+    big = await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_LIST_MESSAGES"))
+    assert big["truncated"] is True and big["data_text"].endswith("…[truncated]") and "data" not in big
+    assert len(big["data_text"]) < 220 and big["original_chars"] > 200
+    assert service.bound_result({"x": 1}) == {"data": {"x": 1}, "truncated": False}
+
+
+async def test_handoff_outcome_is_posted(connect, make_link, ctx_for, grant, principal, tenant, db):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+    handoff_id = await db.fetchval(
+        "INSERT INTO handoffs (tenant_id, public_id, link_id, title, state) VALUES ($1, 'ho_test1', $2, 'Email Dana',"
+        " 'working') RETURNING id",
+        tenant,
+        link["id"],
+    )
+    pending = await connectors_execute(
+        ctx_for(link), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND, handoff="ho_test1")
+    )
+    [row] = await approvals.list_pending(tenant)
+    assert row["handoff_id"] == str(handoff_id)
+
+    notes = []
+
+    async def fake_note(tenant_id, handoff_id_, *, kind, data):
+        notes.append((tenant_id, handoff_id_, kind, data))
+
+    with override_service("demarly.features.handoffs.service.post_handoff_note", fake_note):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    [(t, h, kind, data)] = notes
+    assert (t, h, kind) == (tenant, handoff_id, "approval")
+    assert data["status"] == "executed" and data["request_id"] == pending["request_id"]
+
+    other = await make_link()
+    with pytest.raises(McpToolError) as info:  # a handoff of another link
+        await connectors_execute(ctx_for(other), ExecuteArgs(tool="MAIL_LIST_MESSAGES", handoff="ho_test1"))
+    assert info.value.code == "unknown_handoff"
+
+
+async def test_connector_request(make_link, ctx_for, principal, tenant, connect):
+    link = await make_link()
+    ctx = ctx_for(link)
+    created = await connectors_request(ctx, RequestArgs(toolkit="CRM", reason="To log the call with Dana."))
+    assert created["status"] == "pending" and created["request_id"].startswith("apr_")
+    dup = await connectors_request(ctx, RequestArgs(toolkit="crm", reason="Again"))
+    assert dup == {"status": "pending", "request_id": created["request_id"], "duplicate": True}
+    [row] = await approvals.list_pending(tenant)
+    assert row["kind"] == "connector_request" and row["title"] == "Connect CRM (demo)"
+    assert row["payload"] == {"toolkit": "crm", "description": None, "reason": "To log the call with Dana."}
+
+    with pytest.raises(McpToolError):
+        await connectors_request(ctx, RequestArgs(reason="nothing named"))
+
+    await connect("crm")
+    decided = await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    assert decided["status"] == "executed" and decided["result"]["connected"] is True
+    status = await connectors_result(ctx, ResultArgs(request_id=created["request_id"]))
+    assert status["status"] == "executed"
+
+
+async def test_one_link_cannot_read_another_links_request(connect, make_link, ctx_for, grant, other_tenant):
+    await connect("mail")
+    mine = await make_link()
+    other = await make_link()
+    await grant(mine, "mail", "read_write")
+    pending = await connectors_execute(ctx_for(mine), ExecuteArgs(tool="MAIL_SEND_EMAIL", arguments=SEND))
+    with pytest.raises(McpToolError) as info:
+        await connectors_result(ctx_for(other), ResultArgs(request_id=pending["request_id"]))
+    assert info.value.code == "not_found"
+    # Same link id but another tenant's context: unreachable too.
+    foreign = make_mcp_context(other_tenant, link_id=mine["id"], scopes=["connectors:read"])
+    with pytest.raises(McpToolError):
+        await connectors_result(foreign, ResultArgs(request_id=pending["request_id"]))
+
+
+async def test_other_tenants_connection_is_not_usable(connect, make_link, ctx_for, other_tenant, grant):
+    await connect("mail", tenant_id=other_tenant)
+    their_link = await make_link(tenant_id=other_tenant)
+    await grant(their_link, "mail", "read_write")
+    mine = await make_link()
+    found = await connectors_search(ctx_for(mine), SearchArgs(query="mail"))
+    assert found["tools"] == [] and found["connected"] == []
+    with pytest.raises(McpToolError) as info:
+        await connectors_execute(ctx_for(mine), ExecuteArgs(tool="MAIL_LIST_MESSAGES"))
+    assert info.value.code == "not_connected"

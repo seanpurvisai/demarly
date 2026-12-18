@@ -1,0 +1,155 @@
+# Demarly with Docker.
+#
+# Development (default): only Postgres runs in Docker; the API and web app run on your machine.
+#   docker compose up -d db
+#
+# Self-host (profile "full"): Postgres, the API, the web app and a small proxy that serves both on
+# one origin, all in Docker. Set OWNER_PASSWORD_HASH and SECRETS_KEY in `.env` first (see
+# .env.example, "Self-hosting"), then:
+#   docker compose --profile full up -d --build
+# and open http://localhost:8080 (DEMARLY_PORT). See docs/guides/SELF-HOST.md.
+#
+# Every host port binds to 127.0.0.1 by default. To serve Demarly beyond this machine, put an HTTPS
+# reverse proxy or tunnel in front of the proxy port and set DEMARLY_PUBLIC_URL to that https origin.
+name: demarly-v2
+
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
+    container_name: ${DB_CONTAINER_NAME:-demarly-v2-db}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: demarly
+      # LOCAL-ONLY default. Set POSTGRES_PASSWORD in .env for anything else (URL-safe characters only:
+      # it is also placed in the API's DATABASE_URL). It applies when the data volume is first
+      # created; changing it later needs ALTER USER inside Postgres.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demarly}
+      POSTGRES_DB: demarly
+    # Test suites and dev servers can hold many connections at once.
+    command: ["postgres", "-c", "max_connections=300"]
+    ports:
+      - "${DB_BIND:-127.0.0.1}:${DB_PORT:-5433}:5432"
+    volumes:
+      - demarly_v2_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demarly -d demarly"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  api:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: deploy/cloudflare/api.Dockerfile
+    image: demarly-api:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://demarly:${POSTGRES_PASSWORD:-demarly}@db:5432/demarly
+      # Required. The API refuses to start without them (it listens on all container interfaces).
+      AUTH_MODE: password
+      OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      PUBLIC_API_URL: ${DEMARLY_PUBLIC_URL:-http://localhost:8080}
+      PUBLIC_WEB_URL: ${DEMARLY_PUBLIC_URL:-http://localhost:8080}
+      WEB_ORIGINS: ${DEMARLY_PUBLIC_URL:-http://localhost:8080}
+      MCP_ORIGINS: ${MCP_ORIGINS:-}
+      # The proxy below overwrites this header with the caller's address; the API port is not published.
+      TRUSTED_CLIENT_IP_HEADER: X-Demarly-Client-IP
+      AUTO_MIGRATE: "true"
+      JOBS_WORKER: "true"
+      JOBS_CONCURRENCY: "2"
+      ALLOW_LOCAL_AGENT_URLS: "false"
+      STORAGE_BACKEND: disk
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Optional integrations. Empty means the offline fallback.
+      COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
+      ROUTER_MODEL_BASE_URL: ${ROUTER_MODEL_BASE_URL:-}
+      ROUTER_MODEL_API_KEY: ${ROUTER_MODEL_API_KEY:-}
+      ROUTER_MODEL: ${ROUTER_MODEL:-}
+      EMBEDDINGS_BASE_URL: ${EMBEDDINGS_BASE_URL:-}
+      EMBEDDINGS_API_KEY: ${EMBEDDINGS_API_KEY:-}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}
+    volumes:
+      - demarly_v2_data:/app/data
+    # First start applies every migration, and a busy host can take a few minutes to import the app.
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8100/api/health', timeout=4).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+      start_interval: 5s
+
+  web:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: deploy/cloudflare/web.Dockerfile
+    image: demarly-web:local
+    restart: unless-stopped
+
+  proxy:
+    profiles: ["full"]
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    restart: unless-stopped
+    user: "65534:65534"
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    environment:
+      XDG_CONFIG_HOME: /tmp/caddy-config
+      XDG_DATA_HOME: /tmp/caddy-data
+    tmpfs:
+      - /tmp
+    command: ["caddy", "run", "--config", "/etc/demarly/Caddyfile", "--adapter", "caddyfile"]
+    configs:
+      - source: caddyfile
+        target: /etc/demarly/Caddyfile
+    ports:
+      - "${DEMARLY_BIND:-127.0.0.1}:${DEMARLY_PORT:-8080}:8080"
+
+# Same routing as deploy/cloudflare/worker.ts: API paths go to FastAPI, everything else to Next.js,
+# except the OAuth consent page the API redirects browsers to.
+configs:
+  caddyfile:
+    content: |
+      {
+        admin off
+        auto_https off
+        persist_config off
+      }
+
+      :8080 {
+        @consent {
+          method GET HEAD
+          path /oauth/authorize
+          expression `{query}.matches("^(request=oar_[^&]*|error=[^&]*)$$")`
+        }
+        handle @consent {
+          reverse_proxy web:3100
+        }
+
+        @api path /api /api/* /mcp /mcp/* /oauth /oauth/* /.well-known /.well-known/* /kb/l /kb/l/* /releases/vps /releases/vps/*
+        handle @api {
+          reverse_proxy api:8100 {
+            header_up X-Demarly-Client-IP {remote_host}
+            header_up -X-Forwarded-For
+            flush_interval -1
+          }
+        }
+
+        handle {
+          reverse_proxy web:3100
+        }
+      }
+
+volumes:
+  demarly_v2_pgdata:
+  demarly_v2_data:

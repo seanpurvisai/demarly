@@ -1,0 +1,450 @@
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from time import perf_counter
+from typing import Any
+from uuid import UUID
+
+from demarly import db
+from demarly.activity import log_activity
+from demarly.core import services
+from demarly.errors import BadRequest, Conflict, NotFound
+from demarly.events import publish, thread_topic
+from demarly.safety import sanitize_inline
+
+from . import model, settings
+from .cards import Card, load_cards
+from .rules import ThreadContext, answer_intent, decide, fixed_decision, rank
+from .schemas import Decision, RouterTestResult
+
+_DESK = "demarly.features.desk.service"
+_HANDOFFS = "demarly.features.handoffs.service"
+_SEARCH = "demarly.features.knowledge.service.search"
+_OPEN = ["queued", "sent", "accepted", "working", "needs_input"]
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    decision: Decision
+    used_model: bool = False
+    kb_queries: tuple[str, ...] = ()
+
+
+async def evaluate(
+    text: str, thread: ThreadContext, cards: list[Card], config: settings.Config, *, tenant_id: UUID | None = None
+) -> Evaluation:
+    if fixed := fixed_decision(text, thread, cards, suggest_broadcast=config.mode != "model"):
+        return Evaluation(fixed)
+    if config.mode != "model" or not any(card.routable for card in cards):
+        return Evaluation(decide(text, thread, cards))
+    ranked = rank(text, cards)
+    shortlist = ranked[:5] if len(cards) > 8 else ranked
+    result = await model.classify(config, text, thread, [item.card for item in shortlist])
+    decision = decide(
+        text,
+        thread,
+        cards,
+        recommendation=result.recommendation,
+        attempted_model=True,
+        threshold=config.confidence_threshold,
+    )
+    if tenant_id is not None:
+        await db.execute(
+            """
+            INSERT INTO usage_events (tenant_id, kind, provider, model, input_tokens,
+                                      output_tokens, cached_tokens, details)
+            VALUES ($1, 'router', 'openai_compatible', $2, $3, $4, $5, $6)
+            """,
+            tenant_id,
+            config.model,
+            result.input_tokens,
+            result.output_tokens,
+            result.cached_tokens,
+            {"outcome": result.outcome, "decision": decision.reason},
+        )
+    queries = ()
+    if decision.reason == "model" and decision.action == "answer" and result.recommendation:
+        queries = tuple(query.strip()[:500] for query in result.recommendation.kb_queries if query.strip())
+    return Evaluation(decision, True, queries)
+
+
+async def _thread_context(
+    tenant_id: UUID, thread_id: UUID, *, message: dict | None = None
+) -> tuple[ThreadContext, dict | None]:
+    thread = await services.call(f"{_DESK}.get_thread", tenant_id, thread_id)
+    if thread is None:
+        raise NotFound("Thread not found.")
+    summary = await services.call(
+        f"{_DESK}.thread_summary",
+        tenant_id,
+        thread_id,
+        before=message["created_at"] - timedelta(microseconds=1) if message else None,
+    )
+    rows = await services.call(f"{_HANDOFFS}.list_handoffs", tenant_id, thread_id=thread_id, states=_OPEN, limit=100)
+    rows = [row for row in rows if row["agent_id"] is not None]
+    questions = [row for row in rows if row["state"] == "needs_input" and row["question"]]
+    handoff = min(questions, key=lambda row: row["question"]["asked_at"]) if questions else next(iter(rows), None)
+    return ThreadContext(summary, str(handoff["agent_id"]) if handoff else None), handoff
+
+
+async def test_message(tenant_id: UUID, message: str, thread_id: UUID | None) -> RouterTestResult:
+    started = perf_counter()
+    thread, _ = await _thread_context(tenant_id, thread_id) if thread_id else (ThreadContext(), None)
+    cards = await load_cards(tenant_id)
+    config, _ = await settings.load(tenant_id)
+    evaluation = await evaluate(message, thread, cards, config, tenant_id=tenant_id)
+    return RouterTestResult(
+        decision=evaluation.decision,
+        latency_ms=round((perf_counter() - started) * 1000),
+        used_model=evaluation.used_model,
+    )
+
+
+async def _search(tenant_id: UUID, queries: tuple[str, ...], *, limit: int = 5) -> list[Any]:
+    by_citation = {}
+    for query in dict.fromkeys(queries):
+        if query:
+            for hit in await services.call(_SEARCH, tenant_id, query, limit=limit):
+                by_citation.setdefault(hit.citation_id, hit)
+        if len(by_citation) >= limit:
+            break
+    return list(by_citation.values())[:limit]
+
+
+async def _create_handoffs(
+    tenant_id: UUID, thread_id: UUID, message: dict, cards: list[Card], brief: str, thread: ThreadContext
+) -> list[dict]:
+    hits = await _search(tenant_id, (message["body"],))
+    if not hits and brief != message["body"]:
+        hits = await _search(tenant_id, (brief,))
+    first_line = brief.splitlines()[0].strip()
+    title = first_line[:80] + ("..." if len(first_line) > 80 else "")
+    context = {
+        "thread_summary": thread.summary,
+        "citations": [hit.citation_id for hit in hits],
+        "citation_titles": {hit.citation_id: hit.page_title for hit in hits},
+    }
+    key = f"msg:{message['id']}"
+    return [
+        await services.call(
+            f"{_HANDOFFS}.create_handoff",
+            tenant_id,
+            agent_id=UUID(card.agent_id),
+            title=title,
+            brief=brief,
+            thread_id=thread_id,
+            context=context,
+            idempotency_key=f"{key}:{card.agent_id}" if len(cards) > 1 else key,
+        )
+        for card in cards
+    ]
+
+
+async def _reply(
+    tenant_id: UUID, thread_id: UUID, message_id: UUID, body: str, *, kind: str = "orchestrator", data: dict
+) -> None:
+    await services.call(
+        f"{_DESK}.append_message",
+        tenant_id,
+        thread_id,
+        kind=kind,
+        body=body,
+        data={"reply_to": str(message_id), **data},
+        author_type="orchestrator",
+    )
+
+
+def _markdown(text: str, max_length: int = 300) -> str:
+    return re.sub(r"([\\\x60*_{}\[\]()<>#+.!|~])", r"\\\1", sanitize_inline(text, max_length))
+
+
+async def _answer(tenant_id: UUID, evaluation: Evaluation, cards: list[Card]) -> tuple[str, list[str]]:
+    intent = answer_intent(evaluation.decision.brief)
+    kind, query = intent or ("kb", "")
+    if kind == "agents":
+        lines = [
+            f"- **{_markdown(card.name)}** · {_markdown(card.status.replace('_', ' '))} · {_markdown(card.location)}"
+            for card in cards
+        ]
+        return "\n".join(lines) or "No agents are connected yet.", []
+    if kind == "status":
+        rows = await services.call(f"{_HANDOFFS}.list_handoffs", tenant_id, states=[*_OPEN, "stop_requested"])
+        waiting = await services.call("demarly.features.handoffs.needs_you.needs_you", tenant_id)
+        in_flight = [row for row in rows if row["state"] != "needs_input"]
+        flight_lines = [
+            f"- **{row['display_id']}** · {_markdown(row['agent_name'] or 'Unassigned')} · "
+            f"{row['state'].replace('_', ' ')} · {_markdown(row['title'])}"
+            for row in in_flight
+        ]
+        wait_lines = [f"- {_markdown(item['title'])}" for item in waiting["items"]]
+        return (
+            "**In flight**\n\n"
+            + ("\n".join(flight_lines) or "No handoffs are in flight.")
+            + "\n\n**Needs you**\n\n"
+            + ("\n".join(wait_lines) or "Nothing is waiting for you."),
+            [],
+        )
+    queries = evaluation.kb_queries or ((query,) if query else ())
+    if not queries:
+        return "What would you like to look up in the knowledge base?", []
+    hits = await _search(tenant_id, queries)
+    if not hits:
+        return "I found no matching records in the knowledge base.", []
+    blocks = [
+        f"**{_markdown(hit.page_title)}** · `{hit.citation_id}`\n\n> {_markdown(hit.snippet or hit.text, 420)}"
+        for hit in hits
+    ]
+    return "\n\n".join(blocks), [hit.citation_id for hit in hits]
+
+
+def _reason(card: Card, terms: tuple[str, ...]) -> str:
+    if not card.routable:
+        return f"{card.name} is {card.status}. Confirm to queue this handoff."
+    if terms:
+        return "Matches " + ", ".join(terms[:4]) + "."
+    return card.title or "Connected agent."
+
+
+async def _clarify(tenant_id: UUID, thread_id: UUID, message: dict, decision: Decision, cards: list[Card]) -> None:
+    by_id = {card.agent_id: card for card in cards}
+    terms = {item.card.agent_id: item.terms for item in rank(decision.brief, cards)}
+    candidates = []
+    for item in decision.candidates:
+        card = by_id[item.agent_id]
+        candidates.append(
+            {
+                **item.model_dump(),
+                "title": card.title,
+                "where": card.where,
+                "reason": _reason(card, terms.get(card.agent_id, ())),
+            }
+        )
+    offer_all = bool(decision.brief) and any(card.broadcast_eligible for card in cards)
+    if len(candidates) == 1 and not by_id[candidates[0]["agent_id"]].routable:
+        body = candidates[0]["reason"]
+    elif not decision.brief:
+        body = "Add the task after the agent mention."
+    elif decision.reason == "mention":
+        body = "That agent mention did not match a connected agent."
+    elif candidates or offer_all:
+        body = "Which agent should take this?"
+    else:
+        body = "No agents are available to route this. Check the roster in Agents."
+    await _reply(
+        tenant_id,
+        thread_id,
+        message["id"],
+        body,
+        kind="choice",
+        data={
+            "candidates": candidates,
+            "original_message_id": str(message["id"]),
+            "brief": decision.brief,
+            "offer_all_agents": offer_all,
+            "suggest_all_agents": offer_all and decision.suggest_all_agents,
+        },
+    )
+
+
+async def _acknowledge(
+    tenant_id: UUID, thread_id: UUID, message_id: UUID, card: Card, handoff: dict, decision_reason: str
+) -> None:
+    name = sanitize_inline(card.name)
+    where = sanitize_inline(card.location)
+    why = {
+        "mention": "you mentioned this agent",
+        "follow_up": "it is the open handoff",
+        "single_agent": "it is the only available agent",
+        "model": "its capabilities match your request",
+        "keyword": "its card matched your request",
+        "fallback": "its card matched your request",
+        "choice": "you selected this agent",
+    }[decision_reason]
+    if decision_reason == "follow_up":
+        body = f"Added your reply to {name} {where} because {why}."
+    elif not card.routable:
+        body = f"Queued for {name} {where} as confirmed, while the agent is {card.status}."
+    else:
+        body = f"Sent to {name} {where} because {why}."
+    await _reply(tenant_id, thread_id, message_id, body, data={"handoff_id": str(handoff["id"])})
+
+
+async def _follow_up(tenant_id: UUID, handoff: dict, message: dict, brief: str) -> dict:
+    state = await db.fetchval(
+        "SELECT state FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        tenant_id,
+        handoff["id"],
+    )
+    if state not in _OPEN:
+        raise Conflict("This handoff is no longer open.", code="handoff_closed")
+    if state == "needs_input":
+        return await services.call(
+            f"{_HANDOFFS}.answer_handoff",
+            tenant_id,
+            handoff["id"],
+            text=brief,
+            answered_by=message["author_id"],
+            message_id=message["id"],
+            post_to_thread=False,
+        )
+    return await services.call(
+        f"{_HANDOFFS}.add_follow_up",
+        tenant_id,
+        handoff["id"],
+        text=brief,
+        created_by=message["author_id"],
+        message_id=message["id"],
+    )
+
+
+async def _apply_decision(
+    tenant_id: UUID,
+    thread_id: UUID,
+    message: dict,
+    thread: ThreadContext,
+    open_handoff: dict | None,
+    cards: list[Card],
+    evaluation: Evaluation,
+) -> None:
+    decision = evaluation.decision
+    if decision.action == "answer":
+        body, citations = await _answer(tenant_id, evaluation, cards)
+        await _reply(tenant_id, thread_id, message["id"], body, data={"citations": citations})
+    elif decision.action == "clarify":
+        await _clarify(tenant_id, thread_id, message, decision, cards)
+    elif decision.agent_ids:
+        by_id = {card.agent_id: card for card in cards}
+        targets = [by_id[agent_id] for agent_id in decision.agent_ids]
+        handoffs = await _create_handoffs(tenant_id, thread_id, message, targets, decision.brief, thread)
+        for card, handoff in zip(targets, handoffs, strict=True):
+            await _acknowledge(tenant_id, thread_id, message["id"], card, handoff, decision.reason)
+    else:
+        card = next(card for card in cards if card.agent_id == decision.agent_id)
+        if open_handoff and card.agent_id == thread.open_handoff_agent_id:
+            handoff = await _follow_up(tenant_id, open_handoff, message, decision.brief)
+            reason = "follow_up"
+        else:
+            (handoff,) = await _create_handoffs(tenant_id, thread_id, message, [card], decision.brief, thread)
+            reason = decision.reason
+        await _acknowledge(tenant_id, thread_id, message["id"], card, handoff, reason)
+    await log_activity(
+        tenant_id,
+        actor_type="orchestrator",
+        action="orchestrator.routed",
+        entity_type="message",
+        entity_id=message["id"],
+        details={"decision": decision.action, "reason": decision.reason},
+    )
+
+
+async def route_message(tenant_id: UUID, thread_id: UUID, message: dict) -> None:
+    """Route a stored user message. The handoff, reply marker and route log commit together."""
+    failure = None
+    async with db.transaction():
+        await db.advisory_xact_lock(f"orchestrator.thread:{tenant_id}:{thread_id}")
+        stored = await db.fetchrow(
+            "SELECT * FROM messages WHERE tenant_id = $1 AND thread_id = $2 AND id = $3 AND kind = 'user'",
+            tenant_id,
+            thread_id,
+            message["id"],
+        )
+        if stored is None:
+            raise NotFound("Message not found.")
+        message = stored
+        if await db.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM messages
+                WHERE tenant_id = $1 AND thread_id = $2 AND kind IN ('orchestrator', 'choice')
+                  AND data->>'reply_to' = $3
+            ) OR EXISTS (
+                SELECT 1 FROM handoffs h
+                WHERE h.tenant_id = $1 AND h.thread_id = $2
+                  AND (h.idempotency_key = 'msg:' || $3 OR h.idempotency_key LIKE 'msg:' || $3 || ':%'
+                    OR h.answer_message_id = $4
+                    OR EXISTS (
+                        SELECT 1 FROM handoff_follow_ups f
+                        WHERE f.tenant_id = $1 AND f.handoff_id = h.id AND f.message_id = $4
+                    ))
+            )
+            """,
+            tenant_id,
+            thread_id,
+            str(message["id"]),
+            message["id"],
+        ):
+            return
+        cards = await load_cards(tenant_id)
+        thread, open_handoff = await _thread_context(tenant_id, thread_id, message=message)
+        config, _ = await settings.load(tenant_id)
+        evaluation = await evaluate(message["body"], thread, cards, config, tenant_id=tenant_id)
+        try:
+            # Keep the already-incurred model usage if applying its decision fails.
+            async with db.transaction():
+                await _apply_decision(tenant_id, thread_id, message, thread, open_handoff, cards, evaluation)
+        except Exception as exc:
+            failure = exc
+    if failure is not None:
+        raise failure
+
+
+async def resolve_choice(tenant_id: UUID, message_id: UUID, agent_id: UUID | str) -> dict:
+    async with db.transaction():
+        choice = await db.fetchrow(
+            """
+            SELECT * FROM messages WHERE tenant_id = $1 AND id = $2 AND kind = 'choice'
+              AND author_type = 'orchestrator' FOR UPDATE
+            """,
+            tenant_id,
+            message_id,
+        )
+        if choice is None:
+            raise NotFound("Choice not found.")
+        data = choice["data"]
+        if data.get("resolved"):
+            raise Conflict("This choice has already been resolved.", code="choice_resolved")
+        cards = await load_cards(tenant_id)
+        if agent_id == "all":
+            if not data.get("offer_all_agents"):
+                raise BadRequest("All agents was not offered in this choice.", code="invalid_choice")
+            targets = [card for card in cards if card.broadcast_eligible]
+            if not targets:
+                raise Conflict("No connected agents are available.", code="no_available_agents")
+        else:
+            card = next((card for card in cards if card.agent_id == str(agent_id)), None)
+            if card is None:
+                raise NotFound("Agent not found.")
+            if not any(item["agent_id"] == card.agent_id for item in data.get("candidates", [])):
+                raise BadRequest("Select one of the agents offered in this choice.", code="invalid_choice")
+            targets = [card]
+        thread_id = choice["thread_id"]
+        original = await db.fetchrow(
+            "SELECT * FROM messages WHERE tenant_id = $1 AND thread_id = $2 AND id = $3 AND kind = 'user'",
+            tenant_id,
+            thread_id,
+            UUID(data["original_message_id"]),
+        )
+        if original is None:
+            raise NotFound("Original message not found.")
+        thread, _ = await _thread_context(tenant_id, thread_id, message=original)
+        handoffs = await _create_handoffs(tenant_id, thread_id, original, targets, data["brief"], thread)
+        if agent_id == "all":
+            data = {**data, "resolved": {"agent_id": "all", "agent_name": "All agents"}}
+        else:
+            (handoff,) = handoffs
+            data = {
+                **data,
+                "resolved": {
+                    "agent_id": str(agent_id),
+                    "agent_name": targets[0].name,
+                    "handoff_id": handoff["public_id"],
+                },
+                "handoff_id": str(handoff["id"]),
+            }
+        await db.execute("UPDATE messages SET data = $3 WHERE tenant_id = $1 AND id = $2", tenant_id, message_id, data)
+        for card, handoff in zip(targets, handoffs, strict=True):
+            await _acknowledge(tenant_id, thread_id, message_id, card, handoff, "choice")
+        updated = await services.call(f"{_DESK}.get_message", tenant_id, message_id)
+        # A live update can replace an existing card without allocating a new message sequence.
+        await publish(tenant_id, thread_topic(thread_id), {"message": updated}, event="message")
+        return {"handoffs": handoffs} if agent_id == "all" else {"handoff": handoffs[0]}

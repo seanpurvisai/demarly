@@ -1,0 +1,105 @@
+.map-frame {
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--background);
+}
+.map-toolbar, .map-footnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  background: var(--surface);
+}
+.map-toolbar { padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.map-footnote { padding: 10px 20px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--muted-foreground); }
+.map-canvas { width: 100%; height: max(540px, calc(100dvh - 300px)); }
+.map-legend, .map-legend span { display: flex; align-items: center; }
+.map-legend { gap: 20px; font-size: 13px; color: var(--muted-foreground); }
+.map-legend span { gap: 8px; }
+.map-legend i { width: 24px; border-top: 2px dashed var(--control); }
+.map-legend .map-legend-active { position: relative; border-color: var(--accent); }
+.map-legend-active::after {
+  content: ""; position: absolute; top: -4px; left: 9px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+}
+.agent-map-flow.react-flow {
+  --xy-background-color: var(--background);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--raised);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--rule);
+  --xy-controls-box-shadow: none;
+  --xy-attribution-background-color: transparent;
+}
+.agent-map-flow .react-flow__controls {
+  display: flex; flex-direction: row; overflow: hidden;
+  border: 1px solid var(--rule-strong); border-radius: 8px;
+  box-shadow: var(--elev-sm);
+}
+.agent-map-flow .react-flow__controls-button { width: 32px; height: 32px; border: 0; }
+.agent-map-flow .react-flow__controls-button + button { border-left: 1px solid var(--rule); }
+.agent-map-flow .react-flow__controls-button svg { fill: currentColor; }
+.agent-map-flow .react-flow__controls-button:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: -2px; }
+.agent-map-flow .react-flow__attribution { opacity: 0.6; }
+.agent-map-flow .react-flow__attribution a { color: var(--muted-foreground); }
+
+.map-agent-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  text-align: left;
+  cursor: grab;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--rule-strong);
+  border-radius: 12px;
+  box-shadow: var(--elev-sm);
+  transition: border-color 150ms var(--ease, ease), background-color 150ms var(--ease, ease), transform 150ms var(--ease, ease);
+}
+.map-agent-card[data-root] {
+  padding: 18px 20px;
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--rule-strong));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), var(--elev-md);
+}
+.map-agent-name { font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.005em; }
+.map-agent-card[data-root] .map-agent-name { font-size: 20px; line-height: 26px; }
+.map-agent-card:hover { border-color: var(--control); background-color: var(--raised); box-shadow: var(--elev-md); }
+.map-agent-card[data-root]:hover { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.map-agent-card:active { cursor: grabbing; }
+.map-agent-card[aria-pressed=true], .map-agent-card:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.map-agent-footer { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.map-agent-card[data-active] { border-color: var(--accent); }
+.agent-map-flow .react-flow__handle {
+  pointer-events: none; width: 8px; height: 8px; min-width: 0; min-height: 0; z-index: 1;
+  border: 2px solid var(--background); background: var(--control);
+}
+.agent-map-flow .react-flow__node:has(.map-agent-card[data-active]) .react-flow__handle-top,
+.agent-map-flow .react-flow__node:has(.map-agent-card[data-root]) .react-flow__handle-bottom { background: var(--accent); }
+
+/* Reporting lines: a calm dashed drift when idle, a quicker lime run while work is in flight. */
+.map-link-line {
+  fill: none; stroke: var(--control); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 4 6; animation: map-link-flow 2.4s linear infinite;
+}
+.map-link[data-active] .map-link-line {
+  stroke: var(--accent); stroke-width: 2.25; stroke-dasharray: 7 5;
+  animation: map-link-run 0.5s linear infinite;
+}
+@keyframes map-link-flow { to { stroke-dashoffset: -20; } }
+@keyframes map-link-run { to { stroke-dashoffset: -24; } }
+.map-link-static { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .map-link-line, .map-link[data-active] .map-link-line { animation: none; }
+  .map-link-marker { display: none; }
+  .map-link-static { display: block; }
+  .map-agent-card { transition: none; }
+}

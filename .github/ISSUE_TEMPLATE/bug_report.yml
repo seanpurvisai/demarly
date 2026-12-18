@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Demarly does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Do not include secrets, tokens, passwords, personal data or private hostnames.
+        Security problems go to a private advisory instead (see the link on the "New issue" page).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run Demarly?
+      options:
+        - Local development (API and web on my machine)
+        - Docker Compose (profile "full")
+        - Cloudflare kit
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD`, or the version shown at /api/health.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent involved (if any)
+      placeholder: Claude Duet, OpenAI Dot, Grok Bot, Muse, Hermes on a VPS, managed agent, ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Relevant API or browser console output, with secrets removed.
+      render: text

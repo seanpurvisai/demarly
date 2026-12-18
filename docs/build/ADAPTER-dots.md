@@ -1,0 +1,21 @@
+# OpenAI Dot mailbox wake
+
+## Background (December 2, 2026)
+
+- **Confirmed by OpenAI.** A Dot can monitor events from a connected ChatGPT plugin. The MCP server advertises a top-level `events` capability in `initialize` or `server/discover` and serves `events/list`, `events/subscribe` and `events/unsubscribe`. The user sets up monitoring in ChatGPT. The server verifies the supplied HTTPS callback by sending a signed challenge and checking the echo. Matching events go to that callback as Standard Webhooks requests. An HTTP success acknowledges receipt. ChatGPT processes the event asynchronously. This flow uses MCP for discovery and subscription and HTTPS webhooks for delivery. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+- **Corroborated elsewhere.** Paperclip's experimental Dot runner (MIT) documents a live OAuth connection and signed subscription on October 7, 2026, in which the Dot woke without a chat message, fetched a mailbox reference and completed an assignment. [Paperclip](https://github.com/paperclipai/paperclip)
+- **Other surfaces.** MCP resource update notifications signal changes on an MCP connection. The OpenAI plugin guide documents the signed event callback as the trigger for a new run. The separate [Workspace Agents API](https://developers.openai.com/workspace-agents) requires a published agent's API channel and a Workspace Agent access token. Personal Dots support user-configured recurring tasks, which can ask the Dot to check its inbox if the plugin is available to that task. [Dot tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory)
+- **Deployment assumptions to verify.** The user's ChatGPT account and workspace must allow the private plugin, OAuth and event monitoring. The cloud client must be able to reach the Demarly MCP URL over public HTTPS. A local MCP client and simulated receiver can verify the protocol and inbox lifecycle. A live Dot is required to confirm discovery, background execution and any write approvals for this particular plugin.
+
+## Connect a Dot
+
+1. Create a ChatGPT link in OAuth mode with `handoffs:work` and attach a mailbox agent. Add the link's MCP URL to the private ChatGPT plugin, authorize it and rescan it for events. If the API runs with an explicit feature allowlist, include `dots` along with MCP, OAuth, agents, handoffs and adapters.
+2. Ask the Dot to call `demarly_whoami`, find the correct mailbox agent, and monitor `demarly.dot.mailbox_updated` with `agent` set to that agent's `public_id`. Ask it to check only that agent's inbox whenever the event arrives and follow the [Demarly handoff procedure](../../skills/demarly/SKILL.md#handoffs). Enabling monitoring is a separate action in ChatGPT.
+3. Assign a harmless test handoff. Confirm that the Dot calls `handoff_inbox` and completes it without a manual inbox prompt. The callback response shows receipt. Acceptance and completion are visible on the handoff.
+4. For manual or scheduled polling, use the [Dot inbox prompt](../../skills/demarly/DOT-INBOX.md). Stop monitoring in ChatGPT to unsubscribe.
+
+## Delivery and scope
+
+Each subscription is bound to an OAuth grant, callback URL and one mailbox agent on that link. Demarly keeps subscriptions in Postgres, encrypts the signing keys, and validates public HTTPS destinations at connection time. A subscription grants up to 24 hours before renewal. An OAuth token refresh keeps the subscription ID. Delivery rechecks the grant, link scopes, mailbox assignment and accept window.
+
+The verified subscription can wake an offline mailbox agent. When the handoff becomes available in the inbox, the same transaction queues a `dots.wake` job per matching subscription. Matching Dot subscriptions take precedence over a generic wake URL for that assignment. The JSON event carries the agent's public ID and the handoff's public ID. Retries reuse the event ID. A Dot that receives multiple events checks the current inbox for unaccepted assignments. The inbox supplies task content and maintains assignment state. Event replay is unavailable (`cursor: null`). Use inbox polling to recover after a missed wake, and inbox reads or progress calls for follow-ups on active work. This event covers new assignments.

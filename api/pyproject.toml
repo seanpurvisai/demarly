@@ -1,0 +1,69 @@
+[project]
+name = "demarly"
+version = "0.1.0"
+description = "Demarly v2 API: cockpit for agents the user already has"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "composio>=0.35.0",
+    "cronsim>=2.9",
+    "cryptography>=51.0.0",
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "joserfc>=1.8.0",
+    "markitdown[docx,pdf,pptx,xlsx]>=0.1.9",
+    "mcp>=2.3.0",
+    "pgvector>=0.5.1",
+    "playwright>=1.51,<2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "python-multipart>=0.0.34",
+    "sse-starlette>=3.7.1",
+    "tzdata>=2026.6",
+    "uvicorn[standard]>=0.55.0",
+    "websockets>=17.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["demarly"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "ASYNC", "RUF"]
+ignore = [
+    "B008",    # FastAPI Depends() in argument defaults
+    "RUF012",  # mutable class attributes on pydantic models are fine
+    "SIM105",  # try/except/pass is often clearer than contextlib.suppress in async code
+    "ASYNC109",  # a `timeout=` parameter is the natural API for stop() and drain()
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011", "ASYNC110"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["demarly", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+pythonpath = ["."]
+# importlib mode: test directories need no __init__.py and file names may repeat across directories.
+addopts = "-ra -q --import-mode=importlib"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]

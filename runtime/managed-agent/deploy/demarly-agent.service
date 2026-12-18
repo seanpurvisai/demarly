@@ -1,0 +1,44 @@
+# Installed by deploy/install.sh as /etc/systemd/system/demarly-agent.service.
+# @NODE@ is replaced with the absolute path of the verified Node binary at install time.
+[Unit]
+Description=Demarly managed agent runtime
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=demarly-agent
+Group=demarly-agent
+# agent.env is root:root 0600: systemd (PID 1) reads it before dropping to demarly-agent. It holds
+# DEMARLY_AGENT_ID, engine/model settings and OPENROUTER_API_KEY, which the daemon removes from its env.
+EnvironmentFile=-/etc/demarly-agent/agent.env
+Environment=DEMARLY_AGENT_SOCKET=/run/demarly-agent/agent.sock
+Environment=DEMARLY_AGENT_STATE_DIR=/var/lib/demarly-agent
+ExecStart=@NODE@ /opt/demarly-agent/current/bin/demarly-agentd.js
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+RuntimeDirectory=demarly-agent
+RuntimeDirectoryMode=0750
+StateDirectory=demarly-agent
+StateDirectoryMode=0700
+UMask=0007
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

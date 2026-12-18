@@ -1,0 +1,14 @@
+# gitleaks configuration for CI: the default rules plus allowlisted test fixtures.
+title = "Demarly gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake credentials used as fixtures in the API test suite"
+condition = "AND"
+paths = ['''(^|/)api/tests/''']
+regexes = [
+  '''boat_test_0123456789abcdefSECRET''',
+  '''sk-live-1234567890abcd''',
+]

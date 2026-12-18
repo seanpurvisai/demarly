@@ -1,0 +1,28 @@
+# Local check of the Cloudflare images without Wrangler: API and web on separate loopback ports.
+# Uses the development Postgres from the repo root (`docker compose up -d db`). See README.md.
+name: demarly-deploytest
+services:
+  api:
+    image: demarly-deploytest-api
+    build:
+      context: ../..
+      dockerfile: deploy/cloudflare/api.Dockerfile
+    environment:
+      DATABASE_URL: ${DEPLOYTEST_DATABASE_URL:-postgresql://demarly:demarly@host.docker.internal:5433/demarly_deploytest}
+      AUTH_MODE: password
+      OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      PUBLIC_API_URL: http://localhost:18100
+      PUBLIC_WEB_URL: http://localhost:13100
+      WEB_ORIGINS: http://localhost:18100,http://localhost:13100
+      AUTO_MIGRATE: "true"
+      JOBS_WORKER: "true"
+      JOBS_CONCURRENCY: "2"
+      STORAGE_BACKEND: disk
+    ports: ["127.0.0.1:18100:8100"]
+  web:
+    image: demarly-deploytest-web
+    build:
+      context: ../..
+      dockerfile: deploy/cloudflare/web.Dockerfile
+    ports: ["127.0.0.1:13100:3100"]

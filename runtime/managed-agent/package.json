@@ -1,0 +1,32 @@
+{
+  "name": "@demarly/managed-agent-runtime",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Demarly managed-agent runtime that runs inside one Boat VM: a supervised service, a durable run journal, the agentctl shim and the Pi engine (OpenRouter).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "demarly-agentd": "bin/demarly-agentd.js",
+    "demarly-agentctl": "bin/agentctl.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "deploy/",
+    "README.md",
+    "package-lock.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check bin/agentctl.js && node --check bin/demarly-agentd.js && node --check src/service.js && node --check src/pi-engine.js && node --check src/history.js",
+    "pack:release": "node scripts/pack-release.js",
+    "verify:release": "node scripts/verify-release.js"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0"
+  }
+}

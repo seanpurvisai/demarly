@@ -1,0 +1,244 @@
+"use client";
+// Every message kind as its own entry: the orchestrator with the Demarly mark, agents with their logos.
+import Link from "next/link";
+
+import { Button } from "@/components/ui/button";
+import { IdTag } from "@/components/ui/id-tag";
+import { Notice } from "@/components/ui/notice";
+import { StatusPill } from "@/components/ui/status-pill";
+import { ApprovalCard } from "@/features/connectors";
+import type { Approval } from "@/features/connectors/types";
+import { ReplyBox } from "@/features/handoffs/answer-box";
+import { costLabel, isTerminal } from "@/features/handoffs/logic";
+import { RichText } from "@/features/handoffs/markdown";
+import type { Handoff } from "@/features/handoffs/types";
+import { AgentLogo } from "@/features/agents/agent-logo";
+import { CitationTag } from "@/features/knowledge/citation-tag";
+import { ORCHESTRATOR_NAME } from "@/lib/brand";
+import { useApi } from "@/lib/swr";
+
+import { AgentAvatar, AgentRef, useAgent } from "./agent-chip";
+import { ChoiceEntry } from "./choice-entry";
+import { EntryFrame } from "./entry-frame";
+import { HandoffTicket } from "./handoff-ticket";
+import { handoffFor } from "./messages";
+import type { Entry } from "./types";
+
+/** Citation ids from `data.citations`, which may be plain ids or objects carrying one. */
+export function citationIds(raw: unknown): { id: string; pageId: string | null }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { id: string; pageId: string | null }[] = [];
+  for (const c of raw) {
+    if (typeof c === "string" && c) out.push({ id: c, pageId: null });
+    else if (c && typeof c === "object") {
+      const o = c as Record<string, unknown>;
+      const id = typeof o.citation_id === "string" ? o.citation_id : typeof o.id === "string" ? o.id : "";
+      if (id) out.push({ id, pageId: typeof o.page_id === "string" ? o.page_id : null });
+    }
+  }
+  return out;
+}
+
+function Citations({ raw }: { raw: unknown }) {
+  const ids = citationIds(raw);
+  if (!ids.length) return null;
+  return (
+    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1" aria-label="Citations">
+      {ids.map((c) => (
+        <li key={c.id}>
+          <CitationTag id={c.id} pageId={c.pageId} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function UserEntry({ entry, onRetry, onDiscard }: { entry: Entry; onRetry: (id: string) => void; onDiscard: (id: string) => void }) {
+  return (
+    <EntryFrame
+      kind="user"
+      label="You"
+      time={entry.created_at}
+      aside={entry.pending ? <span className="text-subtle-foreground">Sending</span> : entry.failed ? <span className="font-semibold text-danger">Not sent</span> : null}
+    >
+      <p className="text-body break-words whitespace-pre-wrap">{entry.body}</p>
+      {entry.failed ? (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <p className="text-small text-danger">{entry.failed}</p>
+          <Button size="sm" variant="secondary" onClick={() => onRetry(entry.id)}>
+            Send again
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onDiscard(entry.id)}>
+            Discard
+          </Button>
+        </div>
+      ) : null}
+    </EntryFrame>
+  );
+}
+
+function ResultEntry({ entry, handoff }: { entry: Entry; handoff: Handoff | null }) {
+  const outcome = typeof entry.data.outcome === "string" ? entry.data.outcome : "done";
+  const agent = useAgent(handoff?.agent_id);
+  const done = outcome === "done";
+  const cost = handoff && isTerminal(handoff.state) ? costLabel(handoff) : "cost not reported";
+  const failed = outcome === "failed" || outcome === "expired";
+  return (
+    <EntryFrame
+      kind="result"
+      label={done ? "Result" : "Handoff ended"}
+      time={entry.created_at}
+      avatar={<AgentAvatar agent={agent} />}
+      aside={
+        <>
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            via <AgentRef agentId={handoff?.agent_id} name={handoff?.agent_name ?? "the agent"} size={16} />
+          </span>
+          {handoff ? <IdTag id={handoff.display_id} /> : null}
+          {!done ? <StatusPill status={outcome} variant="plain" /> : null}
+        </>
+      }
+    >
+      <div className={failed ? "rounded-lg border border-danger/30 bg-danger-soft px-4 py-3" : "rounded-lg border border-rule bg-surface px-4 py-3 shadow-xs"}>
+        {done ? (
+          <RichText source={entry.body || "Done."} />
+        ) : (
+          <p className={failed ? "text-body break-words text-danger" : "text-body break-words"}>{entry.body}</p>
+        )}
+        <Citations raw={entry.data.citations} />
+      </div>
+      <p className="mt-2 flex flex-wrap items-center gap-x-3 text-caption text-subtle-foreground">
+        <span className="tabular">{cost}</span>
+        {handoff ? (
+          <Link href={`/handoffs/${handoff.public_id}`} className="text-accent underline-offset-4 hover:underline">
+            Open {handoff.display_id}
+          </Link>
+        ) : null}
+      </p>
+    </EntryFrame>
+  );
+}
+
+function QuestionEntry({ entry, handoff, onHandoff }: { entry: Entry; handoff: Handoff | null; onHandoff: (h: Handoff) => void }) {
+  const qid = entry.data.question_id;
+  const q = handoff?.question ?? null;
+  const agent = useAgent(handoff?.agent_id);
+  const current = !!handoff && handoff.state === "needs_input" && !!q && (!qid || q.id === qid) && q.answer == null;
+  const answered = !!q && (!qid || q.id === qid) && q.answer != null;
+  return (
+    <EntryFrame
+      kind="question"
+      label={`${agent?.name ?? handoff?.agent_name ?? "An agent"} asks`}
+      time={entry.created_at}
+      avatar={<AgentAvatar agent={agent} />}
+      aside={handoff ? <IdTag id={handoff.display_id} /> : null}
+    >
+      <div className={current ? "rounded-lg border border-attention/40 bg-surface px-4 py-3 shadow-xs" : "rounded-lg border border-rule bg-surface px-4 py-3"}>
+        <p className="text-body break-words whitespace-pre-wrap">{entry.body}</p>
+        <div className="mt-3">
+          {current && handoff ? (
+            <ReplyBox handoff={handoff} mode="answer" compact onSent={onHandoff} />
+          ) : answered && q ? (
+            <p className="rounded-md bg-surface-muted px-3 py-2 text-small break-words whitespace-pre-wrap">
+              <span className="font-semibold">Your answer: </span>
+              {q.answer}
+            </p>
+          ) : handoff ? (
+            <p className="text-small text-muted-foreground">
+              {isTerminal(handoff.state) ? "This handoff has ended, so the question is closed." : "Not waiting on this question any more."}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </EntryFrame>
+  );
+}
+
+function ApprovalEntry({ entry }: { entry: Entry }) {
+  const id = entry.data.approval_id ?? entry.data.approval?.id ?? null;
+  const { data, error } = useApi<Approval>(id ? `/approvals/${encodeURIComponent(id)}` : null);
+  const approval = data ?? entry.data.approval ?? null;
+  return (
+    <EntryFrame kind="approval" label="Approval needed" time={entry.created_at} avatar={<AgentLogo is_orchestrator size={28} />}>
+      <div>
+        {approval ? (
+          <ApprovalCard approval={approval} />
+        ) : error ? (
+          <Notice tone="attention" title="This approval could not be loaded">
+            {entry.body || "Open Connectors to see what is waiting."}
+          </Notice>
+        ) : (
+          <p className="text-body break-words">{entry.body || "An approval is waiting."}</p>
+        )}
+      </div>
+    </EntryFrame>
+  );
+}
+
+export function EntryView({
+  entry,
+  live,
+  onRetry,
+  onDiscard,
+  onHandoff,
+}: {
+  entry: Entry;
+  live: Record<string, Handoff>;
+  onRetry: (id: string) => void;
+  onDiscard: (id: string) => void;
+  onHandoff: (h: Handoff) => void;
+}) {
+  const handoff = handoffFor(entry, live);
+  switch (entry.kind) {
+    case "user":
+      return <UserEntry entry={entry} onRetry={onRetry} onDiscard={onDiscard} />;
+    case "orchestrator":
+      return (
+        <EntryFrame kind="orchestrator" label={ORCHESTRATOR_NAME} time={entry.created_at} avatar={<AgentLogo is_orchestrator size={28} />}>
+          <RichText source={entry.body} />
+          <Citations raw={entry.data.citations} />
+          {handoff ? (
+            <p className="mt-1.5 text-caption">
+              <Link href={`/handoffs/${handoff.public_id}`} className="text-accent underline-offset-4 hover:underline">
+                Open {handoff.display_id}
+              </Link>
+            </p>
+          ) : null}
+        </EntryFrame>
+      );
+    case "system":
+      return (
+        <EntryFrame kind="system" label="System" time={entry.created_at} quiet>
+          <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{entry.body}</p>
+        </EntryFrame>
+      );
+    case "handoff":
+      return (
+        <EntryFrame kind="handoff" label={ORCHESTRATOR_NAME} time={entry.created_at} avatar={<AgentLogo is_orchestrator size={28} />} aside={<span className="text-muted-foreground">handed this off</span>}>
+          {handoff ? (
+            <HandoffTicket handoff={handoff} onChanged={onHandoff} />
+          ) : (
+            <p className="text-small text-muted-foreground">{entry.body || "A handoff was created."}</p>
+          )}
+        </EntryFrame>
+      );
+    case "result":
+      return <ResultEntry entry={entry} handoff={handoff} />;
+    case "question":
+      return <QuestionEntry entry={entry} handoff={handoff} onHandoff={onHandoff} />;
+    case "choice":
+      return (
+        <EntryFrame kind="choice" label={ORCHESTRATOR_NAME} time={entry.created_at} avatar={<AgentLogo is_orchestrator size={28} />}>
+          <ChoiceEntry entry={entry} />
+        </EntryFrame>
+      );
+    case "approval":
+      return <ApprovalEntry entry={entry} />;
+    default:
+      return (
+        <EntryFrame kind="system" label="Entry" time={entry.created_at} quiet>
+          <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{entry.body}</p>
+        </EntryFrame>
+      );
+  }
+}

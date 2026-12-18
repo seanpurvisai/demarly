@@ -1,0 +1,130 @@
+/* Each mark colour meets 3:1 contrast against its logo tile (--surface-muted).
+   Dark is the default theme, like globals.css. */
+:root,
+[data-theme="dark"] {
+  --managed-eye: #1d1714; /* slot eyes on the pale dark-theme bodies */
+  --managed-lime: #b9c77a;
+  --managed-gold: #efd66d;
+  --managed-amber: #e3b45f;
+  --managed-ochre: #bf963f;
+  --managed-sand: #e6c69c;
+  --managed-copper: #d89b64;
+  --managed-rust: #c47b50;
+  --managed-terracotta: #d18272;
+  --managed-coral: #eb9a86;
+  --managed-brick: #bb6c69;
+  --managed-crimson: #f08287;
+  --managed-raspberry: #dc7b9e;
+  --managed-rose: #f3aec1;
+  --managed-orchid: #d996c9;
+  --managed-plum: #b185b3;
+  --managed-lilac: #c8b2e6;
+  --managed-iris: #a48fe0;
+  --managed-indigo: #8e96d9;
+  --managed-cobalt: #879fea;
+  --managed-azure: #83b0ed;
+  --managed-sky: #a2cfea;
+  --managed-cyan: #7fc9d3;
+  --managed-lagoon: #5eb8ce;
+  --managed-teal: #55b3aa;
+  --managed-jade: #72be99;
+  --managed-mint: #a7daba;
+  --managed-fern: #87b876;
+  --managed-moss: #9ca968;
+  --managed-olive: #c0b56e;
+  --managed-taupe: #bda399;
+  --managed-slate: #a7b4c4;
+  --managed-graphite: #928f98;
+}
+
+[data-theme="light"] {
+  --managed-eye: #fffbf3; /* slot eyes on the deep light-theme bodies */
+  --managed-lime: #586222;
+  --managed-gold: #755d08;
+  --managed-amber: #8a5a0a;
+  --managed-ochre: #6b4813;
+  --managed-sand: #795535;
+  --managed-copper: #934919;
+  --managed-rust: #793411;
+  --managed-terracotta: #8a453f;
+  --managed-coral: #a3402c;
+  --managed-brick: #703732;
+  --managed-crimson: #a71f37;
+  --managed-raspberry: #8e2a57;
+  --managed-rose: #a64e6a;
+  --managed-orchid: #943a81;
+  --managed-plum: #633567;
+  --managed-lilac: #745d97;
+  --managed-iris: #6945ad;
+  --managed-indigo: #484f9b;
+  --managed-cobalt: #3353a3;
+  --managed-azure: #245eaa;
+  --managed-sky: #2c6889;
+  --managed-cyan: #1f6f7a;
+  --managed-lagoon: #116a87;
+  --managed-teal: #176d61;
+  --managed-jade: #246346;
+  --managed-mint: #3f7858;
+  --managed-fern: #4a6739;
+  --managed-moss: #626b37;
+  --managed-olive: #716327;
+  --managed-taupe: #70564b;
+  --managed-slate: #4a5868;
+  --managed-graphite: #504b55;
+}
+
+/* Apply the colour to a mark or swatch alone. */
+[data-managed-color="lime"] { --managed-ink: var(--managed-lime); }
+[data-managed-color="gold"] { --managed-ink: var(--managed-gold); }
+[data-managed-color="amber"] { --managed-ink: var(--managed-amber); }
+[data-managed-color="ochre"] { --managed-ink: var(--managed-ochre); }
+[data-managed-color="sand"] { --managed-ink: var(--managed-sand); }
+[data-managed-color="copper"] { --managed-ink: var(--managed-copper); }
+[data-managed-color="rust"] { --managed-ink: var(--managed-rust); }
+[data-managed-color="terracotta"] { --managed-ink: var(--managed-terracotta); }
+[data-managed-color="coral"] { --managed-ink: var(--managed-coral); }
+[data-managed-color="brick"] { --managed-ink: var(--managed-brick); }
+[data-managed-color="crimson"] { --managed-ink: var(--managed-crimson); }
+[data-managed-color="raspberry"] { --managed-ink: var(--managed-raspberry); }
+[data-managed-color="rose"] { --managed-ink: var(--managed-rose); }
+[data-managed-color="orchid"] { --managed-ink: var(--managed-orchid); }
+[data-managed-color="plum"] { --managed-ink: var(--managed-plum); }
+[data-managed-color="lilac"] { --managed-ink: var(--managed-lilac); }
+[data-managed-color="iris"] { --managed-ink: var(--managed-iris); }
+[data-managed-color="indigo"] { --managed-ink: var(--managed-indigo); }
+[data-managed-color="cobalt"] { --managed-ink: var(--managed-cobalt); }
+[data-managed-color="azure"] { --managed-ink: var(--managed-azure); }
+[data-managed-color="sky"] { --managed-ink: var(--managed-sky); }
+[data-managed-color="cyan"] { --managed-ink: var(--managed-cyan); }
+[data-managed-color="lagoon"] { --managed-ink: var(--managed-lagoon); }
+[data-managed-color="teal"] { --managed-ink: var(--managed-teal); }
+[data-managed-color="jade"] { --managed-ink: var(--managed-jade); }
+[data-managed-color="mint"] { --managed-ink: var(--managed-mint); }
+[data-managed-color="fern"] { --managed-ink: var(--managed-fern); }
+[data-managed-color="moss"] { --managed-ink: var(--managed-moss); }
+[data-managed-color="olive"] { --managed-ink: var(--managed-olive); }
+[data-managed-color="taupe"] { --managed-ink: var(--managed-taupe); }
+[data-managed-color="slate"] { --managed-ink: var(--managed-slate); }
+[data-managed-color="graphite"] { --managed-ink: var(--managed-graphite); }
+
+.managed-ink { color: var(--managed-ink, var(--managed-slate)); }
+.managed-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background-color: var(--managed-ink, var(--managed-slate));
+}
+
+/* Working: only the node square breathes, gently. The shape never moves. */
+@keyframes managed-node-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.managed-ink[data-working] .managed-node {
+  animation: managed-node-pulse 1.6s var(--ease) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .managed-ink[data-working] .managed-node { animation: none; }
+}

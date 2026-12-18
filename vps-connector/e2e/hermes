@@ -1,0 +1,43 @@
+#!/opt/fake/bin/python
+"""Exercise setup's expected Hermes CLI contract using the installed stdio MCP entry."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+if sys.argv[1:] == ["gateway", "restart", "--detach"]:
+    # Match the non-root Hermes CLI response for an installed system gateway.
+    with Path("/tmp/hermes-restarts").open("a") as log:
+        print("denied", file=log)
+    print("System gateway restart requires root. Re-run with sudo.", file=sys.stderr)
+    raise SystemExit(1)
+if sys.argv[1:] != ["mcp", "test", "demarly"]:
+    raise SystemExit(1)
+config = (Path(os.environ["HERMES_HOME"]) / "config.yaml").read_text()
+binary = re.search(r"command: (/.+)", config)
+state = re.search(r"- (/home/demarly/.+)", config)
+assert binary and state
+request = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "clientInfo": {"name": "e2e-hermes", "version": "1"},
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+    },
+}
+messages = [
+    request,
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+]
+response = subprocess.check_output(
+    [binary[1], "mcp-stdio", "--state-dir", state[1]],
+    input="".join(json.dumps(message) + "\n" for message in messages).encode(),
+)
+initialized, listed = [json.loads(line) for line in response.splitlines()]
+assert initialized["result"]["serverInfo"]
+assert "demarly_register" in {tool["name"] for tool in listed["result"]["tools"]}
