@@ -1,7 +1,7 @@
 # API image for the Cloudflare kit and the self-hosted Docker Compose stack. No secrets are baked in:
 # configuration comes from the container environment at start. Runs as the unprivileged `demarly` user.
 # The VPS connector binaries are built from source so the digests the API pins always match.
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS vps
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS vps
 WORKDIR /src
 COPY vps-connector/go.mod vps-connector/go.sum ./
 RUN go mod download
