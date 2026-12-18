@@ -11,7 +11,7 @@ RUN for arch in amd64 arm64; do \
     done
 
 # Build the guest release once per API image and carry its checksum with it.
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS managed-agent
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS managed-agent
 WORKDIR /src
 COPY runtime/managed-agent/package.json runtime/managed-agent/package-lock.json runtime/managed-agent/README.md ./
 COPY runtime/managed-agent/bin ./bin
