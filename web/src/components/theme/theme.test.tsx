@@ -7,6 +7,7 @@ import {
   parsePreference,
   readPreference,
   resolveTheme,
+  scriptString,
   THEME_COLOR,
   THEME_SCRIPT,
   THEME_STORAGE_KEY,
@@ -52,6 +53,13 @@ afterEach(() => {
 });
 
 describe("theme core", () => {
+  it("preserves text without embedding HTML delimiters in the inline script", () => {
+    const value = 'a "quoted" </script> marker';
+    const encoded = scriptString(value);
+    expect(encoded).not.toContain("<");
+    expect(JSON.parse(encoded)).toBe(value);
+  });
+
   it("defaults to dark and ignores unknown stored values", () => {
     expect(DEFAULT_PREFERENCE).toBe("dark");
     expect(parsePreference(null)).toBe("dark");

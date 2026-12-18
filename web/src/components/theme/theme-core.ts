@@ -77,7 +77,7 @@ export function applyTheme(root: HTMLElement, theme: Theme): void {
  * Inline script for <head>: runs before first paint so the page never flashes the wrong theme.
  * It repeats the logic above in plain ES5 (it cannot import). Tests check that both agree.
  */
-function scriptString(value: string): string {
+export function scriptString(value: string): string {
   // Prevent a string from ending the HTML script element before JS parses it.
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
