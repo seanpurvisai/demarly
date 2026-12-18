@@ -1,8 +1,9 @@
 """Cache the OpenRouter text chat models available to the managed inference key."""
 
 import asyncio
-import hashlib
+import hmac
 import re
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -69,13 +70,14 @@ class OpenRouterCatalogue:
         self._transport = transport
         self._clock = clock
         self._lock = asyncio.Lock()
+        self._cache_key = secrets.token_bytes(32)
         self._key_digest: bytes | None = None
         self._last_success: float | None = None
         self._next_refresh = 0.0
         self._catalogue = UNAVAILABLE_CATALOGUE
 
     async def get(self, api_key: str) -> ModelCatalogue:
-        digest = hashlib.sha256(api_key.encode()).digest()
+        digest = hmac.digest(self._cache_key, api_key.encode(), "sha256")
         async with self._lock:
             if self._key_digest != digest:
                 self._key_digest = digest
