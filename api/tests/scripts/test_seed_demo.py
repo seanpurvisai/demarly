@@ -56,4 +56,5 @@ def test_sample_data_uses_reserved_addresses_only():
     texts = [Path(m.__file__).read_text(encoding="utf-8") for m in (seed_demo, demo_kb, demo_provider)]
     for text in texts:
         for address in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", text):
-            assert address.endswith("example.com"), address
+            domain = address.rsplit("@", 1)[1]
+            assert domain == "example.com" or domain.endswith(".example.com"), address

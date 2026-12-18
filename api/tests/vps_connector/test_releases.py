@@ -22,6 +22,11 @@ def release_files(tmp_path, monkeypatch):
     releases._digests.cache_clear()
 
 
+def test_artifact_requires_exact_filename(release_files):
+    assert releases.artifact_path("9.9.9", "demarly-vps-linux-amd64") is not None
+    assert releases.artifact_path("9.9.9", "demarly-vps-linux-amd64\n") is None
+
+
 async def test_setup_message_pins_served_release(client, release_files):
     response = await client.post("/api/connect-attempts", json={"product": "hermes"})
     assert response.status_code == 201, response.text

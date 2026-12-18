@@ -5,7 +5,6 @@ local checkout uses `vps-connector/dist`). Their SHA-256 digests are computed fr
 use, so the digest pinned in the setup message always matches the bytes served here."""
 
 import hashlib
-import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,7 +13,7 @@ from demarly.config import REPO_ROOT, get_settings
 from .schemas import Release
 
 ARCHES = ("amd64", "arm64")
-_NAME = re.compile(r"^demarly-vps-linux-(amd64|arm64)$")
+_ARTIFACTS = {f"demarly-vps-linux-{arch}": arch for arch in ARCHES}
 
 
 def release_dir() -> Path:
@@ -24,9 +23,10 @@ def release_dir() -> Path:
 
 def artifact_path(version: str, name: str) -> Path | None:
     """The file to serve for `/releases/vps/{version}/{name}`, or None."""
-    if version != get_settings().vps_release_version or not _NAME.match(name):
+    arch = _ARTIFACTS.get(name)
+    if version != get_settings().vps_release_version or arch is None:
         return None
-    path = release_dir() / name
+    path = release_dir() / f"demarly-vps-linux-{arch}"
     return path if path.is_file() else None
 
 

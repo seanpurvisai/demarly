@@ -77,12 +77,17 @@ export function applyTheme(root: HTMLElement, theme: Theme): void {
  * Inline script for <head>: runs before first paint so the page never flashes the wrong theme.
  * It repeats the logic above in plain ES5 (it cannot import). Tests check that both agree.
  */
-export const THEME_SCRIPT = `(function(){try{var d=document.documentElement,k=${JSON.stringify(
+export function scriptString(value: string): string {
+  // Prevent a string from ending the HTML script element before JS parses it.
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+export const THEME_SCRIPT = `(function(){try{var d=document.documentElement,k=${scriptString(
   THEME_STORAGE_KEY,
-)},p=null;try{p=localStorage.getItem(k)}catch(e){}if(p!=="dark"&&p!=="light"&&p!=="system")p=${JSON.stringify(
+)},p=null;try{p=localStorage.getItem(k)}catch(e){}if(p!=="dark"&&p!=="light"&&p!=="system")p=${scriptString(
   DEFAULT_PREFERENCE,
-)};var t=p;if(p==="system"){t=window.matchMedia&&!window.matchMedia("(prefers-color-scheme: dark)").matches?"light":"dark"}d.setAttribute(${JSON.stringify(
+)};var t=p;if(p==="system"){t=window.matchMedia&&!window.matchMedia("(prefers-color-scheme: dark)").matches?"light":"dark"}d.setAttribute(${scriptString(
   THEME_ATTRIBUTE,
-)},t);d.style.colorScheme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="light"?${JSON.stringify(
+)},t);d.style.colorScheme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="light"?${scriptString(
   THEME_COLOR.light,
-)}:${JSON.stringify(THEME_COLOR.dark)})}catch(e){}})();`;
+)}:${scriptString(THEME_COLOR.dark)})}catch(e){}})();`;

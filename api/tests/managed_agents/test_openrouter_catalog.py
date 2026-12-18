@@ -96,3 +96,5 @@ async def test_catalogue_never_reuses_a_previous_key_snapshot():
     assert (await directory.get("first-inference-key")).models == {"vendor/one": "One"}
     limited = await directory.get("second-inference-key")
     assert limited.unavailable and not limited.models
+    # Rotating back must discard the second account's retry delay too.
+    assert (await directory.get("first-inference-key")).models == {"vendor/one": "One"}
