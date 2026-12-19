@@ -11,7 +11,7 @@ RUN for arch in amd64 arm64; do \
     done
 
 # Build the guest release once per API image and carry its checksum with it.
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS managed-agent
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS managed-agent
 WORKDIR /src
 COPY runtime/managed-agent/package.json runtime/managed-agent/package-lock.json runtime/managed-agent/README.md ./
 COPY runtime/managed-agent/bin ./bin
@@ -22,7 +22,7 @@ RUN npm run pack:release
 
 # Offline x11vnc, websockify and noVNC for the agent screen. Managed VMs (Ubuntu 24.04, amd64) cannot
 # reach apt, so the API uploads this digest-pinned bundle when a VM lacks them.
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS screen-tools
+FROM --platform=linux/amd64 ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS screen-tools
 COPY runtime/screen-tools/build-bundle.sh runtime/screen-tools/install.sh /src/
 RUN sh /src/build-bundle.sh /out
 
