@@ -148,6 +148,6 @@ describe("write policy", () => {
 
 describe("WHERE_MAP_LABEL", () => {
   it("names where an agent runs, exactly", () => {
-    expect(WHERE_MAP_LABEL).toEqual({ cloud: "Cloud VM", your_machine: "Your Server", local_harness: "Local Machine" });
+    expect(WHERE_MAP_LABEL).toEqual({ cloud: "Cloud VM", your_machine: "Your Server", local_harness: "Local Machine", terminal: "Terminal" });
   });
 });

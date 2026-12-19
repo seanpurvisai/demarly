@@ -23,6 +23,7 @@ const logoFiles: Record<string, { file: string; mode: "mono" | "color" }> = {
   gemini: { file: "gemini-color", mode: "color" },
   cursor: { file: "cursor", mode: "mono" },
   hermes: { file: "hermesagent", mode: "mono" },
+  hermes_cli: { file: "hermesagent", mode: "mono" },
   openclaw: { file: "openclaw-color", mode: "color" },
   opencode: { file: "opencode", mode: "mono" },
 };

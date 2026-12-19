@@ -14,6 +14,7 @@ export const products = {
   gemini: { label: "Gemini", mark: "gemini" },
   cursor: { label: "Cursor", mark: "cursor" },
   hermes: { label: "Hermes", mark: "nous" },
+  hermes_cli: { label: "Hermes CLI", mark: "nous" },
   openclaw: { label: "OpenClaw", mark: "openclaw" },
   opencode: { label: "OpenCode", mark: "opencode" },
   custom: { label: "Custom agent", mark: "custom" },

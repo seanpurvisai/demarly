@@ -270,11 +270,17 @@ async def test_client_id_metadata_document(flow, monkeypatch, db):
 
     async def fake_fetch(target: str) -> dict:
         fetched.append(target)
-        return {"client_id": url, "client_name": "Hosted client", "redirect_uris": [REDIRECT]}
+        return {
+            "client_id": url,
+            "client_name": "Hosted client",
+            "redirect_uris": ["http://localhost/callback", "http://127.0.0.1/callback"],
+        }
 
     monkeypatch.setattr(oauth_clients, "fetch_client_metadata", fake_fetch)
     f = await flow()
     f.client_id = url
+    # A native client can pick a listener port when its public metadata omits the port.
+    f.redirect_uri = "http://127.0.0.1:48591/callback"
     await f.authorize()
     assert f.request_id
     async with f.server.http() as http:

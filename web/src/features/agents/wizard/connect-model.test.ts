@@ -55,8 +55,11 @@ const tile = (id: string) => tileFor(id) as Tile;
 const registered = { registered_at: at(3), agent_id: "a1", agent_public_id: "agt_1" };
 
 describe("tiles", () => {
-  it("offers the seven cloud and VPS tiles, Muse marked experimental, no bridge", () => {
-    expect(TILES.map((t) => t.product)).toEqual(["openai_dot", "claude_duet", "grok_bot", "muse", "hermes", "openclaw", "custom"]);
+  it("separates cloud, terminal and server clients, keeping the local bridge out of the picker", () => {
+    const ids = (family: Tile["family"]) => TILES.filter((t) => t.family === family).map((t) => t.product);
+    expect(ids("cloud")).toEqual(["openai_dot", "claude_duet", "grok_bot", "muse"]);
+    expect(ids("terminal")).toEqual(["claude_code", "codex", "hermes_cli"]);
+    expect(ids("vps")).toEqual(["hermes", "openclaw", "custom"]);
     expect(TILES.filter((t) => t.experimental).map((t) => t.product)).toEqual(["muse"]);
     expect(tile("custom").name).toBe("Other VPS agent");
     expect(tileFor("bridge")).toBeNull();
@@ -64,6 +67,18 @@ describe("tiles", () => {
 });
 
 describe("panel state machine", () => {
+  it.each(["claude_code", "codex", "hermes_cli"] as const)("waits for real %s sign-in and registration", (product) => {
+    const t = tile(product);
+    const a = attempt({ product, terminal_commands: { add: "client mcp add demarly", login: "login", remove: "remove" } });
+    const view = (over: Partial<ConnectAttempt>) => panelView({ tile: t, attempt: { ...a, ...over }, acted: { connector: true } });
+    expect(view({})).toMatchObject({ stage: "connector", primary: "copy_command", waiting: true, registered: false });
+    expect(view({ terminal_commands: null }).primary).toBe("copy_url");
+    expect(view({ auth_mode: "token" }).primary).toBe("start_again");
+    expect(view({ error_code: "consent_rejected" }).failure?.retry).toBe("retry_consent");
+    expect(view({ phase: "authorized" })).toMatchObject({ stage: "message", primary: "copy_message", registered: false });
+    expect(view({ phase: "connected", ...registered })).toMatchObject({ stage: "finish", primary: "view_agent" });
+  });
+
   it("shows nothing actionable until the attempt exists", () => {
     expect(panelView({ tile: tile("openai_dot"), attempt: null, acted: {} })).toMatchObject({ stage: "connector", primary: null, failure: null });
     expect(panelView({ tile: tile("hermes"), attempt: null, acted: {} }).stage).toBe("message");

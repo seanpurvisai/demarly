@@ -50,12 +50,14 @@ export const WHERE_LABEL: Record<Where, string> = {
   cloud: "Runs in the cloud",
   your_machine: "Runs on your server",
   local_harness: "On this computer, through the bridge",
+  terminal: "Checks in from your terminal",
 };
 
 export const WHERE_SHORT: Record<Where, string> = {
   cloud: "Cloud",
   your_machine: "Your server",
   local_harness: "On this computer",
+  terminal: "Terminal",
 };
 
 /** Where an agent runs, as shown in the footer of its card on the agent map. */
@@ -63,6 +65,7 @@ export const WHERE_MAP_LABEL: Record<Where, string> = {
   cloud: "Cloud VM",
   your_machine: "Your Server",
   local_harness: "Local Machine",
+  terminal: "Terminal",
 };
 
 export const CHECKS_WHEN_ASKED_LABEL = "Only checks when you ask";

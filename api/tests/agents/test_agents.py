@@ -28,7 +28,7 @@ CARD_FIELDS = {
 }
 AGENT_FIELDS = CARD_FIELDS | {
     "adapter_config", "position", "secret_names", "paused_at", "last_seen_at", "created_at", "product", "link_kind",
-    "delivery_mode",
+    "delivery_mode", "can_set_up_automatic_checking",
 }
 
 
