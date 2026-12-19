@@ -5,7 +5,6 @@ import { Check, ChevronDown, Circle, CircleAlert, ExternalLink } from "lucide-re
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FormField } from "@/components/ui/form-field";
@@ -69,7 +68,6 @@ function connectorSteps(tile: Tile): ReactNode[] {
       return [
         <>In your personal Muse chat, paste the message and send it.</>,
         <>Open the connection screen Muse offers, then choose <B>Allow</B> on Demarly&apos;s screen.</>,
-        <>Muse support for custom connectors is still experimental. If it cannot add one, nothing is changed.</>,
       ];
     default:
       return [];
@@ -166,7 +164,6 @@ export function ConnectPanel(props: PanelProps) {
         <div className="contents">
           <h2 id={headingId} className="col-start-2 row-start-1 flex flex-wrap items-center gap-2 font-display text-section">
             {tile.name}
-            {tile.experimental ? <Badge variant="attention">Experimental</Badge> : null}
           </h2>
           {tile.product !== "grok_bot" || !registered ? (
             <p className="col-span-full row-start-2 text-small text-muted-foreground">

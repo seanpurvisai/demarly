@@ -60,7 +60,6 @@ describe("tiles", () => {
     expect(ids("cloud")).toEqual(["openai_dot", "claude_duet", "grok_bot", "muse"]);
     expect(ids("terminal")).toEqual(["claude_code", "codex", "hermes_cli"]);
     expect(ids("vps")).toEqual(["hermes", "openclaw", "custom"]);
-    expect(TILES.filter((t) => t.experimental).map((t) => t.product)).toEqual(["muse"]);
     expect(tile("custom").name).toBe("Other VPS agent");
     expect(tileFor("bridge")).toBeNull();
   });

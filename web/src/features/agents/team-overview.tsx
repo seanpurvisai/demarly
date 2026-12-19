@@ -36,12 +36,11 @@ export function FirstAgent({ orchestrator, onOpen, onCreate }: {
       <ul aria-label="Quick connections" className="my-6 flex max-w-[22rem] flex-wrap justify-center gap-2 md:max-w-full">
         {shortcuts.map((tile) => (
           <li key={tile.product}>
-            <Link href={`/agents/new?agent=${tile.product}`} aria-label={`Connect ${tile.name}${tile.experimental ? " (experimental)" : tile.product === "hermes" ? " on your server" : ""}`}
+            <Link href={`/agents/new?agent=${tile.product}`} aria-label={`Connect ${tile.name}${tile.product === "hermes" ? " on your server" : ""}`}
               className="flex w-[6.25rem] flex-col items-center gap-2 rounded-xl p-2 text-caption font-medium hover:bg-hover focus-visible:bg-hover">
               <AgentLogo product={tile.product} size={54} />
               {tile.name}
               {tile.product === "hermes" ? <span className="-mt-2 text-caption text-muted-foreground">Your server</span> : null}
-              {tile.experimental ? <span className="-mt-2 text-caption text-attention">Experimental</span> : null}
             </Link>
           </li>
         ))}

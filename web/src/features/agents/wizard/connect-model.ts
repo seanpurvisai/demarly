@@ -22,14 +22,13 @@ export interface Tile {
   where: string;
   line: string;
   family: "cloud" | "terminal" | "vps";
-  experimental?: boolean;
 }
 
 export const TILES: Tile[] = [
   { product: "openai_dot", name: "OpenAI Dot", where: "ChatGPT", line: "Your Dot in ChatGPT", family: "cloud" },
   { product: "claude_duet", name: "Claude Duet", where: "Claude", line: "Duet on claude.ai", family: "cloud" },
   { product: "grok_bot", name: "Grok Bot", where: "Grok", line: "Your Bot in the Grok app", family: "cloud" },
-  { product: "muse", name: "Muse", where: "Muse", line: "Your personal Muse", family: "cloud", experimental: true },
+  { product: "muse", name: "Muse", where: "Muse", line: "Your personal Muse", family: "cloud" },
   { product: "claude_code", name: "Claude Code", where: "Claude Code", line: "Claude in a project", family: "terminal" },
   { product: "codex", name: "Codex", where: "Codex", line: "OpenAI’s CLI", family: "terminal" },
   { product: "hermes_cli", name: "Hermes CLI", where: "Hermes", line: "Interactive session", family: "terminal" },

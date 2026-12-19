@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import { useSWRConfig } from "swr";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Page } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
@@ -404,7 +403,6 @@ function TileButton({ tile, selected, state, onClick }: { tile: Tile; selected: 
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-body font-semibold text-foreground">
           {tile.name}
-          {tile.experimental ? <Badge variant="attention">Experimental</Badge> : null}
         </span>
         <span className="text-caption text-muted-foreground">{tile.line}</span>
         {state === "busy" ? (

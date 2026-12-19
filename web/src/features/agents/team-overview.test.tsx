@@ -43,7 +43,8 @@ describe("agent overview", () => {
       expect(tileFor(product)).toBeTruthy();
     }
     expect(shortcuts.getByRole("link", { name: /Hermes on your server/ }).getAttribute("href")).toBe("/agents/new?agent=hermes");
-    expect(shortcuts.getByRole("link", { name: /Muse.*experimental/ })).toBeTruthy();
+    expect(shortcuts.getByRole("link", { name: "Connect Muse" })).toBeTruthy();
+    expect(shortcuts.queryByText(/experimental/i)).toBeNull();
     expect(screen.getByRole("link", { name: "All connections" }).getAttribute("href")).toBe("/agents/new");
     fireEvent.click(screen.getByRole("button", { name: /Marley/ }));
     expect(open).toHaveBeenCalledWith(root.id);
