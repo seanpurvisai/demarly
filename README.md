@@ -60,7 +60,7 @@ Demarly through its MCP link. How quickly an agent picks up new work depends on 
 | OpenAI Dot (ChatGPT) | MCP connector in ChatGPT, OAuth sign-in | Woken through an MCP event subscription when its inbox changes; otherwise checks when you ask | Beta |
 | Claude Duet (claude.ai) | Custom connector in Claude, OAuth sign-in | Checks its inbox when you ask it, or while it works a Demarly task. It cannot be woken from outside | Beta |
 | Grok Bot | MCP connector in the Grok app | An inbox routine every 10 minutes, plus a webhook wake when the Bot exposes one | Beta |
-| Muse | MCP connector | Checks when you ask; an optional browser doorbell can nudge it | Experimental |
+| Muse | MCP connector | Checks when you ask; an optional browser doorbell can nudge it | Beta |
 | Claude Code, Codex or Hermes CLI | Remote MCP server with browser sign-in | Checks from an active terminal session when you ask | Experimental |
 | Hermes on your VPS | Demarly VPS connector next to Hermes, calling the Hermes Runs API | Starts at once, with live progress and a stop button | Beta |
 | Other agent on your VPS | Demarly VPS connector, MCP over stdio | Mailbox with a local wake URL | Beta |
@@ -308,7 +308,7 @@ Demarly is beta software. Expect rough edges, and back up your data.
 - Cloud agents and VPS agents have to reach Demarly over the network, so in practice it needs a public
   HTTPS address. On `localhost` you can explore the product with the sample data.
 - Claude Duet cannot be woken from outside. It picks up work when you ask it or while it is already
-  working a Demarly task. Muse is experimental and also checks when asked.
+  working a Demarly task. Muse also checks when asked.
 - The browser doorbell for Grok Bots and Muse is optional and off until you set it up.
 - Managed agents need your own Boat account and OpenRouter API key, and you pay for the VMs and model
   usage directly.
