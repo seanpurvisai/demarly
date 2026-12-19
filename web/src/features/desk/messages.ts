@@ -44,7 +44,7 @@ export function mergeMessages(entries: Entry[], incoming: Message[]): Entry[] {
  * unconfirmed entry with the same text, that entry was the optimistic copy of it: drop it.
  */
 function dropMatchingLocal(entries: Entry[], message: Message): Entry[] {
-  if (message.kind !== "user" || entries.some((e) => e.id === message.id)) return entries;
+  if (message.kind !== "user" || message.data.review || entries.some((e) => e.id === message.id)) return entries;
   const index = entries.findIndex((e) => isLocal(e) && !e.failed && e.body === message.body);
   if (index < 0) return entries;
   return entries.filter((_, i) => i !== index);

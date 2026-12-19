@@ -2,7 +2,7 @@
 import { api } from "@/lib/api";
 import type { Handoff } from "@/features/handoffs/types";
 
-import type { Message, NeedsYou, OrchestratorSettings, OrchestratorSettingsPatch, RouteTest, Thread } from "./types";
+import type { Message, NeedsYou, OrchestratorSettings, OrchestratorSettingsPatch, ReviewRequest, RouteTest, Thread } from "./types";
 
 export const deskPaths = {
   threads: (archived: "false" | "true" | "all" = "false") => `/desk/threads?archived=${archived}&limit=200`,
@@ -19,6 +19,7 @@ export const deskApi = {
   updateThread: (id: string, body: { title?: string; archived?: boolean }) => api.patch<Thread>(deskPaths.thread(id), body),
   messages: (id: string, after = 0) => api.get<Message[]>(deskPaths.messages(id, after)),
   post: (id: string, text: string) => api.post<Message>(`${deskPaths.thread(id)}/messages`, { text }),
+  review: (id: string, body: ReviewRequest) => api.post<Message>(`${deskPaths.thread(id)}/reviews`, body),
   needsYou: () => api.get<NeedsYou>(deskPaths.needsYou),
 };
 

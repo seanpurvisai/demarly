@@ -65,6 +65,19 @@ describe("transcript reducer", () => {
     expect(s.entries.map((e) => e.id)).toEqual(["m4"]);
   });
 
+  it("keeps a pending chat when a directed review with the same text arrives", () => {
+    const local = optimisticEntry("t1", "Check this", "local:a");
+    const review = msg(4, {
+      kind: "user", author_type: "user", body: "Check this",
+      data: { review: {
+        agent_id: "a", result_id: "m3", request_id: "r", include_brief: false, reviewer: "Scout",
+        source: { agent: "Hermes", handoff: "ho_1", truncated: false },
+      } },
+    });
+    const state = run([{ type: "optimistic", entry: local }, { type: "message", message: review }]);
+    expect(state.entries.map((e) => e.id)).toEqual(["m4", "local:a"]);
+  });
+
   it("does not drop a pending entry because an older message has the same words", () => {
     const old = msg(1, { kind: "user", author_type: "user", body: "yes" });
     const local = optimisticEntry("t1", "yes", "local:a");
