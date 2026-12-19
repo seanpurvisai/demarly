@@ -197,6 +197,7 @@ class Agent(AgentCard):
     product: Product | Literal["demarly"]
     link_kind: LinkKind | None
     delivery_mode: VerifiedDelivery | None = None
+    can_set_up_automatic_checking: bool = False
     adapter_config: dict[str, Any]
     position: Position | None
     secret_names: list[str]

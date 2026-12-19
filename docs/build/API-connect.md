@@ -47,6 +47,8 @@ Declining OAuth consent records `consent_rejected` without changing the attempt'
 
 Use `reconnect_agent_id` to issue a fresh link for an existing mailbox or Hermes VPS card of the selected product. The card is rebound on registration. Its IDs, name, position and work history are preserved. The previous link keeps its own credentials and grants and loses access to the rebound card. Mailbox access on the new link defaults to `handoffs:work`, `kb:read` and `connectors:read`. The Hermes VPS MCP token gets `kb:read` and `connectors:read` (its handoffs travel over the VPS socket). Read access covers all workspace knowledge and active apps through the existing grant model; connector writes need an extra scope and always wait for owner approval. Cross-tenant IDs return `404`. An incompatible card returns `409 agent_incompatible`. A second pending reconnect for the same card returns `409 reconnect_in_progress`.
 
+The Agents response sets `can_set_up_automatic_checking` for on-demand Grok bots that still have a registered connection with handoff access. Offer `GET /agents/{id}/automatic-checking` only when this flag is true. Older mailboxes can check for work without supporting schedule setup.
+
 ## MCP registration
 
 Call `demarly_register` with `{display_name?: string}`. A mailbox link needs `handoffs:work`. The paired Hermes installer token can register without resource scopes. Success returns `{agent_public_id, product}`. `agent_public_id` is the value to use in `handoff_inbox` and the Dot event `agent` filter. Display names are self-reported, trimmed and limited to 120 characters. A blank name uses the product or VPS link label. Case-insensitive collisions get ` (2)`, ` (3)` and so on. The owner can rename the resulting card.

@@ -122,6 +122,7 @@ export interface Agent {
   managed?: ManagedInfo | null;
   link_kind?: LinkKind | null;
   delivery_mode?: VerifiedDelivery | null;
+  can_set_up_automatic_checking?: boolean;
   id: string;
   public_id: string;
   link_id: string | null;

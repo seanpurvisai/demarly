@@ -94,6 +94,14 @@ async def test_concurrent_registration_and_name_collision(client, tenant, db):
     card = next(agent for agent in roster if agent["public_id"] == response["agent_public_id"])
     assert card["name"] == "reporter (2)" and card["product"] == "grok_bot"
     assert card["delivery_mode"] == "checks_when_asked"
+    assert card["can_set_up_automatic_checking"] and not first["can_set_up_automatic_checking"]
+    check = f"/api/agents/{card['id']}/automatic-checking"
+    assert (await client.get(check)).status_code == 200
+    # A mailbox can still check on request without a connection that supports an upgrade.
+    await db.execute("DELETE FROM connect_attempts WHERE tenant_id = $1 AND id = $2", tenant, UUID(second["id"]))
+    legacy = (await client.get(f"/api/agents/{card['id']}")).json()
+    assert legacy["delivery_mode"] == "checks_when_asked" and not legacy["can_set_up_automatic_checking"]
+    assert (await client.get(check)).status_code == 404
 
 
 @pytest.mark.parametrize("product", [*get_args(Product.__value__), "grok", "bridge"])

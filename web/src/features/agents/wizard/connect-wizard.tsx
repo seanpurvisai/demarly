@@ -20,7 +20,6 @@ import { AgentLogo } from "../agent-logo";
 import { agentsApi } from "../api";
 import { actionMessage } from "../error-notice";
 import { useAgents } from "../hooks";
-import { resolveProduct } from "../products";
 import type { ConnectAttempt } from "../types";
 import { ConnectPanel } from "./connect-panel";
 import {
@@ -81,9 +80,9 @@ export function ConnectWizard() {
   const savedForTile = tile ? saved.attempts[tile.product] ?? null : null;
   const lastSaved = useRef(savedForTile);
   useEffect(() => {
-    if (savedForTile && savedForTile !== lastSaved.current && savedForTile !== attemptId) setAttemptId(savedForTile);
+    if (!grokUpgradeId && savedForTile && savedForTile !== lastSaved.current && savedForTile !== attemptId) setAttemptId(savedForTile);
     lastSaved.current = savedForTile;
-  }, [savedForTile, attemptId]);
+  }, [savedForTile, attemptId, grokUpgradeId]);
 
   const adopt = useCallback(
     (t: TileId, a: ConnectAttempt) => {
@@ -124,11 +123,14 @@ export function ConnectWizard() {
     setCreating(false);
     try {
       const existing = await agentsApi.getAutomaticChecking(agentId);
-      if (mine === request.current) adopt("grok_bot", existing);
+      if (mine !== request.current) return;
+      // Inspecting an existing bot must not replace an in-progress connection for a new one.
+      void mutate(attemptKey(existing.id), existing, { revalidate: false });
+      setAttemptId(existing.id);
     } catch (err) {
       if (mine === request.current) setCreateError(actionMessage(err));
     }
-  }, [adopt]);
+  }, [mutate]);
 
   /** Resume a live (or just finished) attempt for this tile, or start one. */
   const open = useCallback(
@@ -178,7 +180,7 @@ export function ConnectWizard() {
 
   const choose = (t: TileId | typeof BRIDGE_TILE) => {
     revealPanel();
-    if (t === selected) return;
+    if (t === selected && !grokUpgradeId) return;
     // Leaving a tile the user never acted on: close its unused link instead of leaving it pending.
     if (attempt && createdHere.current.has(attempt.id) && attempt.phase === "waiting") {
       const acted = saved.acted[attempt.id];
@@ -201,10 +203,7 @@ export function ConnectWizard() {
   const acted = attempt ? saved.acted[attempt.id] ?? {} : {};
   const consentDismissedAt = attempt ? saved.consentDismissed[attempt.id] : undefined;
   const view = tile ? panelView({ tile, attempt, acted, consentDismissedAt, now }) : null;
-  const manualGrokBots = agents?.filter(
-    (agent) => agent.id !== attempt?.agent_id
-      && agent.delivery_mode === "checks_when_asked" && resolveProduct(agent) === "grok_bot",
-  ) ?? [];
+  const manualGrokBots = agents?.filter((agent) => agent.can_set_up_automatic_checking) ?? [];
 
   return (
     <Page>
@@ -217,17 +216,28 @@ export function ConnectWizard() {
       <div>
         <div ref={pickerRef} hidden={!showPicker} className="min-w-0 space-y-4">
           <TileGrid selected={selected} live={liveAttempts ?? []} current={attempt} onChoose={choose} />
-          {manualGrokBots.map((agent) => (
-            <Button key={agent.id} variant="secondary" className="h-auto justify-start whitespace-normal text-left"
-              onClick={() => {
-                booted.current = true;
-                void openGrokSetup(agent.id);
-                revealPanel();
-              }}
-            >
-              Set up automatic checking for {agent.name}
-            </Button>
-          ))}
+          {manualGrokBots.length > 0 ? (
+            <details className="max-w-3xl text-small">
+              <summary className="cursor-pointer py-2 font-semibold">
+                Set up automatic checking for existing Grok bots ({manualGrokBots.length})
+              </summary>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {manualGrokBots.map((agent) => (
+                  <Button key={agent.id} variant="secondary" size="sm"
+                    className="h-auto min-h-9 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]"
+                    aria-label={`Set up automatic checking for ${agent.name}`}
+                    onClick={() => {
+                      booted.current = true;
+                      void openGrokSetup(agent.id);
+                      revealPanel();
+                    }}
+                  >
+                    {agent.name}
+                  </Button>
+                ))}
+              </div>
+            </details>
+          ) : null}
           <p className="max-w-3xl border-t border-rule pt-4 text-small text-muted-foreground">{DEFAULT_ACCESS_COPY}</p>
         </div>
         <div ref={panelRef} id="connect-panel" hidden={showPicker} className="min-w-0 max-w-2xl scroll-mt-4">
