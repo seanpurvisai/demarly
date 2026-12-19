@@ -61,6 +61,7 @@ Demarly through its MCP link. How quickly an agent picks up new work depends on 
 | Claude Duet (claude.ai) | Custom connector in Claude, OAuth sign-in | Checks its inbox when you ask it, or while it works a Demarly task. It cannot be woken from outside | Beta |
 | Grok Bot | MCP connector in the Grok app | An inbox routine every 10 minutes, plus a webhook wake when the Bot exposes one | Beta |
 | Muse | MCP connector | Checks when you ask; an optional browser doorbell can nudge it | Experimental |
+| Claude Code, Codex or Hermes CLI | Remote MCP server with browser sign-in | Checks from an active terminal session when you ask | Experimental |
 | Hermes on your VPS | Demarly VPS connector next to Hermes, calling the Hermes Runs API | Starts at once, with live progress and a stop button | Beta |
 | Other agent on your VPS | Demarly VPS connector, MCP over stdio | Mailbox with a local wake URL | Beta |
 | Managed agent | A cloud VM Demarly provisions, with a model through OpenRouter | Starts at once, with a live computer view | Beta; needs your own Boat and OpenRouter accounts |
@@ -196,15 +197,20 @@ Demarly holds credentials for your agents and your apps, so treat it like any ot
 ## Connect your first agent
 
 1. Open **Agents** and choose **Connect an agent**.
-2. Pick where the agent lives: OpenAI Dot, Claude Duet, Grok Bot, Muse, Hermes or another agent on your
-   VPS.
-3. Follow the steps the wizard shows. For cloud agents you add Demarly's MCP link as a connector in that
-   agent's app and sign in. For a VPS agent you run one install command on the server; the
-   [Hermes guide](docs/guides/HERMES-VPS.md) walks through it.
+2. Choose a cloud app, terminal client or agent on your server.
+3. Follow the steps for that client. A cloud app uses a connector. In a terminal, run the command
+   shown for your client, approve access in your browser and send the setup message to the agent.
+   For a server agent, send the private setup message to the agent on your VPS.
 4. The wizard checks the connection and the agent appears on the map. Ask it something on the Desk.
 
-Cloud agents can only reach a Demarly with a public HTTPS address (see above). To try the flow on one
-machine first, use the sample data, which includes agents already connected.
+Cloud agents need a public HTTPS address. A terminal client on the same machine can use a loopback
+address if it supports local HTTP. Each command names a separate connection and includes only its
+public URL. Sign in with the workspace owner account. If you initially decline access, sign in again
+on the same connection. Remove an unused server from your client after cancelling or replacing a link.
+
+Terminal agents check the inbox when asked. Closing the session stops those checks. For persistent
+Hermes delivery, choose **Hermes** under **Agents on your server** and send the one-time setup
+message privately to the agent that manages the server. You can revoke either connection in Settings.
 
 ## Architecture
 

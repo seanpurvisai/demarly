@@ -51,22 +51,22 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 12px 14px;
   text-align: left;
   cursor: grab;
   background: var(--surface);
   color: var(--foreground);
   border: 1px solid var(--rule-strong);
-  border-radius: 12px;
-  box-shadow: var(--elev-sm);
+  border-radius: 15px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control) 20%, transparent), var(--elev-sm);
   transition: border-color 150ms var(--ease, ease), background-color 150ms var(--ease, ease), transform 150ms var(--ease, ease);
 }
 .map-agent-card[data-root] {
-  padding: 18px 20px;
+  padding: 16px 18px;
   border-color: color-mix(in srgb, var(--accent) 60%, var(--rule-strong));
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent), var(--elev-md);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent), var(--elev-md);
 }
 .map-agent-name { font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.005em; }
 .map-agent-card[data-root] .map-agent-name { font-size: 20px; line-height: 26px; }

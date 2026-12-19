@@ -1,0 +1,44 @@
+/* Light falls across the casing. Keep the artwork flat, and leave small inline marks alone. */
+[data-emblem] {
+  --tint: var(--managed-slate);
+  --glint: var(--foreground);
+  --edge: color-mix(in srgb, var(--tint) 32%, var(--rule-strong));
+  --face: color-mix(in srgb, var(--tint) 14%, var(--surface));
+  border-color: var(--edge);
+  background:
+    radial-gradient(ellipse 105% 65% at 26% -15%, color-mix(in srgb, var(--glint) 20%, transparent), transparent),
+    linear-gradient(165deg, color-mix(in srgb, var(--tint) 24%, var(--raised)), var(--face) 56%, var(--surface-muted));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--glint) 22%, transparent),
+    inset 0 -2px 0 color-mix(in srgb, var(--scrim) 36%, transparent),
+    0 1px 0 var(--edge),
+    var(--elev-sm);
+}
+
+[data-theme="light"] [data-emblem] {
+  --glint: var(--raised);
+  --edge: color-mix(in srgb, var(--tint) 28%, var(--rule));
+  --face: color-mix(in srgb, var(--tint) 12%, var(--surface));
+}
+
+[data-emblem][data-agent-logo="claude"],
+[data-emblem][data-agent-logo="claude-duet"] { --tint: var(--managed-terracotta); }
+[data-emblem][data-agent-logo="openai-dot"],
+[data-emblem="chatgpt"] { --tint: var(--managed-jade); }
+[data-emblem][data-agent-logo="grok"] { --tint: var(--managed-graphite); }
+[data-emblem][data-agent-logo="meta"],
+[data-emblem="codex"] { --tint: var(--managed-azure); }
+[data-emblem][data-agent-logo="nous"] { --tint: var(--managed-gold); }
+[data-emblem="openclaw"] { --tint: var(--managed-crimson); }
+[data-emblem="demarly"] { --tint: var(--accent); }
+
+/* The thread node always sits on a plain surface, including while it is working. */
+[data-emblem="managed"] {
+  --tint: var(--control);
+  background: var(--surface-muted);
+}
+
+@media (forced-colors: active) {
+  [data-emblem] { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  [data-agent-logo] > span[aria-hidden] { forced-color-adjust: none; color: CanvasText; }
+}

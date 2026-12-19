@@ -77,6 +77,12 @@ function connectorSteps(tile: Tile): ReactNode[] {
 }
 
 function messageSteps(tile: Tile, grokLink: boolean): ReactNode[] {
+  if (tile.family === "terminal") {
+    return [
+      <>Open a new {tile.where} session{tile.product === "claude_code" ? " in the same folder" : ""} and send the setup message there.</>,
+      <>Approve the registration tool if asked. Demarly will show the agent once it checks in.</>,
+    ];
+  }
   switch (tile.product) {
     case "openai_dot":
       return [<>In your Dot chat, paste the message and send it.</>, <>Approve monitoring if your Dot asks.</>];
@@ -100,6 +106,7 @@ function messageSteps(tile: Tile, grokLink: boolean): ReactNode[] {
 }
 
 function stageTitle(tile: Tile, stage: Stage): string {
+  if (tile.family === "terminal" && stage === "connector") return "Add Demarly and sign in";
   if (stage === "connector") return `Add Demarly in ${tile.where}`;
   if (stage === "message") return tile.family === "vps" ? "Send one message to your agent" : "Send the setup message";
   return "Connected";
@@ -154,17 +161,19 @@ export function ConnectPanel(props: PanelProps) {
 
   return (
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-5 rounded-xl border border-rule bg-surface p-4 shadow-sm sm:p-6">
-      <header className="flex items-start gap-3">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2">
         <AgentLogo product={tile.product} size={44} />
-        <div className="min-w-0 flex-1">
-          <h2 id={headingId} className="flex flex-wrap items-center gap-2 font-display text-section">
-            Connect {tile.name}
+        <div className="contents">
+          <h2 id={headingId} className="col-start-2 row-start-1 flex flex-wrap items-center gap-2 font-display text-section">
+            {tile.name}
             {tile.experimental ? <Badge variant="attention">Experimental</Badge> : null}
           </h2>
           {tile.product !== "grok_bot" || !registered ? (
-            <p className="text-small text-muted-foreground">
+            <p className="col-span-full row-start-2 text-small text-muted-foreground">
               {tile.family === "vps"
                 ? "Your agent sets itself up from one message. You approve anything it needs."
+                : tile.family === "terminal"
+                ? "Checks for work when you ask. No background process required."
                 : `You add Demarly in ${tile.where}, then send one message. This page follows along.`}
             </p>
           ) : null}
@@ -173,6 +182,7 @@ export function ConnectPanel(props: PanelProps) {
           <Button
             variant="ghost"
             size="sm"
+            className="col-start-3 row-start-1 px-1 sm:px-3"
             pending={cancelling}
             onClick={async () => {
               setCancelling(true);
@@ -255,7 +265,7 @@ function StageCard({ n, title, state, children }: { n: number; title: string; st
         <h3 className={cn("text-small font-semibold", state === "todo" && "text-muted-foreground")}>{title}</h3>
         <span className="sr-only">{state === "done" ? "(done)" : state === "current" ? "(current step)" : "(next)"}</span>
       </div>
-      {children ? <div className="mt-3 pl-9">{children}</div> : null}
+      {children ? <div className="mt-3 sm:pl-9">{children}</div> : null}
     </li>
   );
 }
@@ -277,7 +287,10 @@ function StageBody(props: PanelProps & { stage: Stage; attempt: ConnectAttempt }
   if (stage === "finish") return <FinishBody {...props} />;
 
   const grokSetupLink = tile.product === "grok_bot" && stage === "message" ? grokPromptLink(attempt.setup_message) : null;
-  const steps = stage === "connector" ? connectorSteps(tile) : messageSteps(tile, grokSetupLink !== null);
+  const steps = stage === "message" ? messageSteps(tile, grokSetupLink !== null)
+    : tile.family === "terminal"
+      ? [attempt.setup_steps, <>Review the access request in your browser and choose <B>Allow</B>.</>]
+      : connectorSteps(tile);
   return (
     <div className="flex flex-col gap-4">
       {tile.family === "vps" ? (
@@ -286,8 +299,26 @@ function StageBody(props: PanelProps & { stage: Stage; attempt: ConnectAttempt }
         </Notice>
       ) : null}
       {stage === "connector" && view.primary === "copy_url" ? <UrlPreview url={attempt.mcp_url} /> : null}
+      {view.primary === "copy_command" ? (
+        <div className="min-w-0 rounded-md border border-rule bg-surface-muted px-3 py-3">
+          <p className="mb-1 text-caption text-muted-foreground">Run in your terminal</p>
+          <code className="block select-all font-mono text-small [overflow-wrap:anywhere]">{attempt.terminal_commands?.add}</code>
+        </div>
+      ) : null}
       <StepList items={steps} />
       <ActionRow {...props} />
+      {stage === "connector" && attempt.terminal_commands ? (
+        <details className="text-small text-muted-foreground">
+          <summary className="cursor-pointer">Connecting over SSH?</summary>
+          <p className="mt-2">
+            {tile.product === "hermes_cli"
+              ? "Use an interactive terminal first. To sign in again, run the command below."
+              : "If sign-in doesn’t open on this computer, run this in the same terminal."}
+          </p>
+          <code className="my-2 block select-all font-mono text-foreground [overflow-wrap:anywhere]">{attempt.terminal_commands.login}</code>
+          Open the sign-in link in your browser. If prompted, paste the full redirect URL back into the terminal within 90 seconds. Keep it private.
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -337,6 +368,7 @@ function ActionRow(props: PanelProps & { stage: Stage; attempt: ConnectAttempt }
     setState("busy");
     try {
       if (primary === "copy_url") await copyText(attempt.mcp_url);
+      else if (primary === "copy_command" && attempt.terminal_commands?.add) await copyText(attempt.terminal_commands.add);
       else if (primary === "copy_connector_message") await copyText(museConnectorMessage(attempt));
       else if (primary === "copy_message") await copyText(attempt.setup_message);
       else if (primary === "copy_vps_message") await copyText(attempt.pairing_expires_at ? attempt.setup_message : vpsText());
@@ -384,6 +416,9 @@ function ActionRow(props: PanelProps & { stage: Stage; attempt: ConnectAttempt }
         {waiting ? <span className="inline-flex items-center gap-1.5"><WorkingDots /> Waiting for your agent…</span> : null}
       </p>
       {error ? <p role="alert" className="text-caption font-medium text-danger">{error}</p> : null}
+      {error && primary === "copy_message" ? (
+        <pre className="select-all whitespace-pre-wrap font-mono text-small [overflow-wrap:anywhere]">{attempt.setup_message}</pre>
+      ) : null}
     </div>
   );
 }
@@ -396,6 +431,12 @@ function FailureBody(props: PanelProps & { attempt: ConnectAttempt }) {
   return (
     <div className="flex flex-col gap-4">
       <Notice tone="danger" live title={failure.title}>{failure.body}</Notice>
+      {props.attempt.terminal_commands && failure.retry === "start_again" ? (
+        <p className="text-small text-muted-foreground">
+          If you added this connection, remove the old entry in the same terminal before starting again.
+          <code className="mt-1 block select-all font-mono text-foreground [overflow-wrap:anywhere]">{props.attempt.terminal_commands.remove}</code>
+        </p>
+      ) : null}
       <RetryRow {...props} />
     </div>
   );

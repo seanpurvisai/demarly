@@ -17,7 +17,7 @@ from demarly.mcp.registry import McpToolError
 
 from . import link_service, service, setup
 from .connect_schemas import ConnectAttempt, ConnectCreate, ConnectPhase, VerifiedDelivery
-from .schemas import LinkCreate
+from .schemas import TERMINAL_PRODUCTS, LinkCreate
 
 REGISTRATION_PHASES = ("waiting", "authorized", "checking_tools")
 ACTIVE_PHASES = (*REGISTRATION_PHASES, "testing_wake")
@@ -31,7 +31,7 @@ _DELIVERY_LABELS = {
 }
 _DELIVERY_MODES = _DELIVERY_LABELS.keys() - {"unverified"}
 VPS_PRODUCTS = {"hermes", "openclaw", "custom"}
-PULL_PRODUCTS = VPS_PRODUCTS - {"hermes"} | {"openai_dot", "grok_bot", "claude_duet", "muse"}
+PULL_PRODUCTS = VPS_PRODUCTS - {"hermes"} | {"openai_dot", "grok_bot", "claude_duet", "muse"} | TERMINAL_PRODUCTS
 DEFAULT_SCOPES = ("handoffs:work", "kb:read", "connectors:read")
 
 _ATTEMPTS = """
@@ -51,7 +51,10 @@ def _view(row: dict, *, owner: bool = True) -> ConnectAttempt:
     url = link_service.mcp_url(row["link_public_id"])
     message = setup.registration_message(row["product"], url, row["agent_public_id"])
     steps = setup.setup_steps(row["link_kind"], url)
-    if row["product"] in VPS_PRODUCTS:
+    commands = None
+    if row["product"] in TERMINAL_PRODUCTS and row["auth_mode"] == "oauth":
+        commands, steps = setup.terminal_setup(row["product"], url, row["link_public_id"])
+    elif row["product"] in VPS_PRODUCTS:
         steps = "Copy the setup message into a private chat with the agent that can access your VPS."
         if row["pairing_message_ciphertext"]:
             if row["pairing_expires_at"] <= datetime.now(UTC):
@@ -73,6 +76,7 @@ def _view(row: dict, *, owner: bool = True) -> ConnectAttempt:
         {
             **row,
             "mcp_url": url,
+            "terminal_commands": commands,
             "setup_steps": steps,
             "setup_message": message,
             "delivery_label": label,

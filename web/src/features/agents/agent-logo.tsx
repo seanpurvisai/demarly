@@ -1,12 +1,13 @@
 import { Blocks } from "lucide-react";
 
 import { BrandMark } from "@/components/shell/brand";
+import "./agent-logo.css";
 import { ManagedMark } from "./managed-mark";
 import { managedColor } from "./managed-model";
 import { products, resolveProduct, type ProductIdentity } from "./products";
 
 // Official product marks, served from /public/logos/agents (see THIRD_PARTY_NOTICES.md).
-// All product logos share the same tile. Adapt each mark to that background.
+// The bevel and tint belong to the tile, never to the vendor artwork.
 // "mono" marks are single-colour: drawn as a CSS mask so they take the text colour in both themes.
 // "color" marks carry their own brand colours and are shown as they are.
 const logoFiles: Record<string, { file: string; mode: "mono" | "color" }> = {
@@ -23,6 +24,7 @@ const logoFiles: Record<string, { file: string; mode: "mono" | "color" }> = {
   gemini: { file: "gemini-color", mode: "color" },
   cursor: { file: "cursor", mode: "mono" },
   hermes: { file: "hermesagent", mode: "mono" },
+  hermes_cli: { file: "hermesagent", mode: "mono" },
   openclaw: { file: "openclaw-color", mode: "color" },
   opencode: { file: "opencode", mode: "mono" },
 };
@@ -50,6 +52,7 @@ export function AgentLogo({ size = 36, working = false, ...identity }: ProductId
       aria-label={label}
       title={label}
       data-agent-logo={mark}
+      data-emblem={size >= 32 ? product : undefined}
       className={`inline-flex shrink-0 items-center justify-center ${bare ? "" : "border"} ${mark === "demarly" ? "border-accent/30 bg-selected text-accent" : bare ? "text-foreground" : "border-rule bg-surface-muted text-foreground"}`}
       style={bare ? { width: Math.max(size, MANAGED_MIN), height: Math.max(size, MANAGED_MIN) } : { width: size, height: size, borderRadius: Math.round(size * 0.24) }}
     >

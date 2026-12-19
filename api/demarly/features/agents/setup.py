@@ -1,10 +1,12 @@
 """Onboarding text and credential-free examples for remote MCP clients."""
 
 import json
+import re
 from shlex import quote
 
+from .connect_schemas import TerminalCommands
 from .link_service import mcp_url
-from .schemas import LinkSetup, Snippet
+from .schemas import TERMINAL_PRODUCTS, LinkSetup, Snippet
 
 _PULL_INSTRUCTION = (
     "Call handoff_inbox with your registered ID as the agent argument. Read each new item with handoff_read, "
@@ -27,6 +29,7 @@ PRODUCT_LABELS = {
     "gemini": "Gemini",
     "cursor": "Cursor",
     "hermes": "Hermes",
+    "hermes_cli": "Hermes CLI",
     "openclaw": "OpenClaw",
     "opencode": "OpenCode",
     "custom": "Custom agent",
@@ -49,7 +52,45 @@ def product_kind(product: str) -> str:
 
 
 def product_auth_mode(product: str) -> str:
-    return "oauth" if product_kind(product) in {"claude", "chatgpt", "grok", "muse"} else "token"
+    if product in TERMINAL_PRODUCTS or product_kind(product) in {"claude", "chatgpt", "grok", "muse"}:
+        return "oauth"
+    return "token"
+
+
+def terminal_setup(product: str, url: str, public_id: str) -> tuple[TerminalCommands | None, str]:
+    """Return the client's setup and recovery commands. Only use public configuration."""
+    # Restrict the shell argument to a common PowerShell and POSIX-safe subset even on self-hosts.
+    # The unique name keeps a second workspace or a replacement link from overwriting the first.
+    if not re.fullmatch(r"https?://[a-zA-Z0-9._:/\[\]-]+", url) or not re.fullmatch(r"lnk_[a-z0-9]+", public_id):
+        return None, "Add the connector URL as a remote HTTP MCP server in your client and sign in with OAuth."
+    name = f"demarly-{public_id[-8:]}"
+    if "[" in url or "]" in url:
+        url = f'"{url}"'  # Avoid glob expansion for an IPv6 literal.
+
+    def commands(binary: str, add: str) -> TerminalCommands:
+        login = f"{binary} mcp login {name}"
+        return TerminalCommands(
+            add=f"{binary} mcp add {add}",
+            login=login if binary == "hermes" else f"{login} --no-browser",
+            remove=f"{binary} mcp remove {name}",
+        )
+
+    if product == "claude_code":
+        return (
+            commands("claude", f"--transport http {name} {url}"),
+            f"Open Claude Code in the same folder. Run /mcp, select {name} and choose Authenticate.",
+        )
+    if product == "codex":
+        return (
+            commands("codex", f"{name} --url {url}"),
+            f"If a browser does not open, run codex mcp login {name}.",
+        )
+    if product == "hermes_cli":
+        return (
+            commands("hermes", f"{name} --url {url} --auth oauth"),
+            "Follow the sign-in prompt. Keep demarly_register and the handoff tools enabled when choosing tools.",
+        )
+    raise ValueError("Unknown terminal client")
 
 
 _INSTRUCTIONS = {
@@ -153,6 +194,21 @@ def registration_message(product: str, url: str, agent_public_id: str | None) ->
 
 def build_setup(link: dict) -> LinkSetup:
     url = mcp_url(link["public_id"])
+    if link["kind"] == "custom" and link["auth_mode"] == "oauth":
+        return LinkSetup(
+            mcp_url=url,
+            instructions_text=(
+                "Add the URL as a remote HTTP MCP server and sign in with OAuth. "
+                "Choose one command for your terminal, or enter the URL directly in your client. "
+                "Call demarly_register on this connection and keep the returned agent_public_id.\n\n"
+                f"Standing inbox instruction. {_PULL_INSTRUCTION}"
+            ),
+            snippets=[
+                Snippet(title=PRODUCT_LABELS[product], language="bash", code=command.add)
+                for product in sorted(TERMINAL_PRODUCTS)
+                if (command := terminal_setup(product, url, link["public_id"])[0])
+            ],
+        )
     quoted_url = quote(url)
     config = {
         "mcpServers": {
