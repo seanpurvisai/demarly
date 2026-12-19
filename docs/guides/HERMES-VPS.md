@@ -1,5 +1,18 @@
 # Connect Hermes on an Ubuntu VPS
 
+For a new connection, open **Agents → Connect an agent** and choose the delivery you need.
+
+- **Hermes CLI** under **Terminal agents** signs in through your browser. In an interactive session,
+  run the command Demarly shows, approve access and send the setup message. It checks when you ask.
+- **Hermes** under **Agents on your server** uses the outbound VPS connector. Send the one-time setup
+  message in a private session on that server. Keep the Hermes API bound to loopback. You do not
+  need a public subdomain for Hermes or a separate link token for this flow.
+
+## Maintaining a direct Runs API connection
+
+The steps below cover the older manual setup where Demarly connects directly to the Hermes API.
+Skip these steps when using the terminal or the outbound connector.
+
 Run the VPS commands as the Linux user who runs Hermes. This guide assumes Hermes already has a working model provider, the Demarly cockpit is running, and you have a subdomain you can route to the VPS. Use two credentials. Demarly presents the **Hermes API key** when it sends work, and Hermes presents the **Demarly link token** (starts with `dml_`) when it calls your workspace tools.
 
 ## 1. Enable the Hermes API on the VPS

@@ -11,6 +11,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import secrets
 from datetime import timedelta
 from ipaddress import ip_address
@@ -86,6 +87,28 @@ def redirect_uri_problem(uri: Any) -> str | None:
     if scheme in _FORBIDDEN_SCHEMES:
         return f"must not use the {scheme} scheme"
     return None  # private-use scheme of a native app
+
+
+# Compare the original text so that path, escaping, query and host remain byte-for-byte identical.
+# Native apps may choose a fresh port for each local listener (RFC 8252 §7.3, RFC 9700 §2.1).
+_LOCAL_CALLBACK = re.compile(r"http://(localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?([/?].*)?")
+
+
+def registered_redirect(uri: str, registered: list[str], *, public: bool) -> bool:
+    if redirect_uri_problem(uri):
+        return False
+    if uri in registered:
+        return True
+    if not public:
+        return False
+    requested = _LOCAL_CALLBACK.fullmatch(uri)
+    if not requested or urlsplit(uri).port is None:
+        return False
+    return any(
+        original.groups() == requested.groups()
+        for candidate in registered
+        if (original := _LOCAL_CALLBACK.fullmatch(candidate))
+    )
 
 
 def _https_url(value: Any) -> str | None:

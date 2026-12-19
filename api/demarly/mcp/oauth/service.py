@@ -122,9 +122,8 @@ async def start_authorization(params: dict[str, list[str]]) -> str:
     if client is None:
         return error_page("invalid_client")
     redirect_uri = single("redirect_uri")
-    if (
-        not redirect_uri or redirect_uri == "\x00dup" or redirect_uri not in (client["redirect_uris"] or [])
-        or clients.redirect_uri_problem(redirect_uri)
+    if not redirect_uri or not clients.registered_redirect(
+        redirect_uri, client["redirect_uris"] or [], public=client["token_endpoint_auth_method"] == "none"
     ):
         return error_page("invalid_redirect_uri")
 

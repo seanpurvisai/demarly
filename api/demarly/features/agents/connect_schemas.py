@@ -21,6 +21,12 @@ class ConnectCreate(BaseModel):
     release: Release | None = None
 
 
+class TerminalCommands(BaseModel):
+    add: str
+    login: str
+    remove: str
+
+
 class ConnectAttempt(BaseModel):
     id: UUID
     link_id: UUID
@@ -28,6 +34,7 @@ class ConnectAttempt(BaseModel):
     product: Product
     auth_mode: AuthMode
     mcp_url: str
+    terminal_commands: TerminalCommands | None = None
     setup_steps: str
     setup_message: str
     phase: ConnectPhase

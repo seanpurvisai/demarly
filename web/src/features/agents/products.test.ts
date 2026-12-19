@@ -6,7 +6,7 @@ describe("agent logos", () => {
     for (const [mark, ids] of Object.entries({
       claude: ["claude", "claude_code"], openai: ["chatgpt", "codex"],
       "claude-duet": ["claude_duet"], "openai-dot": ["openai_dot"],
-      grok: ["grok_bot", "grok_build"], meta: ["muse", "muse_code"], nous: ["hermes"],
+      grok: ["grok_bot", "grok_build"], meta: ["muse", "muse_code"], nous: ["hermes", "hermes_cli"],
       cursor: ["cursor"], gemini: ["gemini"], openclaw: ["openclaw"], opencode: ["opencode"], custom: ["custom"],
     })) {
       for (const id of ids) expect(products[resolveProduct({ adapter_config: { product: id } })].mark).toBe(mark);

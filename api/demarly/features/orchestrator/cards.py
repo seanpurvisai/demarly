@@ -36,6 +36,7 @@ class Card:
             "cloud": "in the cloud",
             "your_machine": "on your machine",
             "local_harness": "on the local harness",
+            "terminal": "in your terminal",
         }.get(self.where, f"on {self.where}")
 
     @classmethod

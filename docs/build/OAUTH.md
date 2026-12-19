@@ -41,7 +41,7 @@ POST /oauth/revoke token=… ──▶ 200; the grant is revoked
 | `GET /.well-known/oauth-protected-resource/mcp/l/{link}` | RFC 9728 metadata for one link (also served at `/mcp/l/{link}/.well-known/oauth-protected-resource`). The same document for any well-formed link id, so it never reveals whether a link exists. `scopes_supported` is the full vocabulary; authorize narrows it to the link's scopes. The root `/.well-known/oauth-protected-resource`, which the SDK tries last, is 404. |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 (path-suffixed form when `PUBLIC_API_URL` has a path). `code` only, `authorization_code` + `refresh_token`, `S256` only, auth methods `none`, `client_secret_post`, `client_secret_basic`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`. |
 | `POST /oauth/register` | RFC 7591. JSON at most 16 KiB, at most 10 redirect URIs. Redirect URIs: `https`, `http` only for loopback (`localhost`, `127.x`, `[::1]`), or an RFC 8252 private-use scheme (`cursor://…`). Never a fragment, credentials or `javascript:`/`data:`/`file:`. `token_endpoint_auth_method` `none` (default, public client), or `client_secret_post`/`client_secret_basic` (a `dmcs_…` secret is returned once and stored as SHA-256). Rate limit: 30 per hour per IP (`OAUTH_REGISTER_PER_HOUR`). Errors: `invalid_redirect_uri`, `invalid_client_metadata`. |
-| `GET /oauth/authorize` | Problems that must not be sent back to the client (missing or unknown `client_id`, a `redirect_uri` that is missing or does not exactly match a registered one) go to `PUBLIC_WEB_URL/oauth/authorize?error=<code>`, so the endpoint is never an open redirect. Anything else goes back to the client as `error` + `state` + `iss`: `unsupported_response_type`, `invalid_request` (no PKCE, method not `S256`, malformed challenge, a repeated parameter), `invalid_target` (`resource` missing or not the MCP URL of an existing pending/active link), `invalid_scope`. Unknown scopes (`openid`, `offline_access`) are ignored. If no scope is asked for, the link's scopes are used. Success: the request is stored server side (`oauth_requests`, 10 minutes, single use) and the browser goes to the consent page with only `?request=oar_…`. 120 per hour per IP. |
+| `GET /oauth/authorize` | Problems that must not be sent back to the client (missing or unknown `client_id`, a `redirect_uri` that is missing or does not match a registered callback) go to `PUBLIC_WEB_URL/oauth/authorize?error=<code>`, so the endpoint is never an open redirect. Anything else goes back to the client as `error` + `state` + `iss`: `unsupported_response_type`, `invalid_request` (no PKCE, method not `S256`, malformed challenge, a repeated parameter), `invalid_target` (`resource` missing or not the MCP URL of an existing pending/active link), `invalid_scope`. Unknown scopes (`openid`, `offline_access`) are ignored. If no scope is asked for, the link's scopes are used. Success: the request is stored server side (`oauth_requests`, 10 minutes, single use) and the browser goes to the consent page with only `?request=oar_…`. 120 per hour per IP. |
 | `POST /oauth/token` | Form-encoded, each parameter once. `authorization_code`: the code is single use and lives 90 s. It is bound to the client, the redirect URI, the PKCE verifier and the resource. Presenting it again revokes the grant. `refresh_token`: rotates both tokens. Presenting a retired refresh token revokes the whole grant. `scope` may not widen the grant. The access token lasts 1 hour, the refresh token 30 days from each rotation. Responses carry `Cache-Control: no-store`. Errors follow RFC 6749 §5.2: `invalid_grant`, `invalid_client` (401, plus `WWW-Authenticate: Basic` when Basic was used), `invalid_target`, `invalid_scope`, `unsupported_grant_type`, `unauthorized_client`, `invalid_request`. |
 | `POST /oauth/revoke` | RFC 7009. Revokes the whole grant behind an access token, refresh token or retired refresh token of the calling client. The answer is always 200, also for unknown tokens and tokens of other clients, which are left alone. |
 
@@ -145,12 +145,17 @@ authentication settings; labels vary by Inspector version). Approve on the Demar
 **claude.ai / ChatGPT**: need a public https `PUBLIC_API_URL` (for example a tunnel) and a public
 `PUBLIC_WEB_URL`. They are not covered by the automated tests.
 
+### Terminal callbacks
+
+At authorization, public native clients may choose an available port on an HTTP callback registered for
+`127.0.0.1`, `[::1]` or `localhost` ([RFC 8252 §7.3](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)).
+The host, path, query and encoding still have to match. Demarly records the requested URI with its
+port and requires that exact value at the token exchange. Other redirects keep exact matching.
+
 ## 8. Known gaps
 
 - `resource` is required at authorize: a client too old to send it (pre-2025-06-18 and ignoring PRM)
   cannot connect, because nothing else names the link.
-- Loopback redirect URIs are matched exactly, including the port. RFC 8252 allows any port; clients
-  that register a port and then use a different one will fail.
 - Any pending or active link accepts OAuth whatever its `auth_mode`. Restricting OAuth to
   `auth_mode='oauth'` links is a one-line check in `start_authorization` if the product wants it.
 - A refresh's `scope` can only be validated, not used to narrow the new access token. Tokens always

@@ -1,6 +1,7 @@
 "use client";
 // /agents/new: pick the agent you already use, then follow one guided panel. Selecting a tile
 // starts (or resumes) a connection attempt; everything after that follows the attempt's phase.
+import { ArrowLeft, Check, ChevronRight, Cloud, Server, Terminal } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import { useSWRConfig } from "swr";
@@ -51,6 +52,8 @@ export function ConnectWizard() {
   const createdHere = useRef(new Set<string>());
   const request = useRef(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const [choosing, setChoosing] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
 
   const { data: liveAttempts } = useLiveAttempts();
   const { data: agents } = useAgents();
@@ -60,6 +63,7 @@ export function ConnectWizard() {
 
   // Opened from a link with only ?attempt=: its tile is picked once it loads.
   const selected = picked ?? (fetched ? tileFor(fetched.product)?.product ?? null : null);
+  const showPicker = !selected || choosing;
   const tile = selected && selected !== BRIDGE_TILE ? tileFor(selected) : null;
   const attempt = fetched && tile && fetched.product === tile.product ? fetched : null;
 
@@ -164,11 +168,17 @@ export function ConnectWizard() {
     });
   }, [tile, attemptId, grokUpgradeId, create, open, openGrokSetup]);
 
-  const choose = (t: TileId | typeof BRIDGE_TILE) => {
-    if (t === selected) {
+  const revealPanel = () => {
+    setChoosing(false);
+    requestAnimationFrame(() => {
+      panelRef.current?.querySelector("button")?.focus({ preventScroll: true });
       panelRef.current?.scrollIntoView({ block: "nearest" });
-      return;
-    }
+    });
+  };
+
+  const choose = (t: TileId | typeof BRIDGE_TILE) => {
+    revealPanel();
+    if (t === selected) return;
     // Leaving a tile the user never acted on: close its unused link instead of leaving it pending.
     if (attempt && createdHere.current.has(attempt.id) && attempt.phase === "waiting") {
       const acted = saved.acted[attempt.id];
@@ -186,9 +196,6 @@ export function ConnectWizard() {
     } else {
       void open(t);
     }
-    requestAnimationFrame(() => {
-      if (window.matchMedia("(max-width: 1023px)").matches) panelRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-    });
   };
 
   const acted = attempt ? saved.acted[attempt.id] ?? {} : {};
@@ -204,24 +211,32 @@ export function ConnectWizard() {
       <PageHeader
         slug={SURFACES.agents}
         title="Connect an agent"
-        description="Pick the agent you already use. Demarly makes it a private link and walks you through the rest."
+        className={showPicker ? undefined : "mb-2"}
+        description={showPicker ? "Choose where you use your agent. Each connection gets its own private link." : undefined}
       />
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-3">
+      <div>
+        <div ref={pickerRef} hidden={!showPicker} className="min-w-0 space-y-4">
           <TileGrid selected={selected} live={liveAttempts ?? []} current={attempt} onChoose={choose} />
           {manualGrokBots.map((agent) => (
             <Button key={agent.id} variant="secondary" className="h-auto justify-start whitespace-normal text-left"
               onClick={() => {
                 booted.current = true;
                 void openGrokSetup(agent.id);
-                panelRef.current?.scrollIntoView({ block: "nearest" });
+                revealPanel();
               }}
             >
               Set up automatic checking for {agent.name}
             </Button>
           ))}
+          <p className="max-w-3xl border-t border-rule pt-4 text-small text-muted-foreground">{DEFAULT_ACCESS_COPY}</p>
         </div>
-        <div ref={panelRef} id="connect-panel" className="scroll-mt-4 min-w-0">
+        <div ref={panelRef} id="connect-panel" hidden={showPicker} className="min-w-0 max-w-2xl scroll-mt-4">
+          <Button className="mb-3" variant="ghost" size="sm" onClick={() => {
+            setChoosing(true);
+            requestAnimationFrame(() => pickerRef.current?.querySelector<HTMLButtonElement>('[data-tile][aria-current="true"]')?.focus());
+          }}>
+            <ArrowLeft aria-hidden="true" /> Choose another agent
+          </Button>
           {selected === BRIDGE_TILE ? (
             <BridgePath onLeave={() => setSelected(null)} />
           ) : tile && view ? (
@@ -267,9 +282,7 @@ export function ConnectWizard() {
                 void mutate("/connect-attempts");
               }}
             />
-          ) : (
-            <IntroPanel />
-          )}
+          ) : null}
         </div>
       </div>
     </Page>
@@ -299,23 +312,34 @@ function TileGrid({
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (at < 0) return;
     e.preventDefault();
-    const cols = Math.max(1, Math.round((ref.current?.querySelector<HTMLElement>("[data-tile-grid]")?.offsetWidth ?? 1) / (buttons[0]?.offsetWidth || 1)));
-    const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" ? -cols : e.key === "ArrowDown" ? cols : 0;
+    const grids = Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-tile-grid]") ?? []);
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && grids[0]?.offsetLeft !== grids[1]?.offsetLeft) {
+      const column = grids.findIndex((grid) => grid.contains(buttons[at]));
+      const row = Array.from(grids[column].children).indexOf(buttons[at]);
+      const adjacent = grids[column + (e.key === "ArrowLeft" ? -1 : 1)]?.querySelectorAll<HTMLButtonElement>("button");
+      adjacent?.[Math.min(row, adjacent.length - 1)]?.focus();
+      return;
+    }
+    const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
     const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : Math.min(buttons.length - 1, Math.max(0, at + step));
     buttons[next]?.focus();
   };
 
-  const groups: { title: string; tiles: Tile[] }[] = [
-    { title: "Cloud agents", tiles: TILES.filter((t) => t.family === "cloud") },
-    { title: "Agents on your server", tiles: TILES.filter((t) => t.family === "vps") },
+  const groups = [
+    { title: "Cloud agents", icon: Cloud, hint: "Sign in from the app", tiles: TILES.filter((t) => t.family === "cloud") },
+    { title: "Terminal agents", icon: Terminal, hint: "Run a command and sign in", tiles: TILES.filter((t) => t.family === "terminal") },
+    { title: "Agents on your server", icon: Server, hint: "Send a private setup message", tiles: TILES.filter((t) => t.family === "vps") },
   ];
 
   return (
-    <div ref={ref} onKeyDown={onKeyDown} className="flex flex-col gap-5">
+    <div ref={ref} onKeyDown={onKeyDown} className="grid gap-6 lg:grid-cols-3 lg:gap-4 xl:gap-6">
       {groups.map((g) => (
-        <section key={g.title} aria-label={g.title} className="flex flex-col gap-2">
-          <h2 className="text-caption font-semibold text-muted-foreground">{g.title}</h2>
-          <div data-tile-grid className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
+        <section key={g.title} aria-label={g.title} className="min-w-0">
+          <h2 className="flex items-center gap-2 font-display text-section">
+            <g.icon className="size-4 text-accent" aria-hidden="true" />{g.title}
+          </h2>
+          <p className="mt-1 mb-3 text-small text-muted-foreground">{g.hint}</p>
+          <div data-tile-grid className="grid grid-cols-1 gap-2.5">
             {g.tiles.map((t) => {
               const mine = current && current.product === t.product ? current : null;
               const busy = (mine ? isLive(mine) : live.some((a) => a.product === t.product)) && mine?.phase !== "testing_wake";
@@ -340,8 +364,7 @@ function TileGrid({
             <button
               type="button"
               data-tile
-              aria-expanded={selected === BRIDGE_TILE}
-              aria-controls="connect-panel"
+              aria-current={selected === BRIDGE_TILE ? "true" : undefined}
               onClick={() => onChoose(BRIDGE_TILE)}
               className={tileClass(selected === BRIDGE_TILE)}
             >
@@ -357,7 +380,7 @@ function TileGrid({
 
 function tileClass(selected: boolean) {
   return cn(
-    "press relative flex min-h-[112px] flex-col items-start justify-between gap-3 rounded-lg border bg-surface p-3 text-left shadow-xs",
+    "press group flex min-h-20 min-w-0 items-center gap-3 rounded-xl border bg-surface p-3 text-left shadow-sm",
     "transition-colors duration-[var(--duration-fast)] hover:border-control hover:bg-raised",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
     selected ? "border-accent bg-selected hover:bg-selected" : "border-rule",
@@ -366,35 +389,26 @@ function tileClass(selected: boolean) {
 
 function TileButton({ tile, selected, state, onClick }: { tile: Tile; selected: boolean; state: "busy" | "connected" | null; onClick: () => void }) {
   return (
-    <button type="button" data-tile aria-expanded={selected} aria-controls="connect-panel" onClick={onClick} className={tileClass(selected)}>
-      <AgentLogo product={tile.product} size={36} />
-      <span className="flex min-w-0 flex-col">
-        <span className="text-small font-semibold text-foreground">{tile.name}</span>
-        {tile.experimental ? <Badge variant="attention" className="absolute top-3 right-3">Experimental</Badge> : null}
+    <button type="button" data-tile aria-current={selected ? "true" : undefined} onClick={onClick} className={tileClass(selected)}>
+      <AgentLogo product={tile.product} size={48} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-body font-semibold text-foreground">
+          {tile.name}
+          {tile.experimental ? <Badge variant="attention">Experimental</Badge> : null}
+        </span>
         <span className="text-caption text-muted-foreground">{tile.line}</span>
         {state === "busy" ? (
           <span className="mt-1 inline-flex items-center gap-1.5 text-caption font-medium text-accent">
             <WorkingDots /> In progress
           </span>
         ) : state === "connected" ? (
-          <span className="mt-1 text-caption font-medium text-success">Connected</span>
+          <span className="mt-1 inline-flex items-center gap-1 text-caption font-medium text-success">
+            <Check aria-hidden="true" className="size-3" />Connected
+          </span>
         ) : null}
       </span>
+      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-subtle-foreground group-hover:text-accent" />
     </button>
-  );
-}
-
-function IntroPanel() {
-  return (
-    <section aria-label="How connecting works" className="flex flex-col gap-4 rounded-xl border border-dashed border-rule-strong p-6">
-      <h2 className="font-display text-section">How it works</h2>
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-small text-muted-foreground">
-        <li className="pl-1">Pick your agent. Demarly makes a private link just for it.</li>
-        <li className="pl-1">Follow one or two short steps in the agent&apos;s own app, or send it one message.</li>
-        <li className="pl-1">This page updates by itself and shows the new card on your agent map.</li>
-      </ol>
-      <p className="text-small text-muted-foreground">{DEFAULT_ACCESS_COPY}</p>
-    </section>
   );
 }
 

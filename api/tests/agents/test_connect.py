@@ -9,7 +9,7 @@ import pytest
 
 from demarly import events
 from demarly.auth import Principal
-from demarly.features.agents import connect_service
+from demarly.features.agents import connect_service, setup
 from demarly.features.agents.connect_schemas import ConnectCreate
 from demarly.features.agents.jobs import reconcile_connect_attempts
 from demarly.features.agents.schemas import Product
@@ -104,6 +104,51 @@ async def test_all_products_start_with_read_scopes(client, product):
     assert link["write_policy"] == "require_approval"
 
 
+@pytest.mark.parametrize(
+    ("product", "command", "instruction"),
+    [
+        ("claude_code", "claude mcp add --transport http {name} {url}", "/mcp"),
+        ("codex", "codex mcp add {name} --url {url}", "codex mcp login"),
+        ("hermes_cli", "hermes mcp add {name} --url {url} --auth oauth", "sign-in"),
+    ],
+)
+async def test_terminal_setup(client, other_tenant, product, command, instruction):
+    a = await create(client, product)
+    assert a["auth_mode"] == "oauth" and a["pairing_expires_at"] is None
+    name = "demarly-" + a["link_public_id"][-8:]
+    cli = command.split()[0]
+    assert a["terminal_commands"] == {
+        "add": command.format(name=name, url=a["mcp_url"]),
+        "login": f"{cli} mcp login {name}" + ("" if cli == "hermes" else " --no-browser"),
+        "remove": f"{cli} mcp remove {name}",
+    }
+    assert instruction in a["setup_steps"] and "demarly_register" in a["setup_message"]
+    assert "bearer" not in a["setup_message"].lower()
+    details = await client.get(f"/api/links/{a['link_id']}/setup")
+    assert details.status_code == 200 and "bearer" not in details.text.lower()
+    assert a["terminal_commands"]["add"] in [item["code"] for item in details.json()["snippets"]]
+    assert (await client.get(f"/api/links/{a['link_id']}")).json()["token_count"] == 0
+    other = await connect_service.list_active(other_tenant)
+    assert not any(row.id == UUID(a["id"]) for row in other)
+    assert (await client.post(f"{BASE}/{a['id']}/cancel")).json()["phase"] == "failed"
+    b = await create(client, product)
+    assert a["terminal_commands"]["remove"] != b["terminal_commands"]["remove"]
+
+
+def test_ipv6_terminal_url_is_a_single_shell_argument():
+    url = "http://[::1]:8000/mcp/l/lnk_test"
+    command, _ = setup.terminal_setup("codex", url, "lnk_test")
+    assert command.add == f'codex mcp add demarly-lnk_test --url "{url}"'
+
+
+@pytest.mark.parametrize("fragment", ["odd path", "x&y", "x;echo", "x$var", "x'quote", "x`quote", 'x"quote'])
+def test_terminal_command_omitted_for_shell_metacharacters(fragment):
+    url = f"https://demarly.test/{fragment}/mcp/l/lnk_test"
+    command, steps = setup.terminal_setup("codex", url, "lnk_test")
+    assert command is None
+    assert "OAuth" in steps
+
+
 async def test_read_grants_apply_to_current_and_future_workspace_data(client, principal, other_tenant, db):
     tenant = principal.tenant_id
     return_url = "http://127.0.0.1:3100/connectors"
@@ -182,6 +227,9 @@ async def test_vps_paired_credentials_discover_read_tools(client, product, harne
         ("openai_dot", "handoffs:work", DEFAULT_SCOPES, True),
         ("grok_bot", None, DEFAULT_SCOPES, False),
         ("openai_dot", "handoffs:work", ["handoffs:work"], False),
+        ("claude_code", None, DEFAULT_SCOPES, True),
+        ("codex", None, DEFAULT_SCOPES, False),
+        ("hermes_cli", "handoffs:work", ["handoffs:work"], False),
     ],
 )
 async def test_oauth_exchange_scans_and_whoami_do_not_register(
@@ -271,6 +319,13 @@ async def test_oauth_exchange_scans_and_whoami_do_not_register(
     state = (await client.get(f"{BASE}/{attempt['id']}")).json()
     assert state["phase"] == "authorized" and state["agent_id"] is None
     assert (await tool(client, attempt, token, "demarly_register"))["agent_public_id"].startswith("agt_")
+    if product in {"claude_code", "codex", "hermes_cli"}:
+        state = (await client.get(f"{BASE}/{attempt['id']}")).json()
+        assert (state["phase"], state["delivery_mode"]) == ("connected", "checks_when_asked")
+        card = (await client.get(f"/api/agents/{state['agent_id']}")).json()
+        assert (card["product"], card["where"], card["adapter_type"]) == (product, "terminal", "mailbox")
+        assert (await client.delete(link_path)).status_code == 204
+        assert (await mcp(client, attempt, token, "tools/list")).status_code == 401
 
 
 async def test_wrong_link_other_tenant_cancel_and_expiry(client, tenant, other_tenant, db):
