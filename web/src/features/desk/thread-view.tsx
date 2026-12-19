@@ -17,8 +17,9 @@ import { Composer, type ComposerBlock } from "./composer";
 import { EntryView } from "./entries";
 import { refreshDesk, useLiveThread } from "./hooks";
 import { replyTarget } from "./messages";
+import { ResultReview } from "./result-review";
 import { NEW_THREAD_HREF } from "./threads-rail";
-import type { Message, Thread } from "./types";
+import type { Entry, Message, ReviewRequest, Thread } from "./types";
 
 const quiet = { revalidateOnFocus: false, revalidateOnReconnect: false } as const;
 const NEAR_BOTTOM = 80;
@@ -84,8 +85,10 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
 }
 
 function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Message[]; actions?: React.ReactNode }) {
-  const { state, status, send, retry, discard, applyHandoff } = useLiveThread(thread.id, initial);
+  const { state, status, send, review, retry, discard, applyHandoff } = useLiveThread(thread.id, initial);
   const agents = useAgents();
+  const [source, setSource] = useState<Entry | null>(null);
+  const [pendingReview, setPendingReview] = useState<ReviewRequest | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
   const [anchorLen, setAnchorLen] = useState(0);
@@ -154,7 +157,8 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
           ) : (
             <div className="mx-auto max-w-[52rem] py-3">
               {entries.map((entry) => (
-                <EntryView key={entry.id} entry={entry} live={state.handoffs} onRetry={retry} onDiscard={discard} onHandoff={applyHandoff} />
+                <EntryView key={entry.id} entry={entry} live={state.handoffs} onRetry={retry} onDiscard={discard}
+                  onHandoff={applyHandoff} onReview={!archived && agents.data ? setSource : undefined} />
               ))}
             </div>
           )}
@@ -168,6 +172,25 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
         ) : null}
       </div>
 
+      {source && !archived ? (
+        <ResultReview
+          source={source}
+          retry={pendingReview?.result_id === source.id ? pendingReview : null}
+          agents={agents.data ?? []}
+          onClose={() => setSource(null)}
+          onSend={async (request) => {
+            setPendingReview(request);
+            try {
+              await review(request);
+            } catch (error) {
+              void agents.mutate();
+              throw error;
+            }
+            setPendingReview(null);
+            jump();
+          }}
+        />
+      ) : null}
       <Composer
         agents={agents.data}
         agentsError={!!agents.error && !agents.data}

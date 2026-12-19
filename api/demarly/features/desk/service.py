@@ -25,6 +25,7 @@ from demarly.core import services
 from demarly.errors import BadRequest, Conflict, NotFound
 from demarly.events import TOPIC_TENANT, publish, thread_topic
 from demarly.jobs import enqueue
+from demarly.safety import sanitize_inline
 
 logger = logging.getLogger("demarly.desk")
 
@@ -261,10 +262,12 @@ async def thread_summary(tenant_id: UUID, thread_id: UUID, *, before: datetime |
     handoff's `context.thread_summary`."""
     rows = await db.fetch(
         """
-        SELECT kind, body FROM messages
-        WHERE tenant_id = $1 AND thread_id = $2 AND kind IN ('user', 'orchestrator', 'result')
-          AND body <> '' AND ($3::timestamptz IS NULL OR created_at <= $3)
-        ORDER BY seq DESC
+        SELECT m.kind, m.body, h.agent_name FROM messages m
+        LEFT JOIN handoffs h ON m.kind = 'result' AND h.tenant_id = m.tenant_id AND h.thread_id = m.thread_id
+          AND h.id::text = m.data->>'handoff_id' AND h.agent_id = m.author_id
+        WHERE m.tenant_id = $1 AND m.thread_id = $2 AND m.kind IN ('user', 'orchestrator', 'result')
+          AND m.body <> '' AND ($3::timestamptz IS NULL OR m.created_at <= $3)
+        ORDER BY m.seq DESC
         LIMIT $4
         """,
         tenant_id,
@@ -276,7 +279,10 @@ async def thread_summary(tenant_id: UUID, thread_id: UUID, *, before: datetime |
     lines = []
     for row in reversed(rows):
         text = " ".join(row["body"].split())
-        lines.append(f"{labels[row['kind']]}: {text[:400]}{'...' if len(text) > 400 else ''}")
+        label = labels[row["kind"]]
+        if row["agent_name"]:
+            label = f"Result from {sanitize_inline(row['agent_name'], 100)}"
+        lines.append(f"{label}: {text[:400]}{'...' if len(text) > 400 else ''}")
     return "\n".join(lines)
 
 
@@ -333,6 +339,8 @@ async def run_routing(tenant_id: UUID, thread_id: UUID, message_id: UUID) -> Non
     message = await get_message(tenant_id, message_id)
     if message is None or message["thread_id"] != thread_id or message["kind"] != "user":
         return
+    if message["data"].get("review"):
+        return  # Directed reviews already have a ticket and must never be parsed for mentions.
     try:
         if services.available(ROUTER_HOOK):
             await services.call(ROUTER_HOOK, tenant_id, thread_id, message)

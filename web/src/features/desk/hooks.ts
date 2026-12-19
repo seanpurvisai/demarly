@@ -10,7 +10,7 @@ import { useApi } from "@/lib/swr";
 
 import { deskApi, deskPaths } from "./api";
 import { emptyTranscript, lastSeq, optimisticEntry, transcriptReducer } from "./messages";
-import type { Message, NeedsYou, OrchestratorSettings, Thread } from "./types";
+import type { Message, NeedsYou, OrchestratorSettings, ReviewRequest, Thread } from "./types";
 
 export function useThreads(archived: "false" | "true" | "all" = "false") {
   return useApi<Thread[]>(deskPaths.threads(archived));
@@ -125,6 +125,13 @@ export function useLiveThread(threadId: string, initial: Message[]) {
     [threadId, post],
   );
 
+  const review = useCallback(async (body: ReviewRequest) => {
+    const message = await deskApi.review(threadId, body);
+    dispatch({ type: "message", message });
+    // A review commits both the request and its ticket. Catch up if the live stream is down.
+    if (status !== "open") reread();
+  }, [threadId, status, reread]);
+
   const retry = useCallback(
     (id: string) => {
       const entry = latest.current.entries.find((e) => e.id === id);
@@ -138,5 +145,5 @@ export function useLiveThread(threadId: string, initial: Message[]) {
   const discard = useCallback((id: string) => dispatch({ type: "discard", localId: id }), []);
   const applyHandoff = useCallback((handoff: Handoff) => dispatch({ type: "handoff", handoff }), []);
 
-  return { state, status, send, retry, discard, applyHandoff };
+  return { state, status, send, review, retry, discard, applyHandoff };
 }

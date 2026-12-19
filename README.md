@@ -17,7 +17,8 @@ Run Demarly on your computer or server. Your workspace lives in your own Postgre
 
 - **One desk for every agent.** Ask in plain language. Demarly sends the request to the agent that fits,
   or to several at once with `@mentions`, and their results come back to the same thread. `/status`,
-  `/agents` and `/ask` work from the composer.
+  `/agents` and `/ask` work from the composer. Choose **Ask another agent** on a finished result
+  to send it to one reviewer in the same thread. You can include the original task.
 - **An agent map.** See every agent you have connected, where it runs (its own cloud, your server or a
   machine Demarly manages), and what it is working on now.
 - **Shared connectors.** Connect Gmail, Slack, HubSpot, Linear and the rest of the

@@ -61,6 +61,16 @@ function UserEntry({ entry, onRetry, onDiscard }: { entry: Entry; onRetry: (id: 
       time={entry.created_at}
       aside={entry.pending ? <span className="text-subtle-foreground">Sending</span> : entry.failed ? <span className="font-semibold text-danger">Not sent</span> : null}
     >
+      {entry.data.review ? (
+        <p className="mb-1.5 text-small text-muted-foreground">
+          Asked <strong className="text-foreground">{entry.data.review.reviewer}</strong> to review{" "}
+          <Link className="text-accent underline-offset-4 hover:underline" href={`/handoffs/${encodeURIComponent(entry.data.review.source.handoff)}`}>
+            {entry.data.review.source.agent}’s result
+          </Link>
+          {entry.data.review.source.truncated ? " (excerpt)" : null}
+          {entry.data.review.include_brief ? " with the original task" : null}
+        </p>
+      ) : null}
       <p className="text-body break-words whitespace-pre-wrap">{entry.body}</p>
       {entry.failed ? (
         <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -77,7 +87,11 @@ function UserEntry({ entry, onRetry, onDiscard }: { entry: Entry; onRetry: (id: 
   );
 }
 
-function ResultEntry({ entry, handoff }: { entry: Entry; handoff: Handoff | null }) {
+function ResultEntry({ entry, handoff, onReview }: {
+  entry: Entry;
+  handoff: Handoff | null;
+  onReview?: (entry: Entry) => void;
+}) {
   const outcome = typeof entry.data.outcome === "string" ? entry.data.outcome : "done";
   const agent = useAgent(handoff?.agent_id);
   const done = outcome === "done";
@@ -108,6 +122,9 @@ function ResultEntry({ entry, handoff }: { entry: Entry; handoff: Handoff | null
         <Citations raw={entry.data.citations} />
       </div>
       <p className="mt-2 flex flex-wrap items-center gap-x-3 text-caption text-subtle-foreground">
+        {onReview && done && entry.author_type === "agent" && entry.author_id && entry.data.summary?.trim() && handoff?.state === "done" ? (
+          <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => onReview(entry)}>Ask another agent</Button>
+        ) : null}
         <span className="tabular">{cost}</span>
         {handoff ? (
           <Link href={`/handoffs/${handoff.public_id}`} className="text-accent underline-offset-4 hover:underline">
@@ -180,12 +197,14 @@ export function EntryView({
   live,
   onRetry,
   onDiscard,
+  onReview,
   onHandoff,
 }: {
   entry: Entry;
   live: Record<string, Handoff>;
   onRetry: (id: string) => void;
   onDiscard: (id: string) => void;
+  onReview?: (entry: Entry) => void;
   onHandoff: (h: Handoff) => void;
 }) {
   const handoff = handoffFor(entry, live);
@@ -223,7 +242,7 @@ export function EntryView({
         </EntryFrame>
       );
     case "result":
-      return <ResultEntry entry={entry} handoff={handoff} />;
+      return <ResultEntry entry={entry} handoff={handoff} onReview={onReview} />;
     case "question":
       return <QuestionEntry entry={entry} handoff={handoff} onHandoff={onHandoff} />;
     case "choice":

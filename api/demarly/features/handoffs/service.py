@@ -17,6 +17,7 @@ docstring says "row".
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -815,12 +816,14 @@ async def create_handoff(
     created_by_type: str = "orchestrator",
     created_by_id: UUID | None = None,
     idempotency_key: str | None = None,
+    before_ticket: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Queue a handoff to one agent and start dispatching it.
 
     With `idempotency_key`, a second call with the same key returns the first handoff and changes
     nothing. `context` may carry `thread_summary` (text) and `citations` (knowledge citation ids);
-    the agent receives both from `handoff_read`.
+    the agent receives both from `handoff_read`. The optional `before_ticket` hook lets Desk append
+    a request immediately before its card, after acquiring the handoff counter in normal lock order.
     """
     title = _clean(title, MAX_TITLE)
     brief = _clean(brief, MAX_BRIEF)
@@ -897,6 +900,8 @@ async def create_handoff(
         )
         if row is not None:
             await _insert_event(tenant_id, row["id"], 1, "state", {"state": QUEUED})
+            if before_ticket:
+                await before_ticket()
             await _thread_message(
                 row,
                 kind="handoff",

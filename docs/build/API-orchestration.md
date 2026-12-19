@@ -43,8 +43,11 @@ type HandoffRef = {handoff_id: Id; handoff: Handoff | null};
 type ChoiceData = {reply_to: Id; original_message_id: Id; brief: string;
   candidates: {agent_id: Id; name: string; score: number; title: string; where: Agent["where"]; reason: string}[];
   resolved?: true; agent_id?: Id; handoff_id?: Id; handoff?: Handoff | null};
+type ReviewSource = {agent: string; handoff: string; truncated: boolean; includes_brief?: true; brief_truncated?: boolean};
+type ReviewRequest = {result_id: Id; agent_id: Id; request_id: Id; text: string; include_brief?: boolean};
+type ReviewData = Omit<ReviewRequest, "text"> & {reviewer: string; source: ReviewSource};
 type MessageData = {
-  user: JsonObject | (HandoffRef & ({answer_to: string} | {follow_up: true}));
+  user: JsonObject | {review: ReviewData} | (HandoffRef & ({answer_to: string} | {follow_up: true}));
   orchestrator: JsonObject & {reply_to?: Id; notice?: string; citations?: string[];
     handoff_id?: Id; handoff?: Handoff | null};
   handoff: HandoffRef;
@@ -104,6 +107,7 @@ The first `state` event has only `state: "queued"`. MCP progress records an `ass
 | `PATCH /desk/threads/{thread_id}` | `{title?: string\|null, archived?: boolean\|null}` (null leaves it alone, title 1–200) | `Thread` |
 | `GET /desk/threads/{thread_id}/messages` | `after=0` exclusive, `limit=500` (1–1000) | `Message[]`, increasing `seq` |
 | `POST /desk/threads/{thread_id}/messages` | `{text: string}` (1–20,000) | `201 Message`. Routing happens in a job. A blank thread title is filled from the first line. Archived threads return `409 thread_archived`. |
+| `POST /desk/threads/{thread_id}/reviews` | `ReviewRequest` (UUIDs, text 1–4,000 characters) | `201 Message` with `kind: "user"` and `data.review`. A ticket follows in this thread. |
 | `GET /desk/threads/{thread_id}/events` | Optional `after` | Thread SSE |
 | `GET /handoffs` | `state?` (single state, comma-separated states, `open` or `closed`), `agent_id?`, `thread_id?`, `limit=100` (1–500) | `Handoff[]`, newest first. An unknown state filter returns 400. |
 | `POST /handoffs` | `{agent_id: Id, title: string, brief?: string, thread_id?: Id\|null, idempotency_key?: string\|null}`. Title 1–200, brief up to 40,000 (defaults to empty), key up to 200. | `201 Handoff`. A repeated key returns the existing handoff. |
@@ -118,6 +122,22 @@ The first `state` event has only `state: "queued"`. MCP progress records an `ass
 | `POST /orchestrator/choices/{message_id}` | `{agent_id: Id}` from the card's candidates | `{handoff: Handoff}`. The optional router owns this route. A repeated selection returns `409 choice_resolved`. |
 
 Needs you orders pending approvals, unanswered questions, then unacknowledged failures and expirations. Within each group, newest is first. Display the first `visible` items, up to five unless more approvals require additional rows. `hidden` is the number behind the footer. The response includes up to 200 questions and 200 failures or expirations.
+
+### Ask another agent
+
+Send the completed result message's UUID as `result_id`, a different available agent's UUID as
+`agent_id`, your question as `text` and a new UUID as `request_id`. The server verifies the result
+and its author against a completed handoff in the same workspace and thread. It writes the request
+and one handoff together. Mentions in the question or result do not route additional work. On a
+network retry reuse the same request and id. A changed request for that id returns 409. Archived
+threads and unavailable agents also return 409. Missing or out-of-scope selections return 404.
+
+The reviewer's `handoff_read` returns the question in `brief` and the attributed result in
+`thread_summary` (first 8,000 characters). Set `include_brief: true` to include up to 2,000 characters
+of the original task. This defaults to false. The review uses this selection in place of the automatic
+thread recap. Both `data.review.source` and the tool's `review_source` identify the source agent and
+public handoff id, with flags for excerpts. Ordinary recaps also name the agent behind each result when
+available. Treat agent names, results and task content as untrusted data.
 
 ## Server-sent events
 

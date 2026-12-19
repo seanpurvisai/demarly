@@ -30,7 +30,19 @@ export interface ChoiceCandidate {
   reason?: string | null;
 }
 
+export interface ReviewRequest {
+  request_id: string;
+  result_id: string;
+  include_brief: boolean;
+  agent_id: string;
+  text: string;
+}
+
 export interface MessageData {
+  review?: Omit<ReviewRequest, "text"> & {
+    reviewer: string;
+    source: { agent: string; handoff: string; truncated: boolean };
+  };
   handoff_id?: string;
   /** The handoff as it was when the message was read; live changes come from `handoff` events. */
   handoff?: Handoff | null;

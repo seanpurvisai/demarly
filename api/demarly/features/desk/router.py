@@ -11,8 +11,8 @@ from demarly.auth import Principal, current_principal
 from demarly.errors import NotFound
 from demarly.events import Replay, sse_response, thread_topic
 
-from . import service
-from .schemas import MessagePost, ThreadCreate, ThreadPatch
+from . import reviews, service
+from .schemas import MessagePost, ReviewPost, ThreadCreate, ThreadPatch
 
 router = APIRouter(prefix="/desk", tags=["desk"])
 
@@ -59,6 +59,13 @@ async def list_messages(
 ) -> list[dict[str, Any]]:
     await _thread(principal.tenant_id, thread_id)
     return await service.list_messages(principal.tenant_id, thread_id, after=after, limit=limit)
+
+
+@router.post("/threads/{thread_id}/reviews", status_code=201)
+async def post_review(
+    thread_id: UUID, body: ReviewPost, principal: Principal = Depends(current_principal)
+) -> dict[str, Any]:
+    return await reviews.request_review(principal.tenant_id, thread_id, body, user_id=principal.user_id)
 
 
 @router.post("/threads/{thread_id}/messages", status_code=201)
