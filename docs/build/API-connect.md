@@ -12,7 +12,12 @@ The browser uses the owner session for all `/api` requests. Identifiers in owner
 | `POST /api/connect-attempts/{id}/wake` | `{url, key}` → `200 ConnectAttempt`. Optional manual Grok test under **Advanced**. Save the encrypted routine credentials and send one verification request. |
 | `POST /api/connect-attempts/{id}/delivery` | `{mode, interval_seconds?}` → `200 ConnectAttempt`. Choose `checks_when_asked`, observe `checks_on_schedule`, or test `wakes_via_browser`. The interval is required for schedule observation. |
 
-Tile slugs match `AgentLogo`. The main tiles are `openai_dot`, `claude_duet`, `grok_bot`, `muse`, `hermes`, `openclaw` and `custom` (Other VPS agent). The API also accepts the other existing agent product slugs. `grok` maps to `grok_bot` and `bridge` maps to `custom`. OAuth is the default for cloud connector kinds. Manual MCP clients can use `POST /api/links/{link_id}/tokens`. For VPS tiles, redemption issues the installer credentials and registration requires the paired MCP token.
+Tile slugs match `AgentLogo`. Cloud clients (`openai_dot`, `claude_duet`, `grok_bot`, `muse`) and
+terminal clients (`claude_code`, `codex`, `hermes_cli`) use OAuth. Terminal clients use a mailbox,
+report `where: terminal` and check when asked. They need a successful `demarly_register` after sign-in.
+VPS clients (`hermes`, `openclaw`, `custom`) require the paired MCP token. In particular, `hermes`
+keeps its existing device pairing and delivery test. The API also accepts the other agent product
+slugs. `grok` maps to `grok_bot` and `bridge` maps to `custom`.
 
 `ConnectAttempt` fields
 
@@ -21,6 +26,7 @@ Tile slugs match `AgentLogo`. The main tiles are `openai_dot`, `claude_duet`, `g
 | `id`, `link_id` | UUIDs |
 | `link_public_id`, `mcp_url` | `lnk_…` and its per-link Streamable HTTP resource |
 | `product`, `auth_mode` | Canonical product slug and `oauth` or `token` |
+| `terminal_commands` | Credential-free `add`, `login` (remote sign-in) and `remove` commands for this terminal link. When null, display the URL and setup steps for manual setup. |
 | `setup_steps`, `setup_message` | Server-generated owner instructions and agent chat message. Copy it verbatim. In an owner REST response for an unredeemed VPS attempt, it contains a ten-minute one-time pairing code for the private VPS chat. Fetch via REST to copy it. SSE omits the code. |
 | `phase` | `waiting`, `authorized`, `checking_tools`, `testing_wake`, `connected`, `failed` or `expired` |
 | `phase_timestamps` | Object keyed by phases reached, each with its latest ISO 8601 time. Earlier phase entries are retained. |
@@ -40,6 +46,8 @@ Tile slugs match `AgentLogo`. The main tiles are `openai_dot`, `claude_duet`, `g
 Declining OAuth consent records `consent_rejected` without changing the attempt's `waiting` phase or its original deadline. Start a fresh OAuth authorization from the agent's app using the same unexpired MCP link. Successful authorization clears the error as the attempt advances to `authorized`.
 
 Use `reconnect_agent_id` to issue a fresh link for an existing mailbox or Hermes VPS card of the selected product. The card is rebound on registration. Its IDs, name, position and work history are preserved. The previous link keeps its own credentials and grants and loses access to the rebound card. Mailbox access on the new link defaults to `handoffs:work`, `kb:read` and `connectors:read`. The Hermes VPS MCP token gets `kb:read` and `connectors:read` (its handoffs travel over the VPS socket). Read access covers all workspace knowledge and active apps through the existing grant model; connector writes need an extra scope and always wait for owner approval. Cross-tenant IDs return `404`. An incompatible card returns `409 agent_incompatible`. A second pending reconnect for the same card returns `409 reconnect_in_progress`.
+
+The Agents response sets `can_set_up_automatic_checking` for on-demand Grok bots that still have a registered connection with handoff access. Offer `GET /agents/{id}/automatic-checking` only when this flag is true. Older mailboxes can check for work without supporting schedule setup.
 
 ## MCP registration
 

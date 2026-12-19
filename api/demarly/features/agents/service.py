@@ -18,6 +18,7 @@ from demarly.events import TOPIC_TENANT, publish
 from demarly.ids import new_public_id
 
 from .schemas import (
+    TERMINAL_PRODUCTS,
     AdapterInfo,
     Agent,
     AgentCard,
@@ -35,6 +36,9 @@ _AGENT_ORDER = "ORDER BY a.is_orchestrator DESC, lower(a.name), a.id"
 _AGENT_VIEW = """
     SELECT a.*, l.kind AS link_kind, l.status AS link_status, l.wake AS link_wake,
            c.delivery_mode,
+           COALESCE(c.product = 'grok_bot' AND c.registered_at IS NOT NULL
+                    AND c.delivery_mode = 'checks_when_asked' AND l.status IN ('active', 'pending')
+                    AND 'handoffs:work' = ANY(l.scopes), false) AS can_set_up_automatic_checking,
            CASE WHEN m.agent_id IS NOT NULL THEN jsonb_build_object(
                'state',m.state,'model_id',m.model_id,'color',m.color,'provider',m.provider,
                'operation_id',m.operation_id,'error_code',m.error_code) END AS managed,
@@ -104,6 +108,8 @@ def _card_fields(row: dict) -> dict:
         where = "your_machine"
     elif row["is_orchestrator"] or adapter_type == "bridge" or row["link_kind"] == "bridge":
         where = "local_harness"
+    elif adapter_type == "mailbox" and str(row["adapter_config"].get("product")) in TERMINAL_PRODUCTS:
+        where = "terminal"
     elif adapter_type in {"runs_http", "openclaw_gateway"} or row["link_kind"] in {"hermes", "openclaw"}:
         where = "your_machine"
     else:

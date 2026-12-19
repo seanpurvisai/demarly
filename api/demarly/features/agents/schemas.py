@@ -10,14 +10,16 @@ from demarly.features.managed_agents.schemas import Managed
 type LinkKind = Literal["claude", "chatgpt", "grok", "muse", "hermes", "openclaw", "bridge", "custom"]
 type Product = Literal[
     "claude", "claude_code", "claude_duet", "chatgpt", "openai_dot", "codex", "grok_bot", "grok_build",
-    "muse", "muse_code", "gemini", "cursor", "hermes", "openclaw", "opencode", "custom",
+    "muse", "muse_code", "gemini", "cursor", "hermes", "hermes_cli", "openclaw", "opencode", "custom",
 ]
+# Terminal clients pull from a mailbox over OAuth. The VPS product "hermes" pairs a device instead.
+TERMINAL_PRODUCTS = frozenset({"claude_code", "codex", "hermes_cli"})
 type AuthMode = Literal["token", "oauth"]
 type WritePolicy = Literal["require_approval", "allow"]
 type AdapterType = Literal["mailbox", "runs_http", "openclaw_gateway", "bridge", "boat_managed"]
 type AgentStatus = Literal["ready", "working", "needs_you", "offline", "paused"]
 type VerifiedDelivery = Literal["wakes_on_handoff", "checks_on_schedule", "checks_when_asked", "wakes_via_browser"]
-type AgentLocation = Literal["cloud", "your_machine", "local_harness"]
+type AgentLocation = Literal["cloud", "your_machine", "local_harness", "terminal"]
 type FieldType = Literal["text", "url", "secret", "select", "number", "boolean"]
 type AgentName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 type WakeKey = Annotated[str, StringConstraints(pattern=r"^[!-~]+$")]
@@ -195,6 +197,7 @@ class Agent(AgentCard):
     product: Product | Literal["demarly"]
     link_kind: LinkKind | None
     delivery_mode: VerifiedDelivery | None = None
+    can_set_up_automatic_checking: bool = False
     adapter_config: dict[str, Any]
     position: Position | None
     secret_names: list[str]

@@ -6,7 +6,11 @@ import type { ConnectAttempt, ConnectPhase, DeliveryMode } from "../types";
 
 // ---- tiles ------------------------------------------------------------------------------------
 
-export type TileId = Extract<AgentProduct, "openai_dot" | "claude_duet" | "grok_bot" | "muse" | "hermes" | "openclaw" | "custom">;
+export type TileId = Extract<AgentProduct,
+  | "openai_dot" | "claude_duet" | "grok_bot" | "muse"
+  | "claude_code" | "codex" | "hermes_cli"
+  | "hermes" | "openclaw" | "custom"
+>;
 
 export const DEFAULT_ACCESS_COPY =
   "By default, agents can read your workspace knowledge and look things up in your connected apps. Changes in your apps always wait for your approval.";
@@ -17,7 +21,7 @@ export interface Tile {
   /** Where the user does the vendor half: "ChatGPT", "your server". */
   where: string;
   line: string;
-  family: "cloud" | "vps";
+  family: "cloud" | "terminal" | "vps";
   experimental?: boolean;
 }
 
@@ -26,6 +30,9 @@ export const TILES: Tile[] = [
   { product: "claude_duet", name: "Claude Duet", where: "Claude", line: "Duet on claude.ai", family: "cloud" },
   { product: "grok_bot", name: "Grok Bot", where: "Grok", line: "Your Bot in the Grok app", family: "cloud" },
   { product: "muse", name: "Muse", where: "Muse", line: "Your personal Muse", family: "cloud", experimental: true },
+  { product: "claude_code", name: "Claude Code", where: "Claude Code", line: "Claude in a project", family: "terminal" },
+  { product: "codex", name: "Codex", where: "Codex", line: "OpenAI’s CLI", family: "terminal" },
+  { product: "hermes_cli", name: "Hermes CLI", where: "Hermes", line: "Interactive session", family: "terminal" },
   { product: "hermes", name: "Hermes", where: "your server", line: "Hermes on your VPS", family: "vps" },
   { product: "openclaw", name: "OpenClaw", where: "your server", line: "OpenClaw on your VPS", family: "vps" },
   { product: "custom", name: "Other VPS agent", where: "your server", line: "Any agent with a shell on a VPS", family: "vps" },
@@ -46,6 +53,7 @@ export function stagesFor(tile: Tile): Stage[] {
 
 export type PrimaryAction =
   | "copy_url"
+  | "copy_command"
   | "open_grok"
   | "copy_connector_message"
   | "copy_message"
@@ -58,6 +66,7 @@ export type PrimaryAction =
 
 export const PRIMARY_LABEL: Record<PrimaryAction, string> = {
   copy_url: "Copy connector URL",
+  copy_command: "Copy command",
   open_grok: "Open Grok Bot",
   copy_connector_message: "Copy setup message",
   copy_message: "Copy setup message",
@@ -122,6 +131,7 @@ export function stageAction(tile: Tile, stage: Stage, attempt: ConnectAttempt | 
   }
   if (tile.family === "vps") return "copy_vps_message";
   if (stage === "connector") {
+    if (tile.family === "terminal" && attempt?.terminal_commands?.add) return "copy_command";
     if (tile.product === "grok_bot") return "open_grok";
     if (tile.product === "muse") return "copy_connector_message";
     return "copy_url";
@@ -184,6 +194,15 @@ function failureFor(tile: Tile, a: ConnectAttempt, consentDismissedAt?: string, 
             : "Setup stopped before the agent registered.";
     return { kind: "closed", stage: first, title: "This setup closed", body: `${why} Start again for a fresh link.`, retry: "start_again" };
   }
+  if (tile.family === "terminal" && a.auth_mode !== "oauth" && !isRegistered(a)) {
+    return {
+      kind: "closed",
+      stage: first,
+      title: "Start again to sign in",
+      body: "This earlier setup uses a token. Start a new connection to sign in through your browser.",
+      retry: "start_again",
+    };
+  }
   if (tile.family === "vps" && pairingExpired(a, now)) {
     return {
       kind: "expired",
@@ -194,14 +213,16 @@ function failureFor(tile: Tile, a: ConnectAttempt, consentDismissedAt?: string, 
     };
   }
   if (
-    a.error_code === "consent_rejected" && a.phase === "waiting" && tile.family === "cloud"
+    a.error_code === "consent_rejected" && a.phase === "waiting" && tile.family !== "vps"
     && a.updated_at !== consentDismissedAt
   ) {
     return {
       kind: "consent",
       stage: "connector",
       title: "Access was declined",
-      body: `To connect ${tile.name}, go back to ${tile.where}, choose Connect again, then Allow. You can use the same link.`,
+      body: tile.family === "terminal"
+        ? `Sign in again from ${tile.where} and choose Allow in Demarly. You can use the same link.`
+        : `To connect ${tile.name}, go back to ${tile.where}, choose Connect again, then Allow. You can use the same link.`,
       retry: "retry_consent",
     };
   }
@@ -244,6 +265,7 @@ export function progressItems(a: ConnectAttempt | null): ProgressItem[] {
     else if (phase === current) state = "current";
     else if (at >= 0 ? i < at : false) state = "done";
     else if ((current === "failed" || current === "expired") && reached.has(phase)) state = "done";
+    if (phase === "waiting" && state === "current" && a?.terminal_commands) return { phase, label: "Waiting for sign-in…", state };
     if (phase === "waiting" && state === "done") return { phase, label: "Link opened", state };
     return { phase, label: PROGRESS_LABEL[phase] ?? phase, state };
   });

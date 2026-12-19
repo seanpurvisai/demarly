@@ -6,7 +6,7 @@ export type LinkStatus = "pending" | "active" | "disabled" | "revoked";
 export type WritePolicy = "require_approval" | "allow";
 export type AdapterType = "mailbox" | "runs_http" | "openclaw_gateway" | "bridge" | "boat_managed";
 export type AgentStatusValue = "ready" | "working" | "needs_you" | "offline" | "paused";
-export type Where = "cloud" | "your_machine" | "local_harness";
+export type Where = "cloud" | "your_machine" | "local_harness" | "terminal";
 
 export interface Link {
   id: string;
@@ -122,6 +122,7 @@ export interface Agent {
   managed?: ManagedInfo | null;
   link_kind?: LinkKind | null;
   delivery_mode?: VerifiedDelivery | null;
+  can_set_up_automatic_checking?: boolean;
   id: string;
   public_id: string;
   link_id: string | null;
@@ -244,7 +245,9 @@ export interface ConnectAttempt {
   mcp_url: string;
   /** Server-written owner instructions. The panel shows its own vendor steps; this is the fallback. */
   setup_steps: string;
-  /** Agent chat message. Contains no credential and may be copied verbatim. */
+  /** The per-link OAuth command for terminal clients. Never contains a credential. */
+  terminal_commands?: { add: string; login: string; remove: string } | null;
+  /** Agent chat message. VPS attempts may include a one-time code in the owner response. */
   setup_message: string;
   phase: ConnectPhase;
   phase_timestamps: Partial<Record<ConnectPhase, string>>;
