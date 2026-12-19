@@ -17,7 +17,8 @@ import { useActiveHandoffs, useNow } from "@/features/handoffs/hooks";
 import { AgentLogo } from "./agent-logo";
 import { useAgents } from "./hooks";
 import { agentsApi } from "./api";
-import { CHECKS_WHEN_ASKED_LABEL, WHERE_MAP_LABEL } from "./contract";
+import { CHECKS_WHEN_ASKED_LABEL } from "./contract";
+import { agentLocation } from "./team";
 import { actionMessage } from "./error-notice";
 import { isManaged, managedPill } from "./managed-model";
 import { autoLayout, currentWork, edgeDrop, nodeSize, placeNodes, type Point } from "./map-model";
@@ -30,6 +31,7 @@ type ReportingEdge = Edge<{ active: boolean; drop: number }, "reporting">;
 function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: NodeProps<AgentNode>) {
   const root = agent.is_orchestrator;
   const product = products[resolveProduct(agent)].label;
+  const location = root ? `${reports} direct ${reports === 1 ? "report" : "reports"}` : agentLocation(agent);
   const role = root ? "Orchestrator" : agent.title || product;
   const delivery = agent.delivery_mode === "checks_when_asked" ? CHECKS_WHEN_ASKED_LABEL : null;
   // Setup and computer state (Setting up, Stopped, Setup failed) outrank work status.
@@ -42,9 +44,9 @@ function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: Node
       {agent.reports_to && <Handle type="target" position={Position.Top} isConnectable={false} />}
       <button type="button" className="map-agent-card" data-root={root || undefined} data-active={handoff !== undefined || undefined}
         style={nodeSize(agent)} onClick={() => onOpen(agent.id)} aria-pressed={selected}
-        aria-label={`${agent.name}, ${product}, ${role}, ${statusWord}. ${delivery ? `${delivery}. ` : ""}${handoff ? `In flight: ${handoff}. ` : ""}Open details.`}>
+        aria-label={`${agent.name}, ${product}, ${role}, ${statusWord}. ${location}. ${delivery ? `${delivery}. ` : ""}${handoff ? `In flight: ${handoff}. ` : ""}Open details.`}>
         <span className="flex w-full min-w-0 items-center gap-3">
-          <AgentLogo {...agent} size={root ? 46 : 38} working={status === "working"} />
+          <AgentLogo {...agent} size={root ? 52 : 44} working={status === "working"} />
           <span className="min-w-0 flex-1">
             <span className="map-agent-name block truncate" title={agent.name}>{agent.name}</span>
             <span className="block truncate text-small text-muted-foreground" title={handoff ?? delivery ?? role}>
@@ -54,7 +56,9 @@ function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: Node
         </span>
         <span className="map-agent-footer">
           <StatusPill status={status} label={setup?.label} />
-          <span className="truncate text-caption text-subtle-foreground">{WHERE_MAP_LABEL[agent.where]}</span>
+          <span className="truncate text-caption text-subtle-foreground">
+            {location}
+          </span>
         </span>
       </button>
       {reports > 0 && <Handle type="source" position={Position.Bottom} isConnectable={false} />}
@@ -103,11 +107,12 @@ const nodeTypes = { agent: AgentCard };
 const edgeTypes = { reporting: FlowEdge };
 
 const SAVE_DELAY_MS = 700;
-/** Opening the map never zooms out further than this; a bigger map pans instead. */
-const MIN_FIT_ZOOM = 0.8;
+/** Keep cards readable on first open. The fit control can zoom out to show the whole team. */
+const MIN_OPEN_ZOOM = 0.8;
+const MIN_ZOOM = 0.3;
 const FIT_PADDING = 40;
 
-/** Frames the map on open and for the fit button: everything if it fits legibly, otherwise the top of the tree. */
+/** The opening view prioritizes the root. The explicit fit action prioritizes the whole tree. */
 function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: string | null; fitRef: React.RefObject<(() => void) | null> }) {
   const { setViewport } = useReactFlow();
   const width = useViewportStore((s) => s.width);
@@ -115,7 +120,7 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
   const nodesRef = useRef(nodes);
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
 
-  const frame = useCallback((duration = 0) => {
+  const frame = useCallback((overview = false) => {
     const list = nodesRef.current;
     if (!width || !height || !list.length) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -126,14 +131,15 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
       maxY = Math.max(maxY, n.position.y + (n.height ?? 0));
     }
     const fit = Math.min((width - FIT_PADDING * 2) / (maxX - minX), (height - FIT_PADDING * 2) / (maxY - minY));
-    const zoom = Math.max(MIN_FIT_ZOOM, Math.min(1, fit));
+    const zoom = Math.max(overview ? MIN_ZOOM : MIN_OPEN_ZOOM, Math.min(1, fit));
     const root = list.find((n) => n.id === rootId);
     // Horizontally: centre the whole map when it fits, otherwise the orchestrator.
     const cx = (maxX - minX) * zoom <= width - FIT_PADDING * 2 || !root ? (minX + maxX) / 2 : root.position.x + (root.width ?? 0) / 2;
     const x = width / 2 - cx * zoom;
     // Vertically: centre when it fits, otherwise start at the top so the orchestrator is in view.
     const y = (maxY - minY) * zoom <= height - FIT_PADDING * 2 ? height / 2 - ((minY + maxY) / 2) * zoom : FIT_PADDING - minY * zoom;
-    void setViewport({ x, y, zoom }, duration ? { duration } : undefined);
+    const animate = overview && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    void setViewport({ x, y, zoom }, animate ? { duration: 240 } : undefined);
   }, [width, height, rootId, setViewport]);
 
   const framed = useRef(false);
@@ -143,7 +149,7 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
     frame();
   }, [frame, width, height]);
   useEffect(() => {
-    fitRef.current = () => frame(240);
+    fitRef.current = () => frame(true);
   }, [fitRef, frame]);
   return null;
 }
@@ -219,7 +225,6 @@ export function AgentMap({ agents, selectedId, onOpen }: { agents: Agent[]; sele
     }
   }, [mutate, toast]);
 
-  const connected = agents.filter((agent) => !agent.is_orchestrator).length;
   const rootId = agents.find((a) => a.is_orchestrator)?.id ?? null;
   const nodes = useMemo<AgentNode[]>(
     () => agents.map((agent) => {
@@ -300,7 +305,7 @@ export function AgentMap({ agents, selectedId, onOpen }: { agents: Agent[]; sele
           nodesFocusable={false}
           edgesFocusable={false}
           elementsSelectable={false}
-          minZoom={0.3}
+          minZoom={MIN_ZOOM}
           maxZoom={1.5}
           aria-label="Agent map"
           proOptions={{ hideAttribution: false }}
@@ -311,8 +316,7 @@ export function AgentMap({ agents, selectedId, onOpen }: { agents: Agent[]; sele
         </ReactFlow>
       </div>
       <div className="map-footnote">
-        <span className="tabular">{connected} connected {connected === 1 ? "agent" : "agents"}</span>
-        <span>Drag to arrange · Scroll or pinch to zoom · Select an agent for details</span>
+        <span>Drag to arrange · Scroll or pinch to zoom · Fit view to see the whole team</span>
       </div>
     </section>
   );
