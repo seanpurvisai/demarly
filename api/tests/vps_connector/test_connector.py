@@ -148,11 +148,19 @@ async def test_run_replay_duplicate_and_tenant_fences(client, principal, other_t
     )]
     assert await poll(device, different, agent) == resumed
     assert (await apply(device, instance, event(3, "message.delta", delta="old socket")))["type"] == "discard"
+    await apply(device, different, event(3, "tool.started", tool_call_id="a", tool_name="read"))
+    failed = event(4, "tool.failed", tool_call_id="a", result="missing")
+    assert await apply(device, different, failed) == await apply(device, different, failed)
     events = await handoffs.list_events(device.tenant_id, handoff["id"])
     assert sum(item["kind"] == "assistant" for item in events) == 1
-    terminal = event(3, "run.completed", output="result", settled=True)
+    assert [(e["kind"], e["data"]) for e in events if e["kind"].startswith("tool_")] == [
+        ("tool_call", {"tool_use_id": "a", "name": "read"}),
+        ("tool_result", {"tool_use_id": "a", "content": "missing", "is_error": True}),
+    ]
+    terminal = event(5, "run.completed", output="result", settled=True)
     assert await apply(device, different, terminal) == await apply(device, different, terminal)
-    assert (await handoffs.get_handoff(device.tenant_id, handoff["id"]))["state"] == "done"
+    done = await handoffs.get_handoff(device.tenant_id, handoff["id"])
+    assert done["state"] == "done" and done["result"] == {"summary": "result", "citations": []}
     assert await db.fetchval("SELECT count(*) FROM vps_runs WHERE tenant_id = $1", device.tenant_id) == 1
     await service.revoke(device.tenant_id, device.link_id, retire=True)
     with pytest.raises(Unauthorized):

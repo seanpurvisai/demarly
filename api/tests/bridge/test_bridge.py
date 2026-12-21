@@ -135,6 +135,20 @@ async def test_tenant_link_and_run_isolation(app, client, db, principal, other_t
     assert (await client.get(f"/api/handoffs/{job['run_id']}")).json()["state"] == "accepted"
 
 
+async def test_failed_run_records_usage_and_revokes_token(client, db, drain_jobs):
+    connected = hello()
+    device = await connect(client, "Workstation", connected)
+    job = await dispatch(client, db, device, connected, drain_jobs)
+    run_id = job["run_id"]
+    await apply(db, device, connected, event(run_id, 1, "run.started"))
+    failure = event(run_id, 2, "run.failed", usage={"input_tokens": 7})
+    assert await apply(db, device, connected, failure) == await apply(db, device, connected, failure)
+    row = (await client.get(f"/api/handoffs/{run_id}")).json()
+    assert row["state"] == "failed" and row["error"] == "The local harness ended before completing the handoff."
+    assert row["usage"]["input_tokens"] == 7
+    assert await links.verify_token(device.public_id, job["mcp"]["token"]) is None
+
+
 async def test_reconnect_replay_and_expired_lease(client, db, drain_jobs):
     connected = hello()
     device = await connect(client, "Replay workstation", connected)
