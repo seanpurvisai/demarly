@@ -86,7 +86,8 @@ func TestHermesAdmissionControlsAndStopUseExactExecution(t *testing.T) {
 			io.WriteString(w, `{"platform":"hermes-agent","features":{"run_submission":true,"run_status":true,
 "run_events_sse":true,"run_stop":true,"runs_idempotency":{"supported":true,"durable":true}}}`)
 		case r.Method == "GET":
-			io.WriteString(w, `{"run_id":"run_one","admission_id":"admission","execution_generation":7,"status":"running",
+			io.WriteString(w, `{"run_id":"run_one","admission_id":"admission","execution_generation":7,"status":"waiting_for_approval",
+"approval":{"request_id":"legacy","execution_generation":7},
 "pending_controls":[{"kind":"clarify","prompt_id":"question","execution_generation":7},
 {"kind":"approval","prompt_id":"permission","execution_generation":7}]}`)
 		default:
@@ -136,10 +137,12 @@ func TestHermesAdmissionControlsAndStopUseExactExecution(t *testing.T) {
 		t.Fatal("stale control reached Hermes")
 	}
 	if !h.control(ctx, admitted, wire{gateKey: gateKey{"clarify", "question", 7}, Answer: "answer"}) ||
-		!h.control(ctx, admitted, wire{gateKey: gateKey{"approval", "permission", 7}, Choice: "deny"}) {
+		!h.control(ctx, admitted, wire{gateKey: gateKey{"approval", "permission", 7}, Choice: "deny"}) ||
+		!h.control(ctx, admitted, wire{gateKey: gateKey{"approval", "legacy", 7}, Choice: "once"}) {
 		t.Fatal("valid control failed")
 	}
-	if len(controls) != 2 || controls[0]["answer"] != "answer" || controls[1]["choice"] != "deny" ||
+	if len(controls) != 3 || controls[0]["answer"] != "answer" || controls[1]["choice"] != "deny" ||
+		controls[2]["request_id"] != "legacy" || controls[2]["choice"] != "once" ||
 		controls[0]["execution_generation"] != float64(7) || controls[1]["request_id"] != "permission" {
 		t.Fatal("wrong canonical control body")
 	}
@@ -147,8 +150,33 @@ func TestHermesAdmissionControlsAndStopUseExactExecution(t *testing.T) {
 	stale.Generation = 8
 	if h.stop(ctx, stale) == nil || h.stop(ctx, admitted) != nil ||
 		!reflect.DeepEqual(posts, []string{"/v1/runs", "/v1/runs", "/v1/runs/run_one/clarify",
-			"/v1/runs/run_one/approval", "/v1/runs/run_one/stop"}) {
+			"/v1/runs/run_one/approval", "/v1/runs/run_one/approval", "/v1/runs/run_one/stop"}) {
 		t.Fatal("stop did not fence the wrong execution")
+	}
+}
+
+func TestHermesStreamResumesAndBoundsMultilineEvents(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Last-Event-ID") != "7" {
+			t.Error("missing resume cursor")
+		}
+		// Each line fits the scanner, but the last event exceeds the 1 MiB limit.
+		padding := strings.Repeat(" ", 1<<19)
+		io.WriteString(w, strings.Join([]string{
+			": heartbeat", "", "data: malformed", "",
+			`data: {"run_id":"other","seq":99}`, "",
+			`data: {"run_id":"one","seq":7}`, "",
+			`data: {"run_id":"one",`, `data:"seq":8,"delta":"first"}`, "",
+			`data: {"run_id":"one","seq":9,"delta":"second"}`, "",
+			`data: {"run_id":"one",` + padding, "data: " + padding + `"seq":10}`, "", "",
+		}, "\r\n"))
+	}))
+	defer server.Close()
+	h := hermes{base: server.URL, stream: server.Client()}
+	last, out := int64(7), make(chan hermesEvent, 8)
+	h.streamOnce(t.Context(), "one", &last, out)
+	if last != 9 || len(out) != 2 || (<-out).Delta != "first" || (<-out).Delta != "second" {
+		t.Fatalf("expected exactly the two fresh events through cursor 9, got cursor %d", last)
 	}
 }
 
