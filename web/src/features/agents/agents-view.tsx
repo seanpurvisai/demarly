@@ -1,7 +1,7 @@
 "use client";
-import { List, Network, Plug, Plus } from "lucide-react";
+import { Plug, Plus } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AgentLogo } from "./agent-logo";
@@ -10,33 +10,24 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SURFACES } from "@/lib/brand";
+import { useMedia } from "@/lib/use-media";
 
 import { AgentDetail } from "./agent-detail";
-import { AgentList } from "./agent-list";
+import { AgentList, AgentViewSwitch, type AgentView } from "./agent-list";
 import { AgentMap } from "./agent-map";
 import { ErrorNotice } from "./error-notice";
 import { useAgentEvents, useAgents, useManagedOptions } from "./hooks";
 import { ManagedCreateSheet } from "./managed-create-sheet";
 import { FirstAgent } from "./team-overview";
 import { teamSummary } from "./team";
-type View = "map" | "list";
 const NARROW = "(max-width: 839px)";
-
-function subscribe(cb: () => void) {
-  const mq = window.matchMedia(NARROW);
-  mq.addEventListener("change", cb);
-  return () => mq.removeEventListener("change", cb);
-}
-function useNarrow(): boolean {
-  return useSyncExternalStore(subscribe, () => window.matchMedia(NARROW).matches, () => false);
-}
 
 export function AgentsView() {
   const { data: agents, error, isLoading, isValidating, mutate } = useAgents();
   useAgentEvents();
-  const narrow = useNarrow();
-  const [choice, setChoice] = useState<View | null>(null);
-  const view: View = choice ?? (narrow ? "list" : "map");
+  const narrow = useMedia(NARROW);
+  const [choice, setChoice] = useState<AgentView | null>(null);
+  const view: AgentView = choice ?? (narrow ? "list" : "map");
   const [openId, setOpenId] = useState<string | null>(null);
   const onOpen = useCallback((id: string) => setOpenId(id), []);
   const { options: managedOptions } = useManagedOptions();
@@ -47,7 +38,7 @@ export function AgentsView() {
 
   return (
     <Page width="full">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <PageHeader
           title={SURFACES.agentMap}
           ruled={false}
@@ -55,15 +46,8 @@ export function AgentsView() {
           description={onlyOrchestrator || !agents ? undefined : teamSummary(agents)}
         />
         {!onlyOrchestrator && agents ? (
-          <div className="flex max-w-full flex-wrap items-center gap-2">
-            <div role="group" aria-label="View" className="flex items-center rounded-lg border border-rule bg-surface-muted p-0.5">
-              <Button variant={view === "map" ? "secondary" : "ghost"} size="sm" aria-label="Map" aria-pressed={view === "map"} onClick={() => setChoice("map")}>
-                <Network size={15} aria-hidden="true" /><span className="hidden sm:inline">Map</span>
-              </Button>
-              <Button variant={view === "list" ? "secondary" : "ghost"} size="sm" aria-label="List" aria-pressed={view === "list"} onClick={() => setChoice("list")}>
-                <List size={15} aria-hidden="true" /><span className="hidden sm:inline">List</span>
-              </Button>
-            </div>
+          <div className="flex max-w-full flex-wrap items-center gap-2 sm:gap-3">
+            <AgentViewSwitch value={view} onChange={setChoice} />
             {managedOptions ? (
               <Button variant="secondary" onClick={() => setCreateOpen(true)}>
                 <Plus size={15} aria-hidden="true" className="hidden sm:inline" /><span className="sm:hidden">New agent</span><span className="hidden sm:inline">Create an agent</span>
