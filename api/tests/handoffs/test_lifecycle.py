@@ -78,9 +78,15 @@ async def test_every_legal_move_is_allowed_and_every_other_move_is_rejected(tena
 
 
 async def test_each_transition_appends_a_gapless_state_event_and_publishes(tenant, agent, thread, hub):
-    from demarly.events import handoff_topic, subscription, thread_topic
+    from demarly.events import handoff_topic, publish, subscription, thread_topic
 
     handoff = await _create(tenant, agent, thread_id=thread["id"])
+    # PostgreSQL commits before the listener necessarily drains the creator's notifications.
+    # Wait for a later marker so the four events below can only come from the transition.
+    marker = f"created:{handoff['id']}"
+    async with subscription(tenant, [marker]) as created:
+        await publish(tenant, marker)
+        await created.get(timeout=5)
     topics = [handoff_topic(handoff["id"]), thread_topic(thread["id"]), "tenant"]
     async with subscription(tenant, topics) as sub:
         await service.transition(tenant, handoff["id"], "sent", reason="test")
@@ -780,6 +786,30 @@ async def test_post_handoff_note_records_an_event_or_a_follow_up(tenant, agent):
     assert events[1] == ("note", {"text": "fyi", "kind": "heads_up"})
     assert events[2][0] == "follow_up" and events[2][1]["text"] == "Also the footer"
     assert (await row_of(tenant, handoff["id"]))["follow_ups_pending"] == 1
+
+
+async def test_approval_reads_mark_only_the_latest_visible_approval(tenant, other_tenant, agent):
+    handoff_id = (await _create(tenant, agent))["id"]
+    async with service.db.transaction():
+        for index in range(21):
+            await service.append_event(tenant, handoff_id, "approval", {"index": index})
+        await service.append_event(tenant, handoff_id, "note")
+        assert await service.read_approvals(other_tenant, handoff_id) == []
+        assert (await row_of(tenant, handoff_id))["last_approval_read_seq"] == 0
+        approvals = await service.read_approvals(tenant, handoff_id)
+        assert [e["data"]["index"] for e in approvals] == list(range(1, 21))
+        assert (await row_of(tenant, handoff_id))["last_approval_read_seq"] == approvals[-1]["seq"]
+        assert await service.read_approvals(tenant, handoff_id) == approvals
+
+
+async def test_question_takes_priority_over_other_work_for_the_same_agent(tenant, agent, status_calls):
+    first, second = await _create(tenant, agent), await _create(tenant, agent)
+    await service.advance(tenant, first["id"], "working")
+    await service.ask(tenant, second["id"], "What next?")
+    await service.sync_agent_status(tenant, agent["id"])
+    assert status_calls[-1] == (agent["id"], "needs_you")
+    await service.finalize(tenant, second["id"], "failed")
+    assert status_calls[-1] == (agent["id"], "working")
 
 
 async def test_agent_status_follows_its_handoffs(tenant, agent, status_calls):

@@ -53,19 +53,11 @@ def fold(rows: list[dict[str, Any]], *, cap: int = NEEDS_YOU_CAP) -> dict[str, A
     return {"ordered": ordered, "visible": visible, "hidden": len(ordered) - visible}
 
 
-def _plain(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return dict(value)
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    return dict(vars(value))
-
-
 async def _pending_approvals(tenant_id: UUID) -> list[dict[str, Any]]:
     if not services.available(APPROVALS_PENDING):
         return []
     try:
-        return [_plain(a) for a in await services.call(APPROVALS_PENDING, tenant_id)]
+        return [service.as_record(a) for a in await services.call(APPROVALS_PENDING, tenant_id)]
     except Exception:
         logger.exception("could not list pending approvals")
         return []
@@ -74,16 +66,13 @@ async def _pending_approvals(tenant_id: UUID) -> list[dict[str, Any]]:
 async def needs_you(tenant_id: UUID) -> dict[str, Any]:
     """`{items, counts, visible, hidden}`; see docs/build/API-orchestration.md, `NeedsYou`."""
     approvals = await _pending_approvals(tenant_id)
-    questions = await db.fetch(
-        "SELECT * FROM handoffs WHERE tenant_id = $1 AND state = 'needs_input' ORDER BY question_at DESC LIMIT 200",
-        tenant_id,
-    )
-    failures = await db.fetch(
+    handoffs = await db.fetch(
         """
-        SELECT * FROM handoffs
-        WHERE tenant_id = $1 AND state IN ('failed', 'expired') AND acknowledged_at IS NULL
-        ORDER BY finished_at DESC
-        LIMIT 200
+        (SELECT * FROM handoffs WHERE tenant_id = $1 AND state = 'needs_input'
+         ORDER BY question_at DESC LIMIT 200)
+        UNION ALL
+        (SELECT * FROM handoffs WHERE tenant_id = $1 AND state IN ('failed', 'expired') AND acknowledged_at IS NULL
+         ORDER BY finished_at DESC LIMIT 200)
         """,
         tenant_id,
     )
@@ -116,33 +105,25 @@ async def needs_you(tenant_id: UUID) -> dict[str, Any]:
                 "handoff": handoff,
             }
         )
-    for row in questions:
+    counts = {"approval": len(approvals), "question": 0, "failure": 0, "total": len(approvals) + len(handoffs)}
+    for row in handoffs:
         public = service.to_public(row)
+        if row["state"] == "needs_input":
+            kind = "question"
+            title = f"{public['agent_name'] or 'An agent'} asks about {public['display_id']}"
+            detail, created_at = row["question"], row["question_at"]
+        else:
+            kind = "failure"
+            title = f"{public['display_id']} {row['state']}: {row['title']}"
+            detail, created_at = row["error"], row["finished_at"]
+        counts[kind] += 1
         rows.append(
             {
-                "key": f"question:{row['id']}",
-                "kind": "question",
-                "title": f"{public['agent_name'] or 'An agent'} asks about {public['display_id']}",
-                "detail": row["question"] or "",
-                "created_at": row["question_at"] or row["updated_at"],
-                "handoff_id": row["id"],
-                "thread_id": row["thread_id"],
-                "agent_id": row["agent_id"],
-                "agent_name": row["agent_name"],
-                "approval": None,
-                "handoff": public,
-            }
-        )
-    for row in failures:
-        public = service.to_public(row)
-        verb = "expired" if row["state"] == "expired" else "failed"
-        rows.append(
-            {
-                "key": f"failure:{row['id']}",
-                "kind": "failure",
-                "title": f"{public['display_id']} {verb}: {row['title']}",
-                "detail": row["error"] or "",
-                "created_at": row["finished_at"] or row["updated_at"],
+                "key": f"{kind}:{row['id']}",
+                "kind": kind,
+                "title": title,
+                "detail": detail or "",
+                "created_at": created_at or row["updated_at"],
                 "handoff_id": row["id"],
                 "thread_id": row["thread_id"],
                 "agent_id": row["agent_id"],
@@ -155,12 +136,7 @@ async def needs_you(tenant_id: UUID) -> dict[str, Any]:
     folded = fold(rows)
     return {
         "items": folded["ordered"],
-        "counts": {
-            "approval": len(approvals),
-            "question": len(questions),
-            "failure": len(failures),
-            "total": len(rows),
-        },
+        "counts": counts,
         "visible": folded["visible"],
         "hidden": folded["hidden"],
     }

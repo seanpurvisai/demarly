@@ -600,14 +600,6 @@ async def handoff_fail(ctx: McpContext, args: FailArgs) -> dict:
 # --------------------------------------------------------------------------------------------
 
 
-def _card(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return dict(value)
-    if hasattr(value, "model_dump"):
-        return value.model_dump()
-    return dict(vars(value))
-
-
 def _same(a: Any, b: Any) -> bool:
     return a is not None and b is not None and str(a) == str(b)
 
@@ -617,11 +609,11 @@ async def _directory(ctx: McpContext) -> tuple[list[dict[str, Any]], list[dict[s
     The reporting lines come from the agents package."""
     if not services.available(AGENT_CARDS):
         raise McpToolError("unavailable", "The agent directory is not installed in this build.")
-    cards = [_card(c) for c in await services.call(AGENT_CARDS, ctx.tenant_id)]
+    cards = [service.as_record(c) for c in await services.call(AGENT_CARDS, ctx.tenant_id)]
     for card in cards:
         if "reports_to" not in card and services.available(AGENT_GET):
             full = await services.call(AGENT_GET, ctx.tenant_id, card["id"])
-            card["reports_to"] = _card(full).get("reports_to") if full is not None else None
+            card["reports_to"] = service.as_record(full).get("reports_to") if full is not None else None
     own = [c for c in cards if _same(c.get("link_id"), ctx.link_id)]
     own_ids = {str(c["id"]) for c in own}
     reports = [

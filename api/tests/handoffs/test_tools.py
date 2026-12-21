@@ -217,7 +217,9 @@ async def test_ask_and_answer_round_trip(tenant, link, agent, thread, status_cal
     hid = handoff["public_id"]
     await handoff_accept(ctx, IdArgs(id=hid))
 
+    initial = await handoff_ask(ctx, AskArgs(id=hid, question="Any preferences?"))
     asked = await handoff_ask(ctx, AskArgs(id=hid, question="What detail should I include?"))
+    assert asked["question_id"] != initial["question_id"]
     assert asked["state"] == "needs_input" and asked["question_id"].startswith("q_")
     assert status_calls[-1] == (agent["id"], "needs_you")
     card = (await desk.list_messages(tenant, thread["id"]))[-1]
