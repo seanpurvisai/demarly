@@ -47,6 +47,10 @@ You confirm that:
 Demarly does not have to use a Contribution. You do not have to support your Contributions, and you provide
 them "as is", without warranties of any kind, except for the promises in section 4.
 
+## 6. Governing law
+
+The laws of the State of Wyoming, USA, govern this agreement, without regard to its conflict-of-law rules.
+
 ## How to agree
 
 On your first pull request, post this comment from your own GitHub account:
