@@ -36,7 +36,11 @@ DEFAULT_SCOPES = ("handoffs:work", "kb:read", "connectors:read")
 
 _ATTEMPTS = """
     SELECT c.*, l.public_id AS link_public_id, l.kind AS link_kind, l.auth_mode,
-           l.status AS link_status, l.last_seen_at AS link_seen_at, l.scopes AS link_scopes,
+           l.status AS link_status, l.scopes AS link_scopes,
+           CASE WHEN c.phase = 'waiting' THEN l.last_seen_at IS NOT NULL OR EXISTS (
+               SELECT 1 FROM oauth_grants g WHERE g.tenant_id = c.tenant_id AND g.link_id = c.link_id
+               AND g.status = 'active' AND g.code_used_at IS NOT NULL
+           ) END AS link_authorized,
            a.public_id AS agent_public_id, a.link_id AS bound_link_id,
            s.expires_at AS subscription_expires_at
     FROM connect_attempts c
@@ -142,16 +146,16 @@ async def _advance(
 async def _close_slot(row: dict, phase: ConnectPhase, error_code: str) -> dict:
     tenant_id, link_id = row["tenant_id"], row["link_id"]
     if row["link_status"] != "revoked":
-        link = await links.revoke_link(tenant_id, link_id)
+        await links.revoke_link(tenant_id, link_id)
         await link_service._save_wake(tenant_id, link_id, None)
-        await link_service._publish_link(tenant_id, link)
+        await link_service._publish_link(tenant_id, link_id)
     return await _advance(row, phase, error_code=error_code)
 
 
 async def _sync(row: dict, *, authenticated: bool = False) -> dict:
     from . import delivery
 
-    tenant_id, link_id = row["tenant_id"], row["link_id"]
+    link_id = row["link_id"]
     now = datetime.now(UTC)
     if row["phase"] in ("connected", "testing_wake") and not _is_bound(row, link_id, row["agent_id"]):
         if row["proof_kind"]:
@@ -182,27 +186,13 @@ async def _sync(row: dict, *, authenticated: bool = False) -> dict:
         return await _close_slot(row, "expired", "attempt_expired")
     if row["link_status"] not in _USABLE_LINK:
         return await _close_slot(row, "failed", "link_inactive")
-    if row["phase"] == "waiting" and row["product"] not in VPS_PRODUCTS:
-        authorized = (
-            authenticated
-            or row["link_seen_at"] is not None
-            or await db.fetchval(
-                """
-            SELECT EXISTS (SELECT 1 FROM oauth_grants
-                WHERE tenant_id = $1 AND link_id = $2 AND status = 'active' AND code_used_at IS NOT NULL)
-            """,
-                tenant_id,
-                link_id,
-            )
-        )
-        if authorized:
-            return await _advance(row, "authorized")
+    if row["phase"] == "waiting" and row["product"] not in VPS_PRODUCTS and (authenticated or row["link_authorized"]):
+        return await _advance(row, "authorized")
     return row
 
 
 async def record_consent_rejection(tenant_id: UUID, link_id: UUID) -> None:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await db.fetchrow(f"{_ATTEMPTS} AND c.link_id = $2 AND c.phase = 'waiting'", tenant_id, link_id)
         if row is None or (await _sync(row))["phase"] != "waiting":
             return
@@ -227,8 +217,7 @@ async def create_attempt(
     tenant_id = principal.tenant_id
     product = {"grok": "grok_bot", "bridge": "custom"}.get(body.product, body.product)
     previous_link_id = None
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         if body.reconnect_agent_id is not None:
             agent = await service.agent_view(tenant_id, body.reconnect_agent_id)
             adapter = "bridge" if product == "hermes" else "mailbox"
@@ -274,14 +263,12 @@ async def create_attempt(
 
 
 async def get_attempt(tenant_id: UUID, attempt_id: UUID) -> ConnectAttempt:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         return _view(await _sync(await _require(tenant_id, attempt_id)))
 
 
 async def grok_attempt_for_agent(tenant_id: UUID, agent_id: UUID) -> ConnectAttempt:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await db.fetchrow(
             f"{_ATTEMPTS} AND c.agent_id = $2 AND c.link_id = a.link_id AND c.product = 'grok_bot'",
             tenant_id,
@@ -293,8 +280,7 @@ async def grok_attempt_for_agent(tenant_id: UUID, agent_id: UUID) -> ConnectAtte
 
 
 async def list_active(tenant_id: UUID) -> list[ConnectAttempt]:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         rows = await db.fetch(
             f"{_ATTEMPTS} AND c.phase = ANY($2::text[]) ORDER BY c.created_at DESC, c.id DESC",
             tenant_id,
@@ -305,8 +291,7 @@ async def list_active(tenant_id: UUID) -> list[ConnectAttempt]:
 
 
 async def reconcile_tenant(tenant_id: UUID) -> None:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         rows = await db.fetch(
             f"""
             {_ATTEMPTS} AND (c.phase = ANY($2::text[]) OR
@@ -323,8 +308,7 @@ async def reconcile_tenant(tenant_id: UUID) -> None:
 async def cancel_attempt(tenant_id: UUID, attempt_id: UUID) -> ConnectAttempt:
     from . import delivery
 
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await _sync(await _require(tenant_id, attempt_id))
         if row["phase"] in REGISTRATION_PHASES:
             row = await _close_slot(row, "failed", "cancelled")
@@ -395,7 +379,7 @@ async def _consume(row: dict, display_name: str | None, device: dict | None) -> 
         tenant_id, actor_type="link", actor_id=link_id, action=action, entity_type="agent", entity_id=agent_id
     )
     await service._publish_agent(tenant_id, agent)
-    await link_service._publish_link(tenant_id, await link_service.require_link(tenant_id, link_id))
+    await link_service._publish_link(tenant_id, link_id)
     if device:
         return await delivery.start_vps(row, device["harness"], registering_agent=agent_id)
     mode = "checks_when_asked" if product in PULL_PRODUCTS else None
@@ -418,8 +402,7 @@ async def register(link: links.LinkContext, display_name: str | None) -> dict:
 
     tenant_id, link_id = link.tenant_id, link.link_id
     grant_id = grant_id_of(link)
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await db.fetchrow(f"{_ATTEMPTS} AND c.link_id = $2", tenant_id, link_id)
         if row is None:
             raise McpToolError("registration_unavailable", "Start a connection attempt in Demarly first.")
@@ -452,8 +435,7 @@ async def register(link: links.LinkContext, display_name: str | None) -> dict:
 
 
 async def begin_delivery_check(tenant_id: UUID, attempt_id: UUID, *, link_id: UUID, agent_id: UUID) -> ConnectAttempt:
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await _sync(await _require(tenant_id, attempt_id))
         if _is_bound(row, link_id, agent_id):
             if row["phase"] == "testing_wake" and row["proof_kind"]:
@@ -485,8 +467,7 @@ async def finish_delivery_check(
         raise ValueError("Unknown verified delivery mode.")
     if error_code is not None and not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", error_code):
         raise ValueError("Use a snake_case delivery error code.")
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await db.fetchrow(f"{_ATTEMPTS} AND c.id = $2", tenant_id, attempt_id)
         if row is None or row["proof_kind"] or not _is_bound(row, link_id, agent_id):
             return False

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from demarly.activity import list_activity, log_activity
+from demarly.activity import list_activity, log_activities, log_activity
 from demarly.events import subscription
 
 
@@ -40,6 +40,23 @@ async def test_activity_follows_the_callers_transaction(db, tenant, event_hub):
         with pytest.raises(TimeoutError):
             await sub.get(timeout=0.2)
     assert await list_activity(tenant) == []
+
+
+@pytest.mark.parametrize("size", [0, 8_000])
+async def test_batch_preserves_entity_order_and_individual_notifications(db, tenant, event_hub, size):
+    ids = [uuid4(), uuid4(), uuid4()]
+    details = {"note": "x" * size}
+    async with subscription(tenant, ["tenant"]) as sub:
+        async with db.transaction():
+            rows = await log_activities(
+                tenant, ids, actor_type="user", action="agent.updated", entity_type="agent", details=details
+            )
+        events = [await sub.get(timeout=5) for _ in ids]
+    assert all(e.payload["details"] == details for e in events)
+    assert [row["entity_id"] for row in rows] == [str(value) for value in ids]
+    assert [(e.event, e.seq, e.payload["id"]) for e in events] == [
+        ("activity", row["seq"], str(row["id"])) for row in rows
+    ]
 
 
 async def test_paging_by_seq(db, tenant):

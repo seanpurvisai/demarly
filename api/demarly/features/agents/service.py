@@ -2,13 +2,15 @@
 
 import os
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import get_args
 from uuid import UUID
 
 from asyncpg import UniqueViolationError
 
 from demarly import db, secrets
-from demarly.activity import log_activity
+from demarly.activity import log_activities, log_activity
 from demarly.adapters import base
 from demarly.auth import Principal
 from demarly.config import get_settings
@@ -63,13 +65,20 @@ async def lock_roster(tenant_id: UUID) -> None:
     await db.advisory_xact_lock(f"agents.roster:{tenant_id}")
 
 
+@asynccontextmanager
+async def roster_transaction(tenant_id: UUID) -> AsyncIterator[None]:
+    """Serialize roster changes with link revocations until this transaction commits."""
+    async with db.transaction():
+        await lock_roster(tenant_id)
+        yield
+
+
 async def ensure_orchestrator(tenant_id: UUID) -> dict:
     query = "SELECT * FROM agents WHERE tenant_id = $1 AND is_orchestrator"
     row = await db.fetchrow(query, tenant_id)
     if row is not None:
         return row
-    async with db.transaction():
-        await lock_roster(tenant_id)
+    async with roster_transaction(tenant_id):
         row = await db.fetchrow(query, tenant_id)
         if row is not None:
             return row
@@ -119,8 +128,13 @@ def _card_fields(row: dict) -> dict:
 
 
 async def _roster(tenant_id: UUID) -> list[dict]:
-    await ensure_orchestrator(tenant_id)
-    return await db.fetch(f"{_AGENT_VIEW} {_AGENT_ORDER}", tenant_id)
+    query = f"{_AGENT_VIEW} {_AGENT_ORDER}"
+    rows = await db.fetch(query, tenant_id)
+    # The orchestrator sorts first. Only new workspaces need the provisioning lock.
+    if not rows or not rows[0]["is_orchestrator"]:
+        await ensure_orchestrator(tenant_id)
+        return await db.fetch(query, tenant_id)
+    return rows
 
 
 async def list_agent_cards(tenant_id: UUID) -> list[AgentCard]:
@@ -243,14 +257,16 @@ async def _publish_agent(tenant_id: UUID, agent: Agent) -> None:
     await publish(tenant_id, TOPIC_TENANT, {"agent": agent.model_dump(mode="json")}, event="agent")
 
 
-async def _audit(principal: Principal, action: str, agent_id: UUID) -> None:
-    await log_activity(
+async def _audit(principal: Principal, action: str, *entity_ids: UUID, link_id: UUID | None = None) -> None:
+    await log_activities(
         principal.tenant_id,
+        entity_ids,
         actor_type="user",
         actor_id=principal.user_id,
         action=action,
-        entity_type="agent",
-        entity_id=agent_id,
+        # The managed_agent actions refer to the same agent records as the roster.
+        entity_type="agent" if action.startswith("managed_agent.") else action.partition(".")[0],
+        details={"link_id": str(link_id)} if link_id else None,
     )
 
 
@@ -262,8 +278,7 @@ async def create_agent(principal: Principal, body: AgentCreate) -> Agent:
     if body.product is not None:
         config["product"] = body.product
     _validate_config(body.adapter_type, config, set(body.secrets))
-    async with db.transaction():
-        await lock_roster(tenant_id)
+    async with roster_transaction(tenant_id):
         orchestrator = await ensure_orchestrator(tenant_id)
         parent_id = body.reports_to if "reports_to" in body.model_fields_set else orchestrator["id"]
         await _check_link(tenant_id, body.link_id)
@@ -300,8 +315,7 @@ async def create_agent(principal: Principal, body: AgentCreate) -> Agent:
 async def update_agent(principal: Principal, agent_id: UUID, body: AgentPatch) -> Agent:
     tenant_id = principal.tenant_id
     fields = body.model_fields_set
-    async with db.transaction():
-        await lock_roster(tenant_id)
+    async with roster_transaction(tenant_id):
         current = await agent_view(tenant_id, agent_id)
         if body.adapter_type == "boat_managed" or (
             current.managed and fields & {"link_id", "adapter_type", "adapter_config", "product", "secrets"}
@@ -360,8 +374,7 @@ async def update_agent(principal: Principal, agent_id: UUID, body: AgentPatch) -
 
 async def delete_agent(principal: Principal, agent_id: UUID) -> None:
     tenant_id = principal.tenant_id
-    async with db.transaction():
-        await lock_roster(tenant_id)
+    async with roster_transaction(tenant_id):
         current = await agent_view(tenant_id, agent_id)
         if current.managed:
             raise Conflict("Use managed agent deletion.")
@@ -406,31 +419,32 @@ async def set_paused(principal: Principal, agent_id: UUID, *, paused: bool) -> A
 
 
 async def save_positions(principal: Principal, positions: dict[UUID, Position | None]) -> None:
+    if not positions:
+        return
     tenant_id = principal.tenant_id
-    async with db.transaction():
-        await lock_roster(tenant_id)
-        for agent_id, position in positions.items():
-            changed = await db.execute_count(
-                "UPDATE agents SET position = $3 WHERE tenant_id = $1 AND id = $2",
-                tenant_id,
-                agent_id,
-                position.model_dump() if position is not None else None,
-            )
-            if not changed:
-                raise NotFound("Agent not found.")
-            await _audit(principal, "agent.updated", agent_id)
+    async with roster_transaction(tenant_id):
+        changed = await db.execute_count(
+            """
+            UPDATE agents a SET position = p.coords
+            FROM jsonb_to_recordset($2) AS p(agent_id uuid, coords jsonb)
+            WHERE a.tenant_id = $1 AND a.id = p.agent_id
+            """,
+            tenant_id,
+            [{"agent_id": key, "coords": value} for key, value in positions.items()],
+        )
+        if changed != len(positions):
+            raise NotFound("Agent not found.")
+        await _audit(principal, "agent.updated", *positions)
 
 
 async def clear_positions(principal: Principal) -> None:
     tenant_id = principal.tenant_id
-    async with db.transaction():
-        await lock_roster(tenant_id)
+    async with roster_transaction(tenant_id):
         changed = await db.fetch(
             "UPDATE agents SET position = NULL WHERE tenant_id = $1 AND position IS NOT NULL RETURNING id",
             tenant_id,
         )
-        for row in changed:
-            await _audit(principal, "agent.updated", row["id"])
+        await _audit(principal, "agent.updated", *(row["id"] for row in changed))
 
 
 def list_adapters() -> list[AdapterInfo]:

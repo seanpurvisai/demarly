@@ -309,6 +309,13 @@ async def test_oauth_exchange_scans_and_whoami_do_not_register(
     assert exchanged.status_code == 200, exchanged.text
     assert exchanged.json()["scope"].split() == approved_scopes
     token = exchanged.json()["access_token"]
+    if product == "codex":
+        # A grant for one pending link must never advance a sibling in the same batch.
+        sibling = await create(client, "claude_code")
+        active = {str(a.id): a.phase for a in await connect_service.list_active(tenant)}
+        assert active[attempt["id"]] == "authorized"
+        assert active[sibling["id"]] == "waiting"
+        assert await connect_service.list_active(other_tenant) == []
     state = (await client.get(f"{BASE}/{attempt['id']}")).json()
     assert state["phase"] == "authorized" and state["agent_id"] is None
     assert state["error_code"] is None

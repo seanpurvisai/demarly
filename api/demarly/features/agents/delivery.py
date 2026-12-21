@@ -220,8 +220,7 @@ async def start_vps(row: dict, harness: str, *, registering_agent: UUID | None =
 
 async def grok_test(tenant_id: UUID, attempt_id: UUID, body: RoutineWake) -> ConnectAttempt:
     routine = _routine_credentials(body)
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await _bound(tenant_id, attempt_id)
         if row["product"] != "grok_bot":
             raise Conflict("Routine webhooks are available for Grok Bot.", code="delivery_not_supported")
@@ -263,8 +262,7 @@ async def _send_grok_test(row: dict, correlation: UUID, routine: tuple[str, str]
         tenant_id, link, agent=row["agent_public_id"], kind="verify", correlation=str(correlation), routine=routine
     )
     if result.status == "rejected":
-        async with db.transaction():
-            await service.lock_roster(tenant_id)
+        async with service.roster_transaction(tenant_id):
             current = await attempts._require(tenant_id, attempt_id)
             if current["delivery_check_id"] == row["delivery_check_id"]:
                 await fallback(current, "routine_rejected")
@@ -280,8 +278,7 @@ async def _grok_binding(link: LinkContext) -> dict:
 
 async def confirm_grok_schedule(link: LinkContext, agent: str, interval_seconds: int) -> dict:
     tenant_id = link.tenant_id
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await _grok_binding(link)
         if row["agent_public_id"] != agent:
             raise McpToolError("grok_setup_unavailable", "Use the registered agent ID for this connection.")
@@ -311,8 +308,7 @@ async def confirm_grok_schedule(link: LinkContext, agent: str, interval_seconds:
 
 
 async def report_grok_wake(link: LinkContext, schedule_id: UUID, webhook: RoutineWake | None) -> dict:
-    async with db.transaction():
-        await service.lock_roster(link.tenant_id)
+    async with service.roster_transaction(link.tenant_id):
         row = await _grok_binding(link)
         if (
             row["grok_schedule_claimed_at"] is None
@@ -343,8 +339,7 @@ async def report_grok_wake(link: LinkContext, schedule_id: UUID, webhook: Routin
 async def confirm_wake(link: LinkContext, correlation: UUID) -> dict:
     from demarly.features.handoffs.service import kick_agent_queue
 
-    async with db.transaction():
-        await service.lock_roster(link.tenant_id)
+    async with service.roster_transaction(link.tenant_id):
         row = await db.fetchrow(f"{attempts._ATTEMPTS} AND c.link_id = $2", link.tenant_id, link.link_id)
         if (
             row
@@ -392,8 +387,7 @@ async def choose(tenant_id: UUID, attempt_id: UUID, body: DeliveryChoice) -> Con
 
     if (body.interval_seconds is not None) != (body.mode == "checks_on_schedule"):
         raise BadRequest("Provide an interval only when testing a schedule.")
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await _bound(tenant_id, attempt_id)
         if row["product"] not in attempts.PULL_PRODUCTS:
             raise Conflict("This agent does not support that delivery mode.", code="delivery_not_supported")
@@ -428,8 +422,7 @@ async def choose(tenant_id: UUID, attempt_id: UUID, body: DeliveryChoice) -> Con
 
 async def schedule_check_in(link: LinkContext, agent_id: UUID, schedule_id: UUID) -> None:
     tenant_id = link.tenant_id
-    async with db.transaction():
-        await service.lock_roster(tenant_id)
+    async with service.roster_transaction(tenant_id):
         row = await db.fetchrow(f"{attempts._ATTEMPTS} AND c.link_id = $2", tenant_id, link.link_id)
         if not row or not attempts._is_bound(row, link.link_id, agent_id) or row["schedule_id"] != schedule_id:
             raise McpToolError("schedule_unavailable", "This scheduled inbox check is unavailable on this link.")
