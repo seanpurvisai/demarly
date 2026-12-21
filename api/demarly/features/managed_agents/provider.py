@@ -37,7 +37,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
@@ -250,7 +250,29 @@ CREATE TABLE IF NOT EXISTS events (
 _TERMINAL_KINDS = {"result": "done", "cancelled": "cancelled", "failed": "failed"}
 
 
-class FakeProvider:
+class FakeState:
+    """Shared SQLite transactions for the simulated runtime and desktop, each with its own file."""
+
+    def __init__(self, path: Path, schema: str) -> None:
+        self.path = Path(path)
+        self._schema = schema
+
+    def _tx(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=30.0, isolation_level=None)) as conn:
+            conn.row_factory = sqlite3.Row
+            if self._schema:
+                conn.executescript(self._schema)
+                self._schema = ""
+            with conn:  # Commit on return, roll back on exceptions.
+                conn.execute("BEGIN IMMEDIATE")
+                return fn(conn)
+
+    async def _run(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
+        return await asyncio.to_thread(self._tx, fn)
+
+
+class FakeProvider(FakeState):
     """A durable, deterministic stand-in for one Boat account plus the in-VM runtime.
 
     * `create` allocates a sandbox in ``provisioning``; it reports ``ready`` after
@@ -270,7 +292,7 @@ class FakeProvider:
         provision_polls: int | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self.path = Path(path)
+        super().__init__(path, _SCHEMA)
         self.step_seconds = (
             step_seconds if step_seconds is not None else _env_float(FAKE_STEP_ENV, 0.2, low=0.0, high=60.0)
         )
@@ -278,35 +300,6 @@ class FakeProvider:
             provision_polls if provision_polls is not None else int(_env_float(FAKE_PROVISION_POLLS_ENV, 1, 0, 50))
         )
         self.clock = clock
-        self._ready = False
-
-    # -- storage -------------------------------------------------------------------------------
-
-    def _connect(self) -> sqlite3.Connection:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        if not self._ready:
-            conn.executescript(_SCHEMA)
-            self._ready = True
-        return conn
-
-    def _tx(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
-        conn = self._connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                result = fn(conn)
-            except BaseException:
-                conn.execute("ROLLBACK")
-                raise
-            conn.execute("COMMIT")
-            return result
-        finally:
-            conn.close()
-
-    async def _run(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
-        return await asyncio.to_thread(self._tx, fn)
 
     @staticmethod
     def _sandbox(conn: sqlite3.Connection, sandbox_id: str) -> sqlite3.Row | None:

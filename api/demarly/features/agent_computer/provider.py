@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from demarly.features.managed_agents.provider import ProviderError, configured_provider_name, get_provider
+from demarly.features.managed_agents.provider import FakeState, ProviderError, configured_provider_name, get_provider
 
 COMPUTER_ENV = "DEMARLY_COMPUTER_PROVIDER"
 DesktopState = Literal["running", "booting", "stopped"]
@@ -105,50 +105,26 @@ CREATE TABLE IF NOT EXISTS desktops (
 """
 
 
-class FakeComputerProvider:
+class FakeComputerProvider(FakeState):
     """A small simulated desktop: one notes window that a person in control can type into and
     click on. Screenshots are SVG renders of the same state, so a takeover shows in the thumbnail."""
 
     name = "fake"
 
     def __init__(self, path: Path, *, clock: Callable[[], float] = time.time) -> None:
-        self.path = Path(path)
+        super().__init__(path, _SCHEMA)
         self.clock = clock
-
-    def _tx(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.executescript(_SCHEMA)
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                result = fn(conn)
-            except BaseException:
-                conn.execute("ROLLBACK")
-                raise
-            conn.execute("COMMIT")
-            return result
-        finally:
-            conn.close()
-
-    async def _run(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
-        return await asyncio.to_thread(self._tx, fn)
 
     def _row(self, conn: sqlite3.Connection, sandbox_id: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM desktops WHERE sandbox_id = ?", (sandbox_id,)).fetchone()
 
     async def ensure_desktop(self, sandbox_id: str) -> DesktopState:
         def op(conn: sqlite3.Connection) -> DesktopState:
-            if self._row(conn, sandbox_id) is None:
-                conn.execute(
-                    "INSERT INTO desktops (sandbox_id, running, updated_at) VALUES (?, 1, ?)",
-                    (sandbox_id, self.clock()),
-                )
-            else:
-                conn.execute(
-                    "UPDATE desktops SET running = 1, updated_at = ? WHERE sandbox_id = ?", (self.clock(), sandbox_id)
-                )
+            conn.execute(
+                "INSERT INTO desktops (sandbox_id, running, updated_at) VALUES (?, 1, ?) "
+                "ON CONFLICT(sandbox_id) DO UPDATE SET running=1, updated_at=excluded.updated_at",
+                (sandbox_id, self.clock()),
+            )
             return "running"
 
         return await self._run(op)

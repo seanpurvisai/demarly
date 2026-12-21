@@ -238,6 +238,18 @@ async def test_runs_are_scoped_to_their_sandbox(fake: FakeProvider) -> None:
     assert mine_page["state"] == "running"
 
 
+async def test_simulated_provider_rolls_back_a_failed_transaction(fake: FakeProvider) -> None:
+    sandbox = await ready_sandbox(fake)
+
+    def interrupted(conn):
+        conn.execute("DELETE FROM sandboxes WHERE sandbox_id = ?", (sandbox,))
+        raise RuntimeError("interrupted")
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        await fake._run(interrupted)
+    assert await fake.status(sandbox) == "ready"
+
+
 async def test_state_survives_a_restart_and_runs_finish_while_away(state_path: Path, clock: Clock) -> None:
     first = FakeProvider(state_path, step_seconds=1.0, clock=clock)
     agent = uuid4()
