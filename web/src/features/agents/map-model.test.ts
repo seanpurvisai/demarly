@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { mapCard } from "./map-card";
 import { MAX_ROW, NODE_H, NODE_W, autoLayout, currentWork, edgeDrop, nodeSize, placeNodes, rowSizes, type Point } from "./map-model";
 import type { Agent } from "./types";
 
@@ -26,6 +27,20 @@ function agent(id: string, reportsTo: string | null, extra: Partial<Agent> = {})
     ...extra,
   };
 }
+
+describe("map card", () => {
+  it("announces a provider just once when the agent uses its default name", () => {
+    const card = mapCard(agent("ChatGPT", "root", { product: "chatgpt" }));
+    expect(card.label).toBe("ChatGPT, ready. Cloud. Open details.");
+    expect(card.style).toMatchObject({ width: NODE_W, height: NODE_H, "--agent-tone": "var(--agent-tone-chatgpt)" });
+  });
+
+  it("preserves a distinct name, provider, role and assignment", () => {
+    const editor = agent("Ada", "root", { product: "claude", title: "Editor", status: "working" });
+    expect(mapCard(editor, 0, "Check copy").label)
+      .toBe("Ada, Claude, Editor, working. Cloud. In flight: Check copy. Open details.");
+  });
+});
 
 // The orchestrator ("root" in these tests) has a larger card.
 const BIG = nodeSize({ is_orchestrator: true });

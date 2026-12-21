@@ -17,10 +17,10 @@ import { cn } from "@/lib/utils";
 import "../agent-map.css";
 import { AgentLogo } from "../agent-logo";
 import { agentsApi } from "../api";
-import { SCOPE_COPY, WHERE_SHORT } from "../contract";
+import { SCOPE_COPY } from "../contract";
 import { actionMessage } from "../error-notice";
 import { useAgent, useLink } from "../hooks";
-import { products, resolveProduct } from "../products";
+import { mapCard } from "../map-card";
 import type { Agent, ConnectAttempt, Scope } from "../types";
 import {
   DEFAULT_ACCESS_COPY,
@@ -527,22 +527,13 @@ function FinishBody(props: PanelProps & { attempt: ConnectAttempt }) {
 
 /** The card exactly as it now sits on the agent map. */
 function MapCardPreview({ agent }: { agent: Agent }) {
-  const product = products[resolveProduct(agent)].label;
+  const card = mapCard(agent);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-caption text-subtle-foreground">On your agent map</p>
-      <Link href={`/agents/${agent.id}`} className="map-agent-card !cursor-pointer" style={{ width: "100%", maxWidth: 242, minHeight: 106 }} aria-label={`${agent.name}, ${product}. Open details.`}>
-        <span className="flex w-full min-w-0 items-center gap-3">
-          <AgentLogo {...agent} size={38} />
-          <span className="min-w-0 flex-1">
-            <span className="map-agent-name block truncate">{agent.name}</span>
-            <span className="block truncate text-small text-muted-foreground">{agent.title || product}</span>
-          </span>
-        </span>
-        <span className="map-agent-footer">
-          <StatusPill status={agent.status} />
-          <span className="truncate text-caption text-subtle-foreground">{product} · {WHERE_SHORT[agent.where]}</span>
-        </span>
+      <Link href={`/agents/${agent.id}`} className="map-agent-card !cursor-pointer"
+        style={{ ...card.style, maxWidth: "100%" }} aria-label={card.label}>
+        {card.body}
       </Link>
     </div>
   );

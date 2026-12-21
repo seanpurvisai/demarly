@@ -12,20 +12,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip } from "@/components/ui/tooltip";
-import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { useMedia } from "@/lib/use-media";
 import { useActiveHandoffs, useNow } from "@/features/handoffs/hooks";
 
-import { AgentLogo, agentToneStyle } from "./agent-logo";
 import { useAgents } from "./hooks";
 import { agentsApi } from "./api";
-import { CHECKS_WHEN_ASKED_LABEL } from "./contract";
-import { agentLocation } from "./team";
 import { actionMessage } from "./error-notice";
-import { isManaged, managedPill } from "./managed-model";
+import { mapCard } from "./map-card";
 import { autoLayout, currentWork, edgeDrop, nodeSize, placeNodes, type Point } from "./map-model";
-import { products, resolveProduct } from "./products";
 import type { Agent } from "./types";
 
 type AgentNode = Node<{ agent: Agent; handoff?: string; reports: number; onOpen: (id: string) => void }, "agent">;
@@ -50,37 +45,15 @@ function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: Node
     }
   }
 
-  const root = agent.is_orchestrator;
-  const product = products[resolveProduct(agent)].label;
-  const location = root ? `${reports} direct ${reports === 1 ? "report" : "reports"}` : agentLocation(agent);
-  const role = root ? "Orchestrator" : agent.title || product;
-  const delivery = agent.delivery_mode === "checks_when_asked" ? CHECKS_WHEN_ASKED_LABEL : null;
-  // Setup and computer state (Setting up, Stopped, Setup failed) outrank work status.
-  const setup = isManaged(agent) ? managedPill(agent.managed) : null;
-  const status = setup?.status ?? agent.status;
-  const statusWord = setup?.label ?? status.replace("_", " ");
+  const card = mapCard(agent, reports, handoff);
   return (
     <>
       {agent.reports_to && <Handle type="target" position={Position.Top} isConnectable={false} />}
-      <button type="button" className="map-agent-card" data-root={root || undefined} data-active={handoff !== undefined || undefined}
+      <button type="button" className="map-agent-card" data-root={agent.is_orchestrator || undefined} data-active={handoff !== undefined || undefined}
         data-detail={detail} onFocus={(event) => reveal(event.currentTarget)}
-        style={{ ...nodeSize(agent), ...agentToneStyle(agent) }} onClick={() => onOpen(agent.id)} aria-pressed={selected} aria-haspopup="dialog"
-        aria-label={`${agent.name}, ${product}, ${role}, ${statusWord}. ${location}. ${delivery ? `${delivery}. ` : ""}${handoff ? `In flight: ${handoff}. ` : ""}Open details.`}>
-        <span className="flex w-full min-w-0 items-center gap-3">
-          <AgentLogo {...agent} size={root ? 54 : 44} working={status === "working"} />
-          <span className="min-w-0 flex-1">
-            <span className="map-agent-name block truncate" title={agent.name}>{agent.name}</span>
-            <span className="map-agent-task block truncate text-small text-muted-foreground" title={handoff ?? delivery ?? role}>
-              {handoff || (delivery ? "Checks on request" : role)}
-            </span>
-          </span>
-        </span>
-        <span className="map-agent-footer">
-          <StatusPill status={status} label={setup?.label} variant="plain" />
-          <span className="truncate text-caption text-muted-foreground">
-            {location}
-          </span>
-        </span>
+        style={card.style} onClick={() => onOpen(agent.id)} aria-pressed={selected} aria-haspopup="dialog"
+        aria-label={card.label}>
+        {card.body}
       </button>
       {reports > 0 && <Handle type="source" position={Position.Bottom} isConnectable={false} />}
     </>
