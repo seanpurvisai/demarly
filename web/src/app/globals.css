@@ -1,22 +1,5 @@
-/*
- * Demarly v2 design tokens (redesign, 2026-12, docs/build/REDESIGN.md).
- *
- * Layer 1  --pr-ink-*   The Pattern Room palette, verbatim from the brand kit
- *                       (pattern-room/identity/tokens.json v1.1.0). Reference only.
- * Layer 2  semantic     --background, --surface, --foreground, --primary ... Two themes:
- *                       dark (the default, on :root and [data-theme="dark"]) and light
- *                       ([data-theme="light"]). Primitives use only these, through Tailwind.
- * Layer 3  --aui-*      The affectUI token bridge, so components lifted from affectUI
- *                       (segmented-control, tool-call-card ...) render in our colours.
- *
- * The theme is the data-theme attribute on <html>, set before first paint by the inline
- * script in src/components/theme/theme-script.ts. Any element may carry data-theme to
- * render a subtree in the other theme (the kitchen sink does this).
- *
- * Contrast (WCAG 2.x, sRGB relative luminance) for every pair is in docs/build/DEV-web.md and
- * on /dev/ui. Text pairs are 4.5:1 or more; control borders, focus ring and fills 3:1 or more.
- * Translucent tokens (hover, selected, *-soft) were checked composited on the grounds they sit on.
- */
+/* Shared surfaces and interaction states. /dev/ui measures their contrast in both themes.
+   Keep provider colours local to agent emblems. The brand kit remains separate. */
 @import "tailwindcss";
 
 /* `dark:` follows the nearest theme root only roughly (any dark ancestor). For logos and
@@ -25,30 +8,7 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
 
-/* ---------- Layer 1: brand palette (verbatim, reference only) ---------- */
 :root {
-  --pr-ink-flax: #f5edde;
-  --pr-ink-ink: #30201e;
-  --pr-ink-lime: #586222;
-  --pr-ink-sheet: #fff9f0;
-  --pr-ink-unbleached: #e8dbca;
-  --pr-ink-clay: #5c4841;
-  --pr-ink-warp: #c9b8a6;
-  --pr-ink-thread: #877263;
-  --pr-ink-lacquer: #49521b;
-  --pr-ink-seal: #394213;
-  --pr-ink-ochre: #715109;
-  --pr-ink-pale-ochre: #ebc875;
-  --pr-ink-charcoal: #392a27;
-  --pr-ink-umber: #493632;
-  --pr-ink-linen: #d6c3b3;
-  --pr-ink-dark-rule: #6a554e;
-  --pr-ink-dark-thread: #b5a095;
-  --pr-ink-lime-thread: #b9c77a;
-  --pr-ink-pale-hover: #c9d594;
-  --pr-ink-pale-pressed: #d8e0ad;
-
-  /* Theme-independent scales */
   --font-mono-stack:
     ui-monospace, "Cascadia Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1); /* the one easing (affectUI's) */
@@ -59,125 +19,190 @@
   --focus-offset: 2px;
 }
 
-/* ---------- Layer 2: dark (default) ----------
-   Neutrals are the brand ink (#30201E, hue ~7deg) taken down to a warm near-black. */
+/* Black frame, graphite canvas, white action. Lime identifies Demarly and active work. */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
   --theme-dark-display: contents;
   --theme-light-display: none;
 
-  --sunken: #100c0b; /* app frame and rail, wells */
-  --background: #161211; /* main canvas */
-  --surface: #1e1918; /* cards, panels, inputs */
-  --raised: #272120; /* a step above surface: card on card, segmented thumb */
-  --overlay: #2a2321; /* menus, popovers, dialogs, toasts */
-  --surface-muted: #1a1514; /* code, table head, tracks, disabled fills */
-  --hover: rgb(245 237 222 / 0.06); /* flax wash; composited on surface #2b2624 */
-  --selected: rgb(185 199 122 / 0.12); /* lime wash; on surface #312e24 */
+  --sunken: #000000;
+  --background: #0b0c0e;
+  --surface: #16171a;
+  --raised: #202226;
+  --overlay: #222429;
+  --surface-muted: #111215;
+  --hover: rgb(255 255 255 / 0.065);
+  --selected: rgb(255 255 255 / 0.095);
+  --rule: #282a2f;
+  --rule-strong: #41444b;
+  --control: #818690;
 
-  --rule: #2f2826; /* quiet border: cards, separators */
-  --rule-strong: #433936; /* stronger edge: overlays, secondary buttons, hover edges */
-  --control: #82716a; /* input, checkbox and switch outlines: 3.42:1 on overlay, 4.04 on ground */
+  --foreground: #fafafa;
+  --muted-foreground: #bec1c8;
+  --subtle-foreground: #a3a7b1;
+  --accent: #c3dd84;
+  --accent-soft: rgb(190 221 122 / 0.11);
+  --primary: #f7f8fa;
+  --primary-hover: #e3e6eb;
+  --primary-pressed: #cdd1d9;
+  --primary-foreground: #08090b;
+  --ring: #c3dd84;
 
-  --foreground: #f5edde; /* flax: 16.1 on ground, 13.7 on overlay */
-  --muted-foreground: #b8a99e; /* 8.2 ground, 6.0 on hovered overlay */
-  --subtle-foreground: #a6978c; /* placeholders, meta: 6.6 ground, 4.6 on hovered overlay */
+  --danger: #ff999e;
+  --danger-hover: #ffb7ba;
+  --danger-pressed: #ffcbcd;
+  --danger-foreground: #100609;
+  --danger-soft: rgb(255 117 129 / 0.13);
+  --attention: #ffd17e;
+  --attention-soft: rgb(255 198 93 / 0.13);
+  --success: #75dfb1;
+  --success-soft: rgb(69 216 154 / 0.13);
+  --info: #93caff;
+  --info-soft: rgb(86 161 255 / 0.15);
 
-  --accent: #b9c77a; /* lime thread: text and marks. 10.3 ground, 7.8 selected */
-  --accent-soft: rgb(185 199 122 / 0.14);
-  --primary: #b9c77a; /* one solid action per view */
-  --primary-hover: #c9d594;
-  --primary-pressed: #d8e0ad;
-  --primary-foreground: #1d1714; /* 9.8 on primary, 12.9 on pressed */
-  --ring: #b9c77a; /* focus: 10.3 ground, 8.7 overlay */
+  --tooltip: #34363d;
+  --tooltip-foreground: #ffffff;
+  --scrim: rgb(0 0 0 / 0.62);
+  --reflection: rgb(255 255 255 / 0.12);
+  --glass: rgb(29 31 36 / 0.86);
+  --glass-edge: rgb(255 255 255 / 0.17);
+  /* Provider tints and the material behind their marks. */
+  --agent-tone-claude: #d97757; /* Claude orange */
+  --agent-tone-chatgpt: #3fcf9f;
+  --agent-tone-openai-dot: #b3bcd6;
+  --agent-tone-codex: #4cc3ee; /* blue toward cyan */
+  --agent-tone-grok: #e6e6e6; /* monochrome */
+  --agent-tone-muse: #6e9bff;
+  --agent-tone-gemini: #9b8eff;
+  --agent-tone-antigravity: #5ac9f2;
+  --agent-tone-hermes: #e3c463;
+  --agent-tone-openclaw: #ff6b6b;
+  --agent-tone-neutral: #b4b4b4;
 
-  --danger: #f0a090; /* 9.0 ground, 6.4 on its soft fill */
-  --danger-hover: #f5b9ab;
-  --danger-pressed: #f8cdc3;
-  --danger-foreground: #1d1714;
-  --danger-soft: rgb(240 160 144 / 0.14);
-  --attention: #ebc875; /* pale ochre: 11.7 ground */
-  --attention-soft: rgb(235 200 117 / 0.14);
-  --success: #8dd0a4; /* 10.6 ground */
-  --success-soft: rgb(141 208 164 / 0.14);
-  --info: #9cc2f0; /* 10.0 ground */
-  --info-soft: rgb(156 194 240 / 0.14);
+  /* The glass itself, per theme: dark is smoked black glass, light is frosted clear glass. */
+  --agent-tone-demarly: var(--accent);
+  --glass-ground: #0b0b0b;
+  --glass-deep: #020202;
+  --glass-face-mix: 26%; /* how much tone the upper body carries */
+  --glass-deep-mix: 7%; /* and the lower body */
+  --glass-glow-mix: 50%; /* light gathering in the base of the glass */
+  --glass-edge-mix: 42%;
+  --glass-rim: rgb(255 255 255 / 0.26);
+  --glass-sheen: rgb(255 255 255 / 0.13);
+  --glass-drop: rgb(0 0 0 / 0.6);
+  --glass-ink: #ffffff;
+  --glass-ink-mix: 24%; /* single-colour marks: white, faintly tinted */
+  --glass-glyph-shadow: rgb(0 0 0 / 0.5);
 
-  --tooltip: #3b3330;
-  --tooltip-foreground: #f5edde;
-  --scrim: rgb(8 6 5 / 0.62);
-
-  /* Elevation. Edges come from borders; shadows only lift. */
-  --elev-xs: 0 1px 1px rgb(0 0 0 / 0.28);
-  --elev-sm: inset 0 1px 0 rgb(255 245 235 / 0.035), 0 1px 2px rgb(0 0 0 / 0.32);
-  --elev-md: inset 0 1px 0 rgb(255 245 235 / 0.04), 0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.3);
-  --elev-lg: inset 0 1px 0 rgb(255 245 235 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 4px 8px -4px rgb(0 0 0 / 0.35);
-  --elev-xl: inset 0 1px 0 rgb(255 245 235 / 0.05), 0 24px 64px -12px rgb(0 0 0 / 0.7), 0 8px 16px -8px rgb(0 0 0 / 0.4);
+  --elev-xs: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 1px 2px rgb(0 0 0 / 0.35);
+  --elev-sm: var(--elev-xs), 0 3px 8px -4px rgb(0 0 0 / 0.5);
+  --elev-md: var(--elev-xs), 0 8px 24px -6px rgb(0 0 0 / 0.56);
+  --elev-lg: var(--elev-xs), 0 16px 40px -8px rgb(0 0 0 / 0.65);
+  --elev-xl: var(--elev-xs), 0 24px 72px -12px rgb(0 0 0 / 0.75);
 }
 
-/* ---------- Layer 2: light ---------- */
 [data-theme="light"] {
   color-scheme: light;
   --theme-dark-display: none;
   --theme-light-display: contents;
 
-  --sunken: #efe8dd;
-  --background: #f8f4ed;
-  --surface: #fffdf9;
-  --raised: #ffffff;
-  --overlay: #fffefb;
-  --surface-muted: #f2ece2;
-  --hover: rgb(48 32 30 / 0.05); /* ink wash; on surface #f5f2ee */
-  --selected: rgb(88 98 34 / 0.1); /* lime ink wash; on surface #eeeee3 */
+  --sunken: #f1f2f5;
+  --background: #ffffff;
+  --surface: #ffffff;
+  --raised: #f7f8fa;
+  --overlay: #ffffff;
+  --surface-muted: #f5f6f8;
+  --hover: rgb(6 12 25 / 0.048);
+  --selected: rgb(6 12 25 / 0.075);
+  --rule: #e5e7eb;
+  --rule-strong: #cfd2d9;
+  --control: #83868f;
 
-  --rule: #e6ddd0;
-  --rule-strong: #d3c6b5;
-  --control: #958072; /* 3.39 on ground, 3.70 on surface */
+  --foreground: #090a0c;
+  --muted-foreground: #494e58;
+  --subtle-foreground: #5f6470;
+  --accent: #496513;
+  --accent-soft: rgb(109 146 27 / 0.105);
+  --primary: #090a0c;
+  --primary-hover: #23262c;
+  --primary-pressed: #343840;
+  --primary-foreground: #ffffff;
+  --ring: #496513;
 
-  --foreground: #30201e; /* ink: 14.0 ground, 15.2 surface */
-  --muted-foreground: #5c4841; /* clay: 7.7 ground */
-  --subtle-foreground: #74615a; /* 5.2 ground, 4.7 on hovered ground */
+  --danger: #b42639;
+  --danger-hover: #991b2f;
+  --danger-pressed: #7f1424;
+  --danger-foreground: #ffffff;
+  --danger-soft: rgb(211 28 60 / 0.08);
+  --attention: #7b5000;
+  --attention-soft: rgb(202 135 0 / 0.11);
+  --success: #086646;
+  --success-soft: rgb(15 151 101 / 0.095);
+  --info: #1658a6;
+  --info-soft: rgb(29 118 243 / 0.09);
 
-  --accent: #586222; /* lime ink: 5.9 ground, 5.3 selected */
-  --accent-soft: rgb(88 98 34 / 0.1);
-  --primary: #586222;
-  --primary-hover: #49521b;
-  --primary-pressed: #394213;
-  --primary-foreground: #fffbf3; /* 6.4 on primary */
-  --ring: #586222;
+  --tooltip: #141519;
+  --tooltip-foreground: #ffffff;
+  --scrim: rgb(12 17 29 / 0.35);
+  --reflection: rgb(255 255 255 / 0.94);
+  --glass: rgb(255 255 255 / 0.83);
+  --glass-edge: rgb(21 30 47 / 0.14);
+  /* Provider tints and the material behind their marks. */
+  --agent-tone-claude: #b8542f;
+  --agent-tone-chatgpt: #0d7a59;
+  --agent-tone-openai-dot: #4d5777;
+  --agent-tone-codex: #0b6f9f;
+  --agent-tone-grok: #161616;
+  --agent-tone-muse: #2c57cc;
+  --agent-tone-gemini: #5543c6;
+  --agent-tone-antigravity: #135cc8;
+  --agent-tone-hermes: #7a5e08;
+  --agent-tone-openclaw: #b4232c;
+  --agent-tone-neutral: #484848;
 
-  --danger: #a3311f;
-  --danger-hover: #86271a;
-  --danger-pressed: #6c1d12;
-  --danger-foreground: #fffbf3;
-  --danger-soft: rgb(163 49 31 / 0.1);
-  --attention: #7a5708;
-  --attention-soft: rgb(122 87 8 / 0.1);
-  --success: #2f6b3f;
-  --success-soft: rgb(47 107 63 / 0.1);
-  --info: #2c5d94;
-  --info-soft: rgb(44 93 148 / 0.1);
+  --agent-tone-demarly: var(--accent);
+  --glass-ground: #ffffff;
+  --glass-deep: #eeeeee;
+  --glass-face-mix: 9%;
+  --glass-deep-mix: 18%;
+  --glass-glow-mix: 26%;
+  --glass-edge-mix: 34%;
+  --glass-rim: rgb(255 255 255 / 0.95);
+  --glass-sheen: rgb(255 255 255 / 0.75);
+  --glass-drop: rgb(0 0 0 / 0.1);
+  --glass-ink: #000000;
+  --glass-ink-mix: 74%; /* single-colour marks: the tone, deepened */
+  --glass-glyph-shadow: rgb(255 255 255 / 0.7);
 
-  --tooltip: #30201e;
-  --tooltip-foreground: #f5edde;
-  --scrim: rgb(48 32 30 / 0.4);
-
-  --elev-xs: 0 1px 1px rgb(48 32 30 / 0.05);
-  --elev-sm: 0 1px 2px rgb(48 32 30 / 0.06), 0 1px 1px -1px rgb(48 32 30 / 0.06);
-  --elev-md: 0 4px 12px -2px rgb(48 32 30 / 0.09), 0 2px 4px -2px rgb(48 32 30 / 0.06);
-  --elev-lg: 0 12px 32px -8px rgb(48 32 30 / 0.16), 0 4px 8px -4px rgb(48 32 30 / 0.08);
-  --elev-xl: 0 24px 64px -12px rgb(48 32 30 / 0.24), 0 8px 16px -8px rgb(48 32 30 / 0.1);
+  --elev-xs: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(20 30 55 / 0.07);
+  --elev-sm: var(--elev-xs), 0 4px 10px -5px rgb(20 30 55 / 0.13);
+  --elev-md: var(--elev-xs), 0 9px 24px -7px rgb(20 30 55 / 0.17);
+  --elev-lg: var(--elev-xs), 0 16px 40px -8px rgb(20 30 55 / 0.21);
+  --elev-xl: var(--elev-xs), 0 24px 72px -12px rgb(20 30 55 / 0.24);
 }
 
-/* ---------- Layer 3: affectUI bridge (both themes follow the semantic tokens) ---------- */
+/* Only small floating surfaces have optical blur. Reading areas stay opaque. */
+@utility glass-panel {
+  border: 1px solid var(--glass-edge);
+  background-color: var(--surface);
+  box-shadow: inset 0 1px var(--reflection), var(--elev-md);
+  @supports (backdrop-filter: blur(1px)) {
+    @media (prefers-reduced-transparency: no-preference) {
+      background-color: var(--glass);
+      backdrop-filter: blur(18px) saturate(1.15);
+    }
+  }
+}
+
+/* ---------- affectUI bridge (both themes follow the semantic tokens) ---------- */
 :root,
 [data-theme] {
   --aui-font: var(--font-instrument-sans), "Instrument Sans", "Segoe UI", Arial, sans-serif;
   --aui-font-mono: var(--font-mono-stack);
-  --aui-radius: 6px;
+  --aui-radius: 9px;
   --aui-radius-sm: 4px;
-  --aui-radius-lg: 10px;
+  --aui-radius-lg: 14px;
   --aui-ink: var(--foreground);
   --aui-muted: var(--muted-foreground);
   --aui-placeholder: var(--subtle-foreground);
@@ -275,14 +300,14 @@
   --text-display: clamp(1.75rem, 3vw, 2.5rem);
   --text-display--line-height: 1.1;
 
-  /* Radii: controls 6, cards 10, dialogs 16. */
+  /* Radii for controls, cards and overlays. */
   --radius-*: initial;
   --radius-xs: 4px; /* chips, keys, badges */
-  --radius-sm: 6px; /* buttons, inputs, menu items */
-  --radius-md: 8px; /* nav items, larger controls */
-  --radius-lg: 10px; /* cards, panels, menus, popovers */
-  --radius-xl: 12px; /* large cards, the main canvas */
-  --radius-2xl: 16px; /* dialogs, sheets */
+  --radius-sm: 9px; /* buttons, inputs, menu items */
+  --radius-md: 11px; /* nav items, larger controls */
+  --radius-lg: 14px; /* cards, panels, menus, popovers */
+  --radius-xl: 16px; /* large cards, the main canvas */
+  --radius-2xl: 19px; /* dialogs, sheets */
   --radius-3xl: 20px;
 
   /* Shadows (theme-aware through the variables above). */
@@ -434,7 +459,7 @@
 /* Selected mark: a 2px lime bar on the left edge, inset from the ends, painted as a background
    layer so it never shifts layout. Kept from v1 for rows and rails. */
 @utility selected-bar {
-  background-image: linear-gradient(var(--primary), var(--primary));
+  background-image: linear-gradient(var(--accent), var(--accent));
   background-size: 2px calc(100% - 12px);
   background-repeat: no-repeat;
   background-position: left center;

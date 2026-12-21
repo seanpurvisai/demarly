@@ -15,7 +15,7 @@ export const THEME_PREFERENCES: readonly ThemePreference[] = ["dark", "light", "
 export const DEFAULT_PREFERENCE: ThemePreference = "dark";
 
 /** Browser chrome colour per theme (the app frame, `--sunken`). */
-export const THEME_COLOR: Record<Theme, string> = { dark: "#100c0b", light: "#efe8dd" };
+export const THEME_COLOR: Record<Theme, string> = { dark: "#000000", light: "#f1f2f5" };
 
 export const THEME_LABEL: Record<ThemePreference, string> = { dark: "Dark", light: "Light", system: "System" };
 

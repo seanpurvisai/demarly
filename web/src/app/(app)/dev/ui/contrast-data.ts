@@ -1,246 +1,52 @@
-// Generated from the token values in globals.css by the design-foundation contrast script
-// (WCAG 2.x relative luminance; translucent tokens composited on the ground named after @).
-// need 4.5 = text, 3 = UI component or focus indicator, 1 = decorative (reported only).
-export type ContrastRow = { fg: string; bg: string; ratio: number; need: number };
-export const CONTRAST: Record<"dark" | "light", ContrastRow[]> = {
-  dark: [
-    { fg: "foreground", bg: "background", ratio: 15.99, need: 4.5 },
-    { fg: "foreground", bg: "sunken", ratio: 16.72, need: 4.5 },
-    { fg: "foreground", bg: "surface", ratio: 14.95, need: 4.5 },
-    { fg: "foreground", bg: "raised", ratio: 13.63, need: 4.5 },
-    { fg: "foreground", bg: "overlay", ratio: 13.26, need: 4.5 },
-    { fg: "foreground", bg: "surface-muted", ratio: 15.54, need: 4.5 },
-    { fg: "foreground", bg: "hover@surface", ratio: 12.84, need: 4.5 },
-    { fg: "foreground", bg: "hover@overlay", ratio: 11.28, need: 4.5 },
-    { fg: "foreground", bg: "selected@surface", ratio: 11.67, need: 4.5 },
-    { fg: "foreground", bg: "selected@background", ratio: 12.71, need: 4.5 },
-    { fg: "muted-foreground", bg: "background", ratio: 8.16, need: 4.5 },
-    { fg: "muted-foreground", bg: "sunken", ratio: 8.53, need: 4.5 },
-    { fg: "muted-foreground", bg: "surface", ratio: 7.63, need: 4.5 },
-    { fg: "muted-foreground", bg: "raised", ratio: 6.95, need: 4.5 },
-    { fg: "muted-foreground", bg: "overlay", ratio: 6.77, need: 4.5 },
-    { fg: "muted-foreground", bg: "surface-muted", ratio: 7.93, need: 4.5 },
-    { fg: "muted-foreground", bg: "hover@surface", ratio: 6.55, need: 4.5 },
-    { fg: "muted-foreground", bg: "hover@overlay", ratio: 5.75, need: 4.5 },
-    { fg: "muted-foreground", bg: "selected@surface", ratio: 5.95, need: 4.5 },
-    { fg: "muted-foreground", bg: "selected@background", ratio: 6.48, need: 4.5 },
-    { fg: "subtle-foreground", bg: "background", ratio: 6.58, need: 4.5 },
-    { fg: "subtle-foreground", bg: "sunken", ratio: 6.88, need: 4.5 },
-    { fg: "subtle-foreground", bg: "surface", ratio: 6.15, need: 4.5 },
-    { fg: "subtle-foreground", bg: "raised", ratio: 5.61, need: 4.5 },
-    { fg: "subtle-foreground", bg: "overlay", ratio: 5.46, need: 4.5 },
-    { fg: "subtle-foreground", bg: "surface-muted", ratio: 6.4, need: 4.5 },
-    { fg: "subtle-foreground", bg: "hover@surface", ratio: 5.28, need: 4.5 },
-    { fg: "subtle-foreground", bg: "hover@overlay", ratio: 4.64, need: 4.5 },
-    { fg: "subtle-foreground", bg: "selected@surface", ratio: 4.8, need: 4.5 },
-    { fg: "subtle-foreground", bg: "selected@background", ratio: 5.23, need: 4.5 },
-    { fg: "accent", bg: "background", ratio: 10.2, need: 4.5 },
-    { fg: "accent", bg: "sunken", ratio: 10.67, need: 4.5 },
-    { fg: "accent", bg: "surface", ratio: 9.54, need: 4.5 },
-    { fg: "accent", bg: "raised", ratio: 8.69, need: 4.5 },
-    { fg: "accent", bg: "overlay", ratio: 8.46, need: 4.5 },
-    { fg: "accent", bg: "surface-muted", ratio: 9.91, need: 4.5 },
-    { fg: "accent", bg: "hover@surface", ratio: 8.19, need: 4.5 },
-    { fg: "accent", bg: "hover@overlay", ratio: 7.2, need: 4.5 },
-    { fg: "accent", bg: "selected@surface", ratio: 7.44, need: 4.5 },
-    { fg: "accent", bg: "selected@background", ratio: 8.1, need: 4.5 },
-    { fg: "danger", bg: "background", ratio: 8.98, need: 4.5 },
-    { fg: "danger", bg: "sunken", ratio: 9.39, need: 4.5 },
-    { fg: "danger", bg: "surface", ratio: 8.39, need: 4.5 },
-    { fg: "danger", bg: "raised", ratio: 7.65, need: 4.5 },
-    { fg: "danger", bg: "overlay", ratio: 7.45, need: 4.5 },
-    { fg: "danger", bg: "surface-muted", ratio: 8.73, need: 4.5 },
-    { fg: "danger", bg: "hover@surface", ratio: 7.21, need: 4.5 },
-    { fg: "danger", bg: "hover@overlay", ratio: 6.34, need: 4.5 },
-    { fg: "danger", bg: "selected@surface", ratio: 6.55, need: 4.5 },
-    { fg: "danger", bg: "selected@background", ratio: 7.13, need: 4.5 },
-    { fg: "attention", bg: "background", ratio: 11.56, need: 4.5 },
-    { fg: "attention", bg: "sunken", ratio: 12.09, need: 4.5 },
-    { fg: "attention", bg: "surface", ratio: 10.81, need: 4.5 },
-    { fg: "attention", bg: "raised", ratio: 9.85, need: 4.5 },
-    { fg: "attention", bg: "overlay", ratio: 9.59, need: 4.5 },
-    { fg: "attention", bg: "surface-muted", ratio: 11.24, need: 4.5 },
-    { fg: "attention", bg: "hover@surface", ratio: 9.29, need: 4.5 },
-    { fg: "attention", bg: "hover@overlay", ratio: 8.16, need: 4.5 },
-    { fg: "attention", bg: "selected@surface", ratio: 8.44, need: 4.5 },
-    { fg: "attention", bg: "selected@background", ratio: 9.19, need: 4.5 },
-    { fg: "success", bg: "background", ratio: 10.36, need: 4.5 },
-    { fg: "success", bg: "sunken", ratio: 10.83, need: 4.5 },
-    { fg: "success", bg: "surface", ratio: 9.68, need: 4.5 },
-    { fg: "success", bg: "raised", ratio: 8.83, need: 4.5 },
-    { fg: "success", bg: "overlay", ratio: 8.59, need: 4.5 },
-    { fg: "success", bg: "surface-muted", ratio: 10.07, need: 4.5 },
-    { fg: "success", bg: "hover@surface", ratio: 8.32, need: 4.5 },
-    { fg: "success", bg: "hover@overlay", ratio: 7.31, need: 4.5 },
-    { fg: "success", bg: "selected@surface", ratio: 7.56, need: 4.5 },
-    { fg: "success", bg: "selected@background", ratio: 8.23, need: 4.5 },
-    { fg: "info", bg: "background", ratio: 10.09, need: 4.5 },
-    { fg: "info", bg: "sunken", ratio: 10.55, need: 4.5 },
-    { fg: "info", bg: "surface", ratio: 9.43, need: 4.5 },
-    { fg: "info", bg: "raised", ratio: 8.6, need: 4.5 },
-    { fg: "info", bg: "overlay", ratio: 8.37, need: 4.5 },
-    { fg: "info", bg: "surface-muted", ratio: 9.81, need: 4.5 },
-    { fg: "info", bg: "hover@surface", ratio: 8.1, need: 4.5 },
-    { fg: "info", bg: "hover@overlay", ratio: 7.12, need: 4.5 },
-    { fg: "info", bg: "selected@surface", ratio: 7.36, need: 4.5 },
-    { fg: "info", bg: "selected@background", ratio: 8.02, need: 4.5 },
-    { fg: "accent", bg: "accent-soft@surface", ratio: 7.14, need: 4.5 },
-    { fg: "foreground", bg: "accent-soft@surface", ratio: 11.19, need: 4.5 },
-    { fg: "muted-foreground", bg: "accent-soft@surface", ratio: 5.71, need: 4.5 },
-    { fg: "danger", bg: "danger-soft@surface", ratio: 6.42, need: 4.5 },
-    { fg: "foreground", bg: "danger-soft@surface", ratio: 11.44, need: 4.5 },
-    { fg: "muted-foreground", bg: "danger-soft@surface", ratio: 5.83, need: 4.5 },
-    { fg: "attention", bg: "attention-soft@surface", ratio: 7.82, need: 4.5 },
-    { fg: "foreground", bg: "attention-soft@surface", ratio: 10.82, need: 4.5 },
-    { fg: "muted-foreground", bg: "attention-soft@surface", ratio: 5.52, need: 4.5 },
-    { fg: "success", bg: "success-soft@surface", ratio: 7.19, need: 4.5 },
-    { fg: "foreground", bg: "success-soft@surface", ratio: 11.1, need: 4.5 },
-    { fg: "muted-foreground", bg: "success-soft@surface", ratio: 5.66, need: 4.5 },
-    { fg: "info", bg: "info-soft@surface", ratio: 7.04, need: 4.5 },
-    { fg: "foreground", bg: "info-soft@surface", ratio: 11.15, need: 4.5 },
-    { fg: "muted-foreground", bg: "info-soft@surface", ratio: 5.69, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary", ratio: 9.72, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary-hover", ratio: 11.33, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary-pressed", ratio: 12.82, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger", ratio: 8.55, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger-hover", ratio: 10.47, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger-pressed", ratio: 12.25, need: 4.5 },
-    { fg: "tooltip-foreground", bg: "tooltip", ratio: 10.6, need: 4.5 },
-    { fg: "control", bg: "background", ratio: 4.0, need: 3.0 },
-    { fg: "control", bg: "surface", ratio: 3.74, need: 3.0 },
-    { fg: "control", bg: "overlay", ratio: 3.32, need: 3.0 },
-    { fg: "control", bg: "surface-muted", ratio: 3.89, need: 3.0 },
-    { fg: "control", bg: "raised", ratio: 3.41, need: 3.0 },
-    { fg: "accent", bg: "background", ratio: 10.2, need: 3.0 },
-    { fg: "primary", bg: "background", ratio: 10.2, need: 3.0 },
-    { fg: "accent", bg: "surface", ratio: 9.54, need: 3.0 },
-    { fg: "primary", bg: "surface", ratio: 9.54, need: 3.0 },
-    { fg: "accent", bg: "overlay", ratio: 8.46, need: 3.0 },
-    { fg: "primary", bg: "overlay", ratio: 8.46, need: 3.0 },
-    { fg: "primary", bg: "surface-muted", ratio: 9.91, need: 3.0 },
-    { fg: "rule", bg: "background", ratio: 1.29, need: 1.0 },
-    { fg: "rule-strong", bg: "background", ratio: 1.66, need: 1.0 },
-    { fg: "rule", bg: "surface", ratio: 1.2, need: 1.0 },
-    { fg: "rule-strong", bg: "surface", ratio: 1.55, need: 1.0 },
-  ],
-  light: [
-    { fg: "foreground", bg: "background", ratio: 14.18, need: 4.5 },
-    { fg: "foreground", bg: "sunken", ratio: 12.77, need: 4.5 },
-    { fg: "foreground", bg: "surface", ratio: 15.3, need: 4.5 },
-    { fg: "foreground", bg: "raised", ratio: 15.54, need: 4.5 },
-    { fg: "foreground", bg: "overlay", ratio: 15.41, need: 4.5 },
-    { fg: "foreground", bg: "surface-muted", ratio: 13.23, need: 4.5 },
-    { fg: "foreground", bg: "hover@surface", ratio: 13.93, need: 4.5 },
-    { fg: "foreground", bg: "hover@overlay", ratio: 14.03, need: 4.5 },
-    { fg: "foreground", bg: "selected@surface", ratio: 13.3, need: 4.5 },
-    { fg: "foreground", bg: "selected@background", ratio: 12.32, need: 4.5 },
-    { fg: "muted-foreground", bg: "background", ratio: 7.79, need: 4.5 },
-    { fg: "muted-foreground", bg: "sunken", ratio: 7.02, need: 4.5 },
-    { fg: "muted-foreground", bg: "surface", ratio: 8.41, need: 4.5 },
-    { fg: "muted-foreground", bg: "raised", ratio: 8.54, need: 4.5 },
-    { fg: "muted-foreground", bg: "overlay", ratio: 8.47, need: 4.5 },
-    { fg: "muted-foreground", bg: "surface-muted", ratio: 7.27, need: 4.5 },
-    { fg: "muted-foreground", bg: "hover@surface", ratio: 7.65, need: 4.5 },
-    { fg: "muted-foreground", bg: "hover@overlay", ratio: 7.71, need: 4.5 },
-    { fg: "muted-foreground", bg: "selected@surface", ratio: 7.31, need: 4.5 },
-    { fg: "muted-foreground", bg: "selected@background", ratio: 6.77, need: 4.5 },
-    { fg: "subtle-foreground", bg: "background", ratio: 5.32, need: 4.5 },
-    { fg: "subtle-foreground", bg: "sunken", ratio: 4.79, need: 4.5 },
-    { fg: "subtle-foreground", bg: "surface", ratio: 5.74, need: 4.5 },
-    { fg: "subtle-foreground", bg: "raised", ratio: 5.83, need: 4.5 },
-    { fg: "subtle-foreground", bg: "overlay", ratio: 5.78, need: 4.5 },
-    { fg: "subtle-foreground", bg: "surface-muted", ratio: 4.96, need: 4.5 },
-    { fg: "subtle-foreground", bg: "hover@surface", ratio: 5.23, need: 4.5 },
-    { fg: "subtle-foreground", bg: "hover@overlay", ratio: 5.27, need: 4.5 },
-    { fg: "subtle-foreground", bg: "selected@surface", ratio: 4.99, need: 4.5 },
-    { fg: "subtle-foreground", bg: "selected@background", ratio: 4.62, need: 4.5 },
-    { fg: "accent", bg: "background", ratio: 6.01, need: 4.5 },
-    { fg: "accent", bg: "sunken", ratio: 5.42, need: 4.5 },
-    { fg: "accent", bg: "surface", ratio: 6.49, need: 4.5 },
-    { fg: "accent", bg: "raised", ratio: 6.59, need: 4.5 },
-    { fg: "accent", bg: "overlay", ratio: 6.54, need: 4.5 },
-    { fg: "accent", bg: "surface-muted", ratio: 5.61, need: 4.5 },
-    { fg: "accent", bg: "hover@surface", ratio: 5.91, need: 4.5 },
-    { fg: "accent", bg: "hover@overlay", ratio: 5.95, need: 4.5 },
-    { fg: "accent", bg: "selected@surface", ratio: 5.64, need: 4.5 },
-    { fg: "accent", bg: "selected@background", ratio: 5.22, need: 4.5 },
-    { fg: "danger", bg: "background", ratio: 6.35, need: 4.5 },
-    { fg: "danger", bg: "sunken", ratio: 5.72, need: 4.5 },
-    { fg: "danger", bg: "surface", ratio: 6.85, need: 4.5 },
-    { fg: "danger", bg: "raised", ratio: 6.96, need: 4.5 },
-    { fg: "danger", bg: "overlay", ratio: 6.9, need: 4.5 },
-    { fg: "danger", bg: "surface-muted", ratio: 5.92, need: 4.5 },
-    { fg: "danger", bg: "hover@surface", ratio: 6.24, need: 4.5 },
-    { fg: "danger", bg: "hover@overlay", ratio: 6.29, need: 4.5 },
-    { fg: "danger", bg: "selected@surface", ratio: 5.96, need: 4.5 },
-    { fg: "danger", bg: "selected@background", ratio: 5.52, need: 4.5 },
-    { fg: "attention", bg: "background", ratio: 6.0, need: 4.5 },
-    { fg: "attention", bg: "sunken", ratio: 5.4, need: 4.5 },
-    { fg: "attention", bg: "surface", ratio: 6.47, need: 4.5 },
-    { fg: "attention", bg: "raised", ratio: 6.57, need: 4.5 },
-    { fg: "attention", bg: "overlay", ratio: 6.52, need: 4.5 },
-    { fg: "attention", bg: "surface-muted", ratio: 5.59, need: 4.5 },
-    { fg: "attention", bg: "hover@surface", ratio: 5.89, need: 4.5 },
-    { fg: "attention", bg: "hover@overlay", ratio: 5.94, need: 4.5 },
-    { fg: "attention", bg: "selected@surface", ratio: 5.63, need: 4.5 },
-    { fg: "attention", bg: "selected@background", ratio: 5.21, need: 4.5 },
-    { fg: "success", bg: "background", ratio: 5.81, need: 4.5 },
-    { fg: "success", bg: "sunken", ratio: 5.24, need: 4.5 },
-    { fg: "success", bg: "surface", ratio: 6.27, need: 4.5 },
-    { fg: "success", bg: "raised", ratio: 6.37, need: 4.5 },
-    { fg: "success", bg: "overlay", ratio: 6.32, need: 4.5 },
-    { fg: "success", bg: "surface-muted", ratio: 5.42, need: 4.5 },
-    { fg: "success", bg: "hover@surface", ratio: 5.71, need: 4.5 },
-    { fg: "success", bg: "hover@overlay", ratio: 5.75, need: 4.5 },
-    { fg: "success", bg: "selected@surface", ratio: 5.45, need: 4.5 },
-    { fg: "success", bg: "selected@background", ratio: 5.05, need: 4.5 },
-    { fg: "info", bg: "background", ratio: 6.18, need: 4.5 },
-    { fg: "info", bg: "sunken", ratio: 5.57, need: 4.5 },
-    { fg: "info", bg: "surface", ratio: 6.67, need: 4.5 },
-    { fg: "info", bg: "raised", ratio: 6.77, need: 4.5 },
-    { fg: "info", bg: "overlay", ratio: 6.72, need: 4.5 },
-    { fg: "info", bg: "surface-muted", ratio: 5.76, need: 4.5 },
-    { fg: "info", bg: "hover@surface", ratio: 6.07, need: 4.5 },
-    { fg: "info", bg: "hover@overlay", ratio: 6.12, need: 4.5 },
-    { fg: "info", bg: "selected@surface", ratio: 5.8, need: 4.5 },
-    { fg: "info", bg: "selected@background", ratio: 5.37, need: 4.5 },
-    { fg: "accent", bg: "accent-soft@surface", ratio: 5.64, need: 4.5 },
-    { fg: "foreground", bg: "accent-soft@surface", ratio: 13.3, need: 4.5 },
-    { fg: "muted-foreground", bg: "accent-soft@surface", ratio: 7.31, need: 4.5 },
-    { fg: "danger", bg: "danger-soft@surface", ratio: 5.86, need: 4.5 },
-    { fg: "foreground", bg: "danger-soft@surface", ratio: 13.09, need: 4.5 },
-    { fg: "muted-foreground", bg: "danger-soft@surface", ratio: 7.19, need: 4.5 },
-    { fg: "attention", bg: "attention-soft@surface", ratio: 5.59, need: 4.5 },
-    { fg: "foreground", bg: "attention-soft@surface", ratio: 13.22, need: 4.5 },
-    { fg: "muted-foreground", bg: "attention-soft@surface", ratio: 7.27, need: 4.5 },
-    { fg: "success", bg: "success-soft@surface", ratio: 5.42, need: 4.5 },
-    { fg: "foreground", bg: "success-soft@surface", ratio: 13.23, need: 4.5 },
-    { fg: "muted-foreground", bg: "success-soft@surface", ratio: 7.27, need: 4.5 },
-    { fg: "info", bg: "info-soft@surface", ratio: 5.76, need: 4.5 },
-    { fg: "foreground", bg: "info-soft@surface", ratio: 13.22, need: 4.5 },
-    { fg: "muted-foreground", bg: "info-soft@surface", ratio: 7.26, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary", ratio: 6.39, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary-hover", ratio: 8.12, need: 4.5 },
-    { fg: "primary-foreground", bg: "primary-pressed", ratio: 10.37, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger", ratio: 6.74, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger-hover", ratio: 8.77, need: 4.5 },
-    { fg: "danger-foreground", bg: "danger-pressed", ratio: 11.17, need: 4.5 },
-    { fg: "tooltip-foreground", bg: "tooltip", ratio: 13.36, need: 4.5 },
-    { fg: "control", bg: "background", ratio: 3.42, need: 3.0 },
-    { fg: "control", bg: "surface", ratio: 3.69, need: 3.0 },
-    { fg: "control", bg: "overlay", ratio: 3.71, need: 3.0 },
-    { fg: "control", bg: "surface-muted", ratio: 3.19, need: 3.0 },
-    { fg: "control", bg: "raised", ratio: 3.74, need: 3.0 },
-    { fg: "accent", bg: "background", ratio: 6.01, need: 3.0 },
-    { fg: "primary", bg: "background", ratio: 6.01, need: 3.0 },
-    { fg: "accent", bg: "surface", ratio: 6.49, need: 3.0 },
-    { fg: "primary", bg: "surface", ratio: 6.49, need: 3.0 },
-    { fg: "accent", bg: "overlay", ratio: 6.54, need: 3.0 },
-    { fg: "primary", bg: "overlay", ratio: 6.54, need: 3.0 },
-    { fg: "primary", bg: "surface-muted", ratio: 5.61, need: 3.0 },
-    { fg: "rule", bg: "background", ratio: 1.23, need: 1.0 },
-    { fg: "rule-strong", bg: "background", ratio: 1.53, need: 1.0 },
-    { fg: "rule", bg: "surface", ratio: 1.32, need: 1.0 },
-    { fg: "rule-strong", bg: "surface", ratio: 1.65, need: 1.0 },
-  ],
-};
+// Measure the semantic tokens as rendered. Use unrounded ratios for pass/fail.
+type Row = { fg: string; bg: string; ratio: number; need: number };
+
+function channels(value: string) {
+  if (value.startsWith("#")) {
+    let hex = value.slice(1);
+    if (hex.length <= 4) hex = hex.replace(/./g, "$&$&");
+    return [0, 2, 4, 6].map((i) => parseInt(hex.slice(i, i + 2) || "ff", 16) / 255);
+  }
+  const [r, g, b, a = 1] = (value.match(/[\d.]+/g) ?? []).map(Number);
+  return [r / 255, g / 255, b / 255, a];
+}
+
+export function contrastRows(token: (name: string) => string) {
+  const rows: Row[] = [];
+  const luminances = new Map<string, number>();
+  function luminance(name: string): number {
+    const known = luminances.get(name);
+    if (known !== undefined) return known;
+    const [fg, bg] = name.split("@");
+    const [r, g, b, a] = channels(token(fg).trim());
+    const ground = bg ? channels(token(bg).trim()) : [0, 0, 0];
+    const linear = [r, g, b].map((v, i) => {
+      const c = v * a + ground[i] * (1 - a);
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const result = linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    luminances.set(name, result);
+    return result;
+  }
+  function check(fg: string, bg: string, need = 4.5) {
+    const a = luminance(fg), b = luminance(bg);
+    rows.push({ fg, bg, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), need });
+  }
+  const grounds = ["background", "surface", "overlay", "surface-muted", "raised", "sunken"];
+  const tones = ["accent", "danger", "attention", "success", "info"];
+  for (const fg of ["foreground", "muted-foreground", "subtle-foreground", ...tones]) {
+    for (const bg of [...grounds, "hover@surface", "hover@overlay", "selected@surface", "selected@background"]) check(fg, bg);
+  }
+  for (const tone of tones) {
+    for (const fg of [tone, "foreground", "muted-foreground"]) check(fg, tone + "-soft@surface");
+  }
+  for (const button of ["primary", "danger"]) {
+    for (const state of ["", "-hover", "-pressed"]) check(button + "-foreground", button + state);
+  }
+  check("tooltip-foreground", "tooltip");
+  for (const bg of grounds) {
+    for (const fg of ["control", "primary", "ring"]) check(fg, bg, 3);
+    for (const fg of ["rule", "rule-strong"]) check(fg, bg, 1);
+  }
+  return rows;
+}

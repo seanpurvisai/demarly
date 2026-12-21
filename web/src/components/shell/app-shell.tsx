@@ -69,8 +69,8 @@ export function AppShell({ children, initialCollapsed = false }: { children: Rea
         </Sheet>
 
         <div className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-rule md:shadow-sm">
-            <header className="flex h-12 shrink-0 items-center gap-3 border-b border-rule px-4 md:px-6">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-2xl md:border md:border-rule md:shadow-[var(--elev-sm)]">
+            <header className="flex h-14 shrink-0 items-center gap-3 border-b border-rule px-4 md:px-7">
               <Button
                 variant="ghost"
                 size="icon"
