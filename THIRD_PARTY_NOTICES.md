@@ -11,6 +11,7 @@ with their own licences and are not repeated here.
 
 | Where in this repo | Source | Licence | What was taken |
 |---|---|---|---|
+| `web/src/features/desk/composer-loader.tsx` | [BoardUI Composer Loader](https://github.com/BoardUI/boardui/blob/8190cb4318307e7c3ed193e2a6bc6c18fcc73517/components/application/composer-loader/composer-loader.tsx) | MIT, © 2026 Mertcan Dundar Esmergul (BoardUI) | The moving SVG stroke and glow adapted for the active Desk composer, with semantic colours and reduced motion. |
 | `api/demarly/adapters/base.py` | Paperclip, `packages/adapter-utils/src/types.ts` (`ServerAdapterModule`, `AdapterConfigSchema`, `TranscriptEntry`) | MIT, © 2025 Paperclip AI | Contract shape and event-kind names, re-expressed as Python dataclasses and a Protocol. No code copied. |
 | `api/demarly/net.py` | Paperclip, `server/src/services/remote-http-fetch.ts` | MIT, © 2025 Paperclip AI | The idea: resolve once, validate every address, connect to the approved address with the original host name for TLS, never follow redirects. Independent implementation on httpx. |
 | `api/demarly/safety.py` | Demarly v1, `backend/agents/core/prompt_safety.py` | Demarly's own code | `wrap_untrusted` and `sanitize_inline`, ported with the opening-tag case added. |
@@ -40,6 +41,7 @@ with their own licences and are not repeated here.
 
 Full licence texts for adapted code ship in `licenses/`:
 
+- BoardUI (MIT, © 2026 Mertcan Dundar Esmergul) in `licenses/boardui-MIT.txt`
 - Paperclip (MIT, © 2025 Paperclip AI): `licenses/paperclip-MIT.txt`
 - affectUI (MIT, © 2026 Florian Höller): `licenses/affectui-MIT.txt`
 - Young Serif and Instrument Sans (SIL OFL 1.1): `web/public/licenses/`

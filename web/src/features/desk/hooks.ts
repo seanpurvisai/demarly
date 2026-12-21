@@ -1,12 +1,13 @@
 "use client";
 // SWR hooks and live updates for the Desk.
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { mutate as globalMutate } from "swr";
 
 import { refreshHandoffs, useTenantEvents } from "@/features/handoffs/hooks";
 import type { Handoff } from "@/features/handoffs/types";
 import { useEventStream, type StreamEvent } from "@/lib/sse";
 import { useApi } from "@/lib/swr";
+import { useMedia } from "@/lib/use-media";
 
 import { deskApi, deskPaths } from "./api";
 import { emptyTranscript, lastSeq, optimisticEntry, transcriptReducer } from "./messages";
@@ -41,19 +42,8 @@ export function useDeskEvents() {
 }
 
 const WIDE = "(min-width: 1280px)";
-const MEDIUM = "(min-width: 768px)";
-
-function useMedia(query: string): boolean {
-  return useSyncExternalStore(
-    (cb) => {
-      const mq = window.matchMedia(query);
-      mq.addEventListener("change", cb);
-      return () => mq.removeEventListener("change", cb);
-    },
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
-}
+// Leave space for both the application rail and the composer at tablet widths.
+const MEDIUM = "(min-width: 960px)";
 
 export const useIsWide = () => useMedia(WIDE);
 export const useIsMedium = () => useMedia(MEDIUM);

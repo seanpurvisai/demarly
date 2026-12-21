@@ -82,8 +82,8 @@ export function ApprovalCard({
   return (
     <Panel aria-busy={busy !== null || undefined} aria-label={approvalHeadline(shown)} className="flex flex-col overflow-hidden rounded-[12px]">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-rule px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-small font-semibold" title={approvalHeadline(shown)}>
+        <div className="min-w-0 flex-[1_1_14rem] [overflow-wrap:anywhere]">
+          <h3 className="text-small font-semibold" title={approvalHeadline(shown)}>
             {approvalHeadline(shown)}
           </h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
@@ -102,7 +102,7 @@ export function ApprovalCard({
         {preview ? (
           <>
             {preview.toolkit || preview.tool ? (
-              <p className="text-small">
+              <p className="text-small [overflow-wrap:anywhere]">
                 {preview.toolkit ? <span className="font-semibold">{preview.toolkit}</span> : null}
                 {preview.toolkit && preview.tool ? <span className="text-muted-foreground"> · </span> : null}
                 {preview.tool ? <code className="font-mono text-caption">{preview.tool}</code> : null}

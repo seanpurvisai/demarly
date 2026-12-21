@@ -7,7 +7,6 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useNeedsYouCount } from "@/components/shell/needs-you";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,16 +18,19 @@ import { deskApi } from "./api";
 import { Composer } from "./composer";
 import { refreshDesk, useDeskEvents, useIsMedium, useIsWide, useNeedsYouList, useThreads } from "./hooks";
 import { NeedsYouPanel } from "./needs-you-panel";
+import { NEEDS_YOU_HREF, needsYouHref, threadHref } from "./routes";
 import { EmptyDesk, ThreadPane } from "./thread-view";
-import { ThreadsRail, threadHref } from "./threads-rail";
-
-export const NEEDS_YOU_HREF = "/desk?needs=1";
+import { ThreadsRail } from "./threads-rail";
 
 /** Keeps the shell's top-bar count current. Mount it once on any page that should drive it. */
 export function NeedsYouSync() {
   const { data } = useNeedsYouList();
   useDeskEvents();
-  useNeedsYouCount(data ? data.counts.total : null, NEEDS_YOU_HREF);
+  const params = useSearchParams();
+  const href = usePathname() === "/desk"
+    ? needsYouHref(params.get("thread"), params.get("new") === "1")
+    : NEEDS_YOU_HREF;
+  useNeedsYouCount(data ? data.counts.total : null, href);
   return null;
 }
 
@@ -41,26 +43,29 @@ function NewThreadPane({ actions }: { actions?: React.ReactNode }) {
         <h1 className="min-w-0 flex-1 truncate font-display text-section">New thread</h1>
         {actions}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-12 md:px-6">
-        <EmptyDesk />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-6">
+        <div className="mx-auto my-auto w-full max-w-[54rem] md:pb-[8vh]">
+          <EmptyDesk />
+          <Composer
+            agents={agents.data}
+            agentsError={!!agents.error && !agents.data}
+            openHandoff={null}
+            block={null}
+            autoFocus
+            suggestAgents
+            onSend={async (text) => {
+              try {
+                const thread = await deskApi.createThread("");
+                await deskApi.post(thread.id, text);
+                await refreshDesk();
+                router.replace(threadHref(thread.id));
+              } catch (err) {
+                throw new Error(errorText(err, "Could not start the thread."));
+              }
+            }}
+          />
+        </div>
       </div>
-      <Composer
-        agents={agents.data}
-        agentsError={!!agents.error && !agents.data}
-        openHandoff={null}
-        block={null}
-        autoFocus
-        onSend={async (text) => {
-          try {
-            const thread = await deskApi.createThread("");
-            await deskApi.post(thread.id, text);
-            await refreshDesk();
-            router.replace(threadHref(thread.id));
-          } catch (err) {
-            throw new Error(errorText(err, "Could not start the thread."));
-          }
-        }}
-      />
     </>
   );
 }
@@ -84,8 +89,8 @@ export function DeskView() {
   // With nothing chosen, open the most recent thread. "New thread" asks for a blank one with ?new=1.
   const latest = threads.data?.[0]?.id ?? null;
   useEffect(() => {
-    if (!threadId && !wantsNew && latest) router.replace(threadHref(latest));
-  }, [threadId, wantsNew, latest, router]);
+    if (!threadId && !wantsNew && latest) router.replace(needsParam ? needsYouHref(latest) : threadHref(latest));
+  }, [threadId, wantsNew, latest, needsParam, router]);
 
   const total = needs.data?.counts.total ?? 0;
   const needsPanel = (
@@ -99,10 +104,10 @@ export function DeskView() {
           <Menu aria-hidden="true" /> Threads
         </Button>
       ) : null}
-      {!wide ? (
-        <Button variant="secondary" size="sm" render={<Link href={threadId ? `/desk?thread=${threadId}&needs=1` : NEEDS_YOU_HREF} scroll={false} />} nativeButton={false}>
+      {/* The shell already links here when there are items to review. */}
+      {!wide && !total ? (
+        <Button variant="secondary" size="sm" render={<Link href={needsYouHref(threadId, wantsNew)} scroll={false} />} nativeButton={false}>
           Needs you
-          {total > 0 ? <Badge variant="attention">{total}</Badge> : null}
         </Button>
       ) : null}
     </>

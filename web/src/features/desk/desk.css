@@ -22,3 +22,37 @@
 @media (prefers-reduced-motion: reduce) {
   .desk-ticket-run::after { animation: none; width: 100%; background: var(--accent); opacity: 0.6; }
 }
+
+.desk-input {
+  box-shadow: inset 0 1px var(--reflection), var(--elev-sm);
+}
+.desk-input:focus-within {
+  border-color: var(--agent-tone, var(--control));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-tone, var(--control)) 18%, transparent), var(--elev-md);
+}
+.desk-loader rect { animation: desk-perimeter 3.6s linear infinite; }
+@keyframes desk-perimeter { to { stroke-dashoffset: -100; } }
+@media (prefers-reduced-motion: reduce) {
+  .desk-loader rect { animation: none; stroke-dasharray: none; }
+}
+@media (forced-colors: active) {
+  .desk-loader { display: none; }
+  .desk-input:focus-within { outline: 2px solid Highlight; }
+}
+
+.desk-recipient {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 14px 5px 5px;
+  border: 1px solid color-mix(in srgb, var(--agent-tone) 20%, var(--rule));
+  border-radius: 14px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--agent-tone) 9%, transparent), transparent), var(--surface);
+  box-shadow: inset 0 1px var(--reflection), var(--elev-xs);
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+.desk-recipient:is(:hover, :focus-visible) {
+  border-color: var(--agent-tone);
+  box-shadow: var(--elev-sm);
+}

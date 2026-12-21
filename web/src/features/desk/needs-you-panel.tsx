@@ -18,7 +18,7 @@ import type { ApiError } from "@/lib/api";
 
 import { AgentAvatar, useAgent } from "./agent-chip";
 import { refreshDesk } from "./hooks";
-import { threadHref } from "./threads-rail";
+import { threadHref } from "./routes";
 import type { NeedsYou, NeedsYouItem } from "./types";
 
 function Where({ item }: { item: NeedsYouItem }) {
@@ -60,6 +60,15 @@ function Item({ item }: { item: NeedsYouItem }) {
     }
   };
 
+  if (item.kind === "approval" && item.approval) {
+    return (
+      <li className="flex flex-col gap-2">
+        <ApprovalCard approval={item.approval} />
+        <Where item={item} />
+      </li>
+    );
+  }
+
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-rule bg-surface p-3 shadow-xs">
       <p className="flex items-center gap-2 text-caption">
@@ -70,21 +79,15 @@ function Item({ item }: { item: NeedsYouItem }) {
         {item.created_at ? <span className="tabular text-subtle-foreground">{formatRelative(item.created_at)}</span> : null}
       </p>
 
-      {item.kind === "approval" && item.approval ? (
-        <ApprovalCard approval={item.approval} />
-      ) : (
-        <>
-          <p className="flex items-start gap-2 text-small font-semibold break-words">
-            {item.agent_id || item.handoff?.agent_id ? (
-              <span className="mt-px shrink-0">
-                <AgentAvatar agent={agentFor} size={20} />
-              </span>
-            ) : null}
-            <span className="min-w-0">{item.title}</span>
-          </p>
-          {item.detail ? <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{item.detail}</p> : null}
-        </>
-      )}
+      <p className="flex items-start gap-2 text-small font-semibold break-words">
+        {item.agent_id || item.handoff?.agent_id ? (
+          <span className="mt-px shrink-0">
+            <AgentAvatar agent={agentFor} size={20} />
+          </span>
+        ) : null}
+        <span className="min-w-0">{item.title}</span>
+      </p>
+      {item.detail ? <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{item.detail}</p> : null}
       {item.kind === "question" && item.handoff ? <ReplyBox handoff={item.handoff} mode="answer" compact onSent={() => void refreshDesk()} /> : null}
       {failure && item.handoff ? (
         <div>

@@ -19,10 +19,8 @@ import { cn } from "@/lib/utils";
 
 import { deskApi } from "./api";
 import { refreshDesk, useThreads } from "./hooks";
+import { NEW_THREAD_HREF, threadHref } from "./routes";
 import type { Thread } from "./types";
-
-export const threadHref = (id: string) => `/desk?thread=${id}`;
-export const NEW_THREAD_HREF = "/desk?new=1";
 
 function threadTitle(t: Thread): string {
   return t.title.trim() || "New thread";

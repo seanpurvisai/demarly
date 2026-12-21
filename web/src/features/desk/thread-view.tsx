@@ -18,32 +18,20 @@ import { EntryView } from "./entries";
 import { refreshDesk, useLiveThread } from "./hooks";
 import { replyTarget } from "./messages";
 import { ResultReview } from "./result-review";
-import { NEW_THREAD_HREF } from "./threads-rail";
+import { NEW_THREAD_HREF } from "./routes";
 import type { Entry, Message, ReviewRequest, Thread } from "./types";
 
 const quiet = { revalidateOnFocus: false, revalidateOnReconnect: false } as const;
 const NEAR_BOTTOM = 80;
 
 export function EmptyDesk() {
-  const { data: agents } = useAgents();
-  const team = (agents ?? []).filter((a) => !a.is_orchestrator).slice(0, 8);
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-6 text-center">
-      <AgentLogo is_orchestrator size={52} />
-      <h2 className="mt-1 font-display text-section">{`Tell ${ORCHESTRATOR_NAME} what needs doing.`}</h2>
-      <p className="text-small text-muted-foreground">
-        It picks the right agent and hands the work off. Start with @ and a name to choose one yourself.
+    <div className="mx-auto flex max-w-lg flex-col items-center gap-3 px-4 pb-5 text-center">
+      <AgentLogo is_orchestrator size={64} />
+      <h2 className="mt-2 font-display text-[1.75rem] leading-9 tracking-[-0.035em]">What needs doing?</h2>
+      <p className="text-body text-muted-foreground">
+        Let {ORCHESTRATOR_NAME} choose an agent or type @ to pick one.
       </p>
-      {team.length ? (
-        <ul className="mt-2 flex flex-wrap justify-center gap-1.5" aria-label="Agents you can hand work to">
-          {team.map((a) => (
-            <li key={a.id} className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-surface py-1 pr-2.5 pl-1 text-caption">
-              <AgentLogo {...a} size={20} />
-              {a.name}
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   );
 }
