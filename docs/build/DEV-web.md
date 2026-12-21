@@ -64,10 +64,9 @@ The hook reconnects with backoff and resumes from the last `id:` it saw (header 
 
 ## Look and feel
 
-`docs/build/REDESIGN.md` is the design direction. In short: **dark by default**, light kept; affectUI's clean style
-(soft surfaces a step lighter than the ground, quiet edges, 6 px controls, 10 px cards, 16 px dialogs, a
-restrained lift, small purposeful motion); the Demarly mark and the lime accent; Instrument Sans for all UI
-text; Young Serif only for the wordmark and the page title in `PageHeader`.
+[REDESIGN.md](REDESIGN.md) describes the neutral palette, glass materials and product identity.
+Use Instrument Sans for the interface. Keep the woven D, lime focus and active markers and the
+Young Serif wordmark. Default to dark and test light and system settings.
 
 ## Theming
 
@@ -85,38 +84,33 @@ text; Young Serif only for the wordmark and the page title in `PageHeader`.
 
 ## Tokens
 
-Use the Tailwind names, never hex. Every pair below is checked in both themes (table on `/dev/ui`, data in
-`src/app/(app)/dev/ui/contrast-data.ts`): text 4.5:1 or more (lowest: 4.64 dark, 4.62 light), control
-outlines, focus ring and fills 3:1 or more (lowest: 3.32 dark, 3.19 light). Translucent tokens were checked
-composited on the grounds they sit on.
+Use the semantic Tailwind names. `src/app/globals.css` is the source of truth for theme values.
+The contrast table on `/dev/ui` reads resolved variables from both theme roots.
+`contrast-data.test.ts` also checks the source tokens, including translucent states composited over
+their surfaces. Require 4.5:1 for text and 3:1 for essential indicators. Decorative rules are informational.
 
-| Role | Tailwind | Dark | Light | Use |
-|---|---|---|---|---|
-| Frame | `bg-sunken` | `#100C0B` | `#EFE8DD` | App frame and rail behind the main canvas, wells |
-| Ground | `bg-background` | `#161211` | `#F8F4ED` | The main canvas (pages render on it) |
-| Surface | `bg-surface` | `#1E1918` | `#FFFDF9` | Cards, panels, inputs |
-| Raised | `bg-raised` | `#272120` | `#FFFFFF` | A step above surface: card on card, segmented thumb, secondary hover |
-| Overlay | `bg-overlay` | `#2A2321` | `#FFFEFB` | Menus, popovers, dialogs, sheets, toasts |
-| Muted surface | `bg-surface-muted` | `#1A1514` | `#F2ECE2` | Code blocks, tracks, disabled fills |
-| Hover / selected | `bg-hover`, `bg-selected` | flax 6% / lime 12% | ink 5% / lime 10% | Washes that work on any surface |
-| Edges | `border-rule`, `border-rule-strong` | `#2F2826`, `#433936` | `#E6DDD0`, `#D3C6B5` | Quiet edges (decorative) / overlays, secondary buttons |
-| Control edge | `border-control` | `#82716A` | `#958072` | Input, checkbox, switch outlines (3:1) |
-| Text | `text-foreground`, `text-muted-foreground`, `text-subtle-foreground` | flax `#F5EDDE`, `#B8A99E`, `#A6978C` | ink `#30201E`, clay `#5C4841`, `#74615A` | Body / secondary / hints, placeholders, meta |
-| Accent | `text-accent`, `bg-accent-soft` | lime thread `#B9C77A` | lime ink `#586222` | Links, ids, live work, selection, focus (`ring`) |
-| Primary | `bg-primary`, `text-primary-foreground`, `-hover`, `-pressed` | lime thread on near-black | lime ink on cream | One solid action per view |
-| Status | `text-success`/`-soft`, `text-attention`/`-soft`, `text-danger`/`-soft`, `text-info`/`-soft` | `#8DD0A4`, `#EBC875`, `#F0A090`, `#9CC2F0` | `#2F6B3F`, `#7A5708`, `#A3311F`, `#2C5D94` | Pills, notices, badges (always with a word or glyph) |
-| Danger fill | `bg-danger`, `text-danger-foreground` | | | Only the confirm button of a destructive ConfirmDialog |
-| Tooltip | `bg-tooltip`, `text-tooltip-foreground` | | | Tooltips |
-| Scrim | `bg-scrim` | | | Behind dialogs and sheets |
+| Role | Tokens or utility | Use |
+|---|---|---|
+| Frame and canvas | `bg-sunken`, `bg-background` | Rail, wells, reading area |
+| Surfaces | `bg-surface`, `bg-raised`, `bg-overlay`, `bg-surface-muted` | Panels, thumb, menus, tracks |
+| Feedback | `bg-hover`, `bg-selected` | Quiet changes on interactive rows |
+| Edges | `border-rule`, `border-rule-strong`, `border-control` | Separators, popovers and inputs respectively |
+| Text | `text-foreground`, `text-muted-foreground`, `text-subtle-foreground` | Body, secondary, hints |
+| Primary | `bg-primary`, `text-primary-foreground` | Near-white in dark mode and near-black in light mode |
+| Accent | `text-accent`, `bg-accent-soft`, `ring-ring` | Identity, links, activity, focus |
+| Status | `text-success`, `text-attention`, `text-danger`, `text-info` | Pair with a word and glyph |
+| Provider | `agentToneStyle(identity)` in `agent-logo.tsx` | Sets `--agent-tone` for a tint or border |
+| Material | `glass-panel`, `--reflection`, `--glass-edge` | Floating controls with opaque fallback |
+| Overlays | `bg-tooltip`, `text-tooltip-foreground`, `bg-scrim` | Tooltips and dialog backdrops |
 
-- **Radii:** `rounded-xs` 4 (chips, keys, badges), `rounded-sm` 6 (buttons, inputs, menu rows), `rounded-md` 8
-  (nav items, icon tiles), `rounded-lg` 10 (cards, menus, popovers), `rounded-xl` 12 (main canvas, drop zone),
-  `rounded-2xl` 16 (dialogs), `rounded-full`.
+Use `rounded-xs` for chips, `rounded-sm` for buttons, `rounded-md` for navigation, `rounded-lg` for
+cards, `rounded-xl` for large panels and `rounded-2xl` for dialogs.
+
 - **Elevation:** `shadow-xs` (buttons, inputs), `shadow-sm` (cards), `shadow-md` (hovered cards, tooltips),
   `shadow-lg` (menus, popovers, toasts), `shadow-xl` (dialogs, sheets). Edges come from borders; shadows lift.
 - **Type:** `text-caption` 12/16, `text-small` 13/20 (most UI), `text-body` 15/24 (reading text),
   `text-section` 16/24 and `text-title` 24/32 with `font-display` (Instrument Sans semibold, tight),
-  `font-brand` (Young Serif, 400 only) for the wordmark and page title. Weights: 400, 500 (`font-medium`,
+  `font-brand` (Young Serif, 400 only) for the wordmark. Available weights include 400, 500 (`font-medium`,
   labels and buttons), 600 (titles). `tabular`, `font-mono`.
 - **Motion:** one easing `var(--ease)` (also `ease-out`), `--duration-fast` 120 ms (colour), `--duration-base`
   180 ms (popovers, glides), `--duration-slow` 280 ms (dialogs, sheets). Utilities: `press` (97% while held),
@@ -124,8 +118,6 @@ composited on the grounds they sit on.
   under `prefers-reduced-motion`.
 - **Other utilities:** `selected-bar` (2 px lime bar on the left), `elevation-card`, `elevation-popover`,
   `elevation-dialog`, `dark-only`, `light-only`.
-- Old names all still work (`bg-surface-muted`, `border-rule-strong`, `text-accent` ...); they now point at the
-  values above. The `--pr-ink-*` brand palette stays in `globals.css` for reference only.
 
 ## Drawing on canvas or SVG with theme colours
 
@@ -145,23 +137,22 @@ useEffect(() => { if (!c["--accent"]) return; draw(ctx, c); }, [c]);   // redraw
 - Edges and lines: `--rule-strong` for idle links, `--accent` for live ones, `--control` where a line must
   reach 3:1. Labels: `--foreground` / `--muted-foreground` on `--surface`.
 
-## Page patterns settled in the polish pass (2026-12)
+## Page patterns
 
-- **Agent map** (`features/agents/map-model.ts`, `agent-map.tsx`). Top-down tree. A manager with up to
-  `MAX_ROW` (4) reports gets one centred row; with more, reports without reports of their own come first
-  in rows of four, then the managers, and the rows split either side of a trunk channel straight below
-  the manager. Every line is a rounded orthogonal path (`reportingPath`): down the trunk, one turn above
-  its row (`edge.drop`), down into the card. The camera opens at zoom 0.8 or more (`MIN_FIT_ZOOM`) and
-  pans instead of shrinking cards; the fit button does the same. Saved positions win; an agent without
-  one goes to its auto-layout spot if free, else the nearest free spot under its manager
-  (`placeNodes`, never overlapping). "Tidy layout" saves the fresh auto-layout for every card (the API
-  has no way to clear a position) and is enabled only when a card sits off its automatic spot.
-  Idle lines drift slowly in `--control`; a line into an agent with work in flight runs faster in
-  `--accent` with a moving dot; reduced motion shows a static "In flight" tag instead.
-- **Agent logos.** `AgentLogo` everywhere an agent is named: map, list, detail, pickers, wizard, Desk
-  (tickets, results "via", questions, choice candidates, `@` picker, needs-you rows), the handoff page
-  header and Settings links (by `link_kind`). The Desk helpers are `AgentAvatar`, `AgentRef` (logo + name
-  with a hover preview) and `useAgent` in `features/desk/agent-chip.tsx`.
+- The agent map uses `features/agents/map-model.ts` for layout and `agent-map.tsx` for React Flow.
+  Automatic rows hold up to four reports. Adjacent subteams and narrow displays wrap at two.
+  Saved positions win. A new unsaved card takes its automatic spot where free and otherwise seeks
+  space beneath its manager. Drag saves are batched. Tidy clears stored positions and refits the tree.
+- `AgentDiagram` renders the same map with or without a persistence callback. `/dev/map` supplies
+  a fictional roster, no workspace shell and no save callback. Reloading resets its local changes.
+  `/agents` supplies live data, active handoffs and a serialized save queue. Full screen has its own
+  focus boundary, and Escape returns to the control that opened it.
+- Use `AgentLogo` at agent references. The product palette is centralized in `globals.css` and the
+  product-to-tone mapping lives in `agent-logo.tsx`. Use `AgentRef` and `AgentAvatar` from
+  `features/desk/agent-chip.tsx` for references in the transcript.
+- A new thread offers up to six ready agents. Selecting one inserts a mention without sending.
+  `ComposerLoader` is adapted from BoardUI under MIT. Keep its notice in `THIRD_PARTY_NOTICES.md`.
+  Key/value payloads stack when a containing panel is narrow, including the Desk side rail.
 - **Desk transcript.** Your messages: right-aligned soft card. Orchestrator and agents: a 28 px logo
   column (the Demarly mark for the orchestrator) and a label line. System notes: a quiet centred line.
   Handoff tickets show the agent logo, a thin lime run along the top while in flight and the progress line
@@ -215,7 +206,7 @@ change in the redesign; some gained optional props (noted).
 | A count that changes | `NumberTicker value` (`number-ticker`) |
 | Keys | `Kbd` |
 | Counts, kinds, scopes | `Badge` (`neutral`, `strong`, `accent`, `success`, `attention`, `danger`, `info`, `count`); not for status |
-| Page title | `PageHeader title description actions slug` (title in Young Serif; new optional `titleFace="sans"`) |
+| Page title | `PageHeader title description actions slug` (Instrument Sans by default, optional `titleFace="brand"`) |
 | Top-bar "Needs you" count | `useNeedsYouCount(n, href)` from `@/components/shell/needs-you` (Desk feature owns it) |
 | Theme | `useTheme()`, `ThemeSwitch` from `@/components/theme` |
 | Names | `ORCHESTRATOR_NAME` ("Demarly"), `SURFACES` from `@/lib/brand`. Never hard-code the name. |
@@ -243,11 +234,11 @@ them in Tailwind colour classes (they do not reach inside), and do not edit thei
 - No chat bubbles: transcripts are full-width entries with a small label line.
 - No emoji, no robot or sparkle icons. (Product logos are fine and wanted.)
 - No tracked-caps eyebrows (`uppercase tracking-wide`). Use `SectionSlug`.
-- Young Serif only via `font-brand`, for the wordmark and page titles; never inside cards, nodes or controls.
+- Reserve `font-brand` for the wordmark and specifically requested brand treatments.
   No faux bold (it is 400 only, enforced). No italics (none are bundled); `<em>` renders as semibold.
-- More than one solid lime button in a view; a solid red button outside a confirm step.
+- More than one primary action per view, or a danger fill outside a destructive confirmation.
 - `border-rule` for input outlines or text (it is decorative, about 1.3:1). Use `border-control`.
-- Heavy shadows, glows, gradients for decoration, or blur. One lift per layer, from the scale.
+- Blur across a reading surface, continuous motion on idle edges, or tinting vendor artwork.
 - Don't change the shell, `globals.css`, `nav.ts` or `components/ui` as a side effect of a feature; propose those changes separately.
 
 ## Next 16 gotchas hit here

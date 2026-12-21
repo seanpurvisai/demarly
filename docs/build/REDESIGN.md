@@ -1,42 +1,45 @@
 # Design direction
 
-The visual direction for the web app. `docs/build/DEV-web.md` covers how to apply it in code (tokens,
-primitives, theming); this file says what the product should look and feel like.
+The workspace should feel like one place to direct a mixed team. Keep its rail, Desk, agent map,
+Connectors, Knowledge and Settings in the same places. Make the agent, the current task and anything
+waiting for the owner easy to identify. [DEV-web.md](DEV-web.md) covers implementation.
 
-## Principles
+## Identity and materials
 
-- **Modern product, not a print specimen.** Keep what is Demarly's own (the woven D mark, the lime accent,
-  Instrument Sans) and present it as software: soft surfaces, quiet borders, generous spacing.
-- **Dark theme by default**, with a light theme behind a toggle.
-- **Agent map.** React Flow with animated dashed connection lines in a clear top-down hierarchy. Every agent
-  shows the logo of its harness or model (Claude, ChatGPT/OpenAI, Grok/xAI, Muse/Meta, Hermes/Nous, ...) so
-  people understand the map at a glance. The orchestrator at the top carries the Demarly mark.
-- **Connectors** is a long, scrollable library of Composio toolkits with their logos.
-- **Knowledge** is simple: a drop area at the top, search under it, and a knowledge graph of pages and links
-  as the main component.
+- Use Instrument Sans for controls, page headings and reading. Keep Young Serif for the wordmark.
+  The woven D and a small amount of lime identify Demarly. Reserve strong neutral fills for the
+  primary action, with one primary action per view.
+- In dark mode use a black rail around a graphite canvas. In light mode use white on a cool gray
+  frame. Follow the user's Dark, Light or System choice. Dark is the default.
+- Read colors from `web/src/app/globals.css`. Reading surfaces stay opaque. Use `glass-panel` on small
+  floating surfaces. Give a raised object a highlight on the top edge, a narrow lower rim and a
+  contact shadow. Limit background blur to panels with a solid fallback.
+- Keep the largest surfaces quiet. Put provider color around the mark and along the card edge.
+  Claude uses orange, Grok monochrome, Muse blue, ChatGPT green, Codex cyan-blue, Gemini violet and
+  Antigravity a blue tint with its own multicolor mark. These are UI tints. Display third-party
+  artwork unmodified, with an accessible name, and use theme ink for monochrome marks. A product
+  identity never implies a working connection, verified delivery or access to a tool.
+- A mark smaller than 32 px sits on a flat surface. Larger tiles can carry a bevel and reflection.
+  Keep the light effects behind the mark. The thread node has its own rules below.
 
-## Direction
+## Interaction
 
-- **Dark first.** Design and check every screen in dark; light must still work. The theme is the
-  `data-theme` attribute on `<html>` (`"dark"` | `"light"`). Never hard-code a colour: use the semantic
-  Tailwind tokens and CSS variables from `web/src/app/globals.css`. Canvas or SVG drawing code reads CSS
-  variables with `getComputedStyle` and redraws when `data-theme` changes (watch it with a `MutationObserver`).
-- **Feel.** A clean style in the spirit of affectUI (MIT): surfaces a step lighter than the ground, quiet
-  borders, comfortable radii (roughly 8–12 px on cards, 6–8 px on controls), restrained depth (a subtle
-  shadow or inner border), crisp sans type, small purposeful motion. Take the feel, write our own components.
-- **Brand.** Demarly mark and lockup, lime as the accent (lime thread `#B9C77A` on dark, lime ink `#586222`
-  on light), Instrument Sans for UI. Young Serif is sparing: the product wordmark and at most the page title;
-  never inside cards, nodes or controls.
-- **Rules.** Sentence case; status is never colour alone (word or glyph too); accessible contrast (4.5:1
-  text, 3:1 UI) in both themes; keyboard operable; reduced motion respected; no emoji; honest copy (for
-  example "Stop requested. The agent may still be working in its own app.").
-- **Logos.** Harness, model and connector logos identify third-party products. Use them unmodified, at small
-  sizes, with the product name beside them or as an accessible label; monochrome marks take `currentColor`
-  so they read in both themes; always have a monogram fallback. `simple-icons` provides brand SVG paths;
-  Composio serves toolkit logos at `https://logos.composio.dev/api/<slug>`.
-- **Shared code.** `globals.css`, `components/ui/`, `components/shell/` and `lib/` hold the tokens,
-  primitives and theme switch. Keep primitive names and props stable; pages consume primitives and tokens
-  and keep page-specific code inside their feature folder.
+- The map uses a projected grid under a top-down reporting tree. A quiet line means a reporting
+  relationship. Active work adds a dashed path and moving marker. Reduced motion replaces the marker
+  with a static label. Keep card faces upright, with the drag target and connector ports aligned.
+- Preserve saved positions. Wrap branches sooner on phones. At smaller scales keep the name, logo and
+  status visible. Opening details, switching to List and fitting the map must work with the keyboard.
+  Check both the isolated `/dev/map` sample and a populated workspace.
+- On the Desk, keep the message and the proposed recipient together. The shortcut inserts an editable
+  mention. Only Send or the send shortcut submits. The BoardUI perimeter animation appears during
+  uploads, sends or active work and becomes a static line under reduced motion.
+- Show the full approval headline and readable values at the width of the containing panel. A narrow
+  desktop rail needs the same layout care as a phone. Keep confirmation controls explicit.
+- Connectors keeps its searchable library of toolkits. Knowledge keeps its upload, search and graph
+  order. Keep page titles, controls and help in sentence case. Show status with words and glyphs.
+- Check `/dev/ui` in both themes. Text should reach 4.5:1 and essential controls and focus rings 3:1.
+  Check keyboard focus after closing dialogs, reduced motion, reduced transparency and forced colors.
+  Keep all critical information available without animation, transparency or color cues.
 
 ## Agent emblem
 
@@ -44,29 +47,27 @@ The **thread node** is the emblem for an agent Demarly runs on its own computer 
 secondary brand element that stands for "your agent". The **woven D stays the company and product mark**
 everywhere it is today; the thread node never replaces it.
 
-- **Shape:** a soft tile body with the woven D's squared top-left corner, two punch-card slot eyes, and the D's
-  thread bar stood upright as an antenna ending in the square node. viewBox `0 0 100 100`, fills only: no
+- The shape uses a soft tile body with the woven D's squared top-left corner, two punch-card slot eyes, and the D's
+  thread bar stood upright as an antenna ending in the square node. viewBox `0 0 100 100`, using fills. Avoid
   strokes, gradients, shadows, outlines or 3D.
-- **One drawing:** `ManagedMark` (`web/src/features/agents/managed-mark.tsx`) is the only place the paths live in
+- `ManagedMark` (`web/src/features/agents/managed-mark.tsx`) is the only place the paths live in
   code. `AgentLogo` uses it for managed agents; anything else imports it. Do not copy the paths. Static files for
   docs and decks are in `web/public/brand/thread-node*.svg` (mono, lime on flax, reverse on ink).
-- **Paint:** thread `currentColor` at 55%, node and body `currentColor`, eyes `var(--managed-eye)` (`#1d1714`
-  in dark, `#fffbf3` in light). The body colour comes only from the 32 managed colours in
-  `managed-colors.css`; the default is lime. Eyes meet at least 3:1 against every body colour in both themes
-  (lowest: brick in dark at 4.6:1, mint in light at 5.0:1; a unit test guards this).
-- **Size and space:** 16px minimum; below 20px it sits only on a plain ground. Clear space is at least 12.5% of
+- The thread uses `currentColor` at 55%, the node and body use `currentColor` and the eyes use
+  `var(--managed-eye)`. Choose among the 32 colors in `managed-colors.css`. Lime is the default.
+  `managed-mark.test.tsx` checks a minimum 3:1 eye contrast against every body in both themes.
+- Use a 16px minimum. Below 20px use a plain ground. Clear space is at least 12.5% of
   its size on every side. Inside an `AgentLogo` tile it fills 72%; tiles too small to hold it at 16px drop the
   tile and show the bare emblem.
-- **Where it appears:** the create-agent sheet (a 64px live preview with the colour named in words), agent
+- Use the mark in the create-agent sheet (a 64px live preview with the colour named in words), agent
   tiles (list, map, desk chip, handoff rows), the agent page header (48px), and agent empty states (lime, 72px,
   for example "No agents yet. Create one and it gets its own computer to work on.").
-- **Motion:** while a managed agent is working, only the node square pulses its opacity (1.6s, `--ease`), off
+- While a managed agent is working, only the node square pulses its opacity (1.6s, `--ease`), off
   under `prefers-reduced-motion`, and always beside a status word. The shape itself never moves.
-- **Never:** rotate, stretch, outline or animate the shape; add a mouth or limbs; use round or pill eyes (the
-  slot eyes are the signature); put it on a gradient or busy ground; put its face on a product, connector or
-  third-party logo. Colour alone never carries status: pair it with a word or glyph.
-- **Out of scope:** the marketing site, favicon and app icon, the wordmark and lockup, and third-party agent
-  logos, which keep their own marks.
+- Never rotate, stretch, outline or animate the shape. Avoid a mouth, limbs or round eyes (the
+  slot eyes are the signature). Keep its face off gradients, busy backgrounds and product, connector or
+  third-party logos. Pair status with a word and glyph.
+- Preserve the favicon, app icon, official lockup and other products’ marks.
 
 The `/dev/ui` kitchen sink has an "Agent emblem" section with the size ladder, all 32 colours in both themes,
 and these rules.
