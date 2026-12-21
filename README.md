@@ -328,7 +328,8 @@ issue.
 
 ## Licence
 
-See [LICENSE](LICENSE).
+Demarly is licensed under the [Apache License 2.0](LICENSE). Code adapted from other projects keeps
+its own licence; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 

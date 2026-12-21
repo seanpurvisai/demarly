@@ -2,7 +2,7 @@
 name = "demarly"
 version = "0.1.0"
 description = "Demarly v2 API: cockpit for agents the user already has"
-license = "MIT"
+license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "asyncpg>=0.32.0",
