@@ -13,6 +13,12 @@ Both directions serialize on the `agent_computers` row lock. `take_control` hold
 checks for an agent that is working or has a run reserved; the dispatch claim holds it while it
 checks for a live lease and reserves the run. Whichever commits first decides, so a run can never
 start in the gap between a person taking control and the agent being told to work.
+
+A lease can only be renewed on a running screen. A VM transition revokes all open views and a
+screen known to be stopped (its VM stopped, or the provider reports its desktop stopped) drops the
+lease at once. A failed or ambiguous provider call never drops it: the lease then simply expires.
+Every write that follows a slow provider call names the screen generation it observed, so a late
+result never stops or overwrites a newer screen session.
 """
 
 from __future__ import annotations
@@ -34,6 +40,8 @@ from .provider import SCREEN_HEIGHT, SCREEN_WIDTH, ComputerProvider, ProviderErr
 from .schemas import ComputerStatus, ControlInfo, LiveView
 
 CONTROL_LEASE = timedelta(minutes=5)
+# A slow remote start should not spawn another command for each tab polling this process.
+_STARTING: set[tuple[UUID, UUID, int]] = set()
 
 _ROW_SQL = """
     SELECT c.*, m.state AS vm_state, m.sandbox_id, m.provider, a.status AS agent_status, a.name AS agent_name
@@ -69,6 +77,9 @@ def _now() -> datetime:
 
 
 async def _row(tenant: UUID, agent: UUID, *, lock: bool = False) -> dict[str, Any]:
+    query = _ROW_SQL + (" FOR UPDATE OF c" if lock else "")
+    if row := await db.fetchrow(query, tenant, agent):
+        return dict(row)
     await db.execute(
         """
         INSERT INTO agent_computers (tenant_id, agent_id)
@@ -80,7 +91,7 @@ async def _row(tenant: UUID, agent: UUID, *, lock: bool = False) -> dict[str, An
         tenant,
         agent,
     )
-    row = await db.fetchrow(_ROW_SQL + (" FOR UPDATE OF c" if lock else ""), tenant, agent)
+    row = await db.fetchrow(query, tenant, agent)
     if row is None:
         raise NotFound("Agent not found.", code="agent_not_found")
     return dict(row)
@@ -164,48 +175,78 @@ async def _set(tenant: UUID, agent: UUID, **fields: Any) -> None:
 
 
 async def _bring_up(row: dict[str, Any], provider: ComputerProvider, *, reconnect: bool) -> None:
-    tenant, agent = row["tenant_id"], row["agent_id"]
+    error: str | None = None
     try:
-        desktop = await provider.ensure_desktop(row["sandbox_id"])
+        desktop: str = await provider.ensure_desktop(row["sandbox_id"])
     except ProviderError as exc:
-        await _set(tenant, agent, state="error", error_code=exc.code)
+        desktop, error = "error", exc.code
+    if not reconnect and desktop == row["state"] == "booting":
         return
-    bump = reconnect or row["state"] != "running"
     await db.execute(
         """
-        UPDATE agent_computers SET state = $3, error_code = NULL,
-            screen_generation = screen_generation + CASE WHEN $4 THEN 1 ELSE 0 END, updated_at = now()
-        WHERE tenant_id = $1 AND agent_id = $2
+        UPDATE agent_computers SET state = $4, error_code = $5,
+            screen_generation = screen_generation + CASE WHEN $6 THEN 1 ELSE 0 END, updated_at = now()
+        WHERE tenant_id = $1 AND agent_id = $2 AND screen_generation = $3
         """,
-        tenant,
-        agent,
+        row["tenant_id"],
+        row["agent_id"],
+        row["screen_generation"],
         desktop,
-        bump,
+        error,
+        error is None and (reconnect or row["state"] != "running"),
     )
 
 
+async def _resume_queue(tenant: UUID, agent: UUID) -> None:
+    from demarly.features.handoffs import service as handoffs  # late: handoffs reads this module
+
+    await handoffs.kick_agent_queue(tenant, agent)
+
+
+async def stop_screen(tenant: UUID, agent: UUID, *, observed: dict[str, Any] | None = None) -> bool:
+    """Revoke the old session during a VM transition, or after a confirmed desktop stop.
+    After provider I/O only the observed version may be stopped. A newer session wins."""
+    changed = await db.execute_count(
+        """
+        UPDATE agent_computers SET state = 'stopped', screen_generation = screen_generation + 1,
+            control_holder = 'none', control_user_id = NULL, control_lease_id = NULL,
+            control_expires_at = NULL, last_screenshot_at = NULL, error_code = NULL, updated_at = now()
+        WHERE tenant_id = $1 AND agent_id = $2 AND (state <> 'stopped' OR control_holder = 'user')
+          AND ($3::int IS NULL OR (screen_generation = $3 AND state = $4 AND updated_at = $5))
+        """,
+        tenant,
+        agent,
+        observed["screen_generation"] if observed else None,
+        observed["state"] if observed else None,
+        observed["updated_at"] if observed else None,
+    )
+    if changed and observed and observed["control_holder"] == "user" and observed["vm_state"] == "ready":
+        await _resume_queue(tenant, agent)
+    return bool(changed)
+
+
 async def _settle(row: dict[str, Any], provider: ComputerProvider | None) -> dict[str, Any]:
-    """Finish a requested start once the VM is ready, and drop a screen whose VM went away."""
-    tenant, agent = row["tenant_id"], row["agent_id"]
+    """Finish a requested start once the VM is ready, drop a screen whose VM went away, and drop a
+    control lease left on a screen already marked stopped."""
     if provider is None:
         return row
     vm = row["vm_state"]
     if row["state"] == "booting" and vm == "ready":
-        await _bring_up(row, provider, reconnect=False)
-    elif row["state"] in ("running", "error") and vm in ("stopped", "stopping", "deleting", "deleted"):
-        await db.execute(
-            """
-            UPDATE agent_computers SET state = 'stopped', screen_generation = screen_generation + 1,
-                control_holder = 'none', control_user_id = NULL, control_lease_id = NULL,
-                control_expires_at = NULL, updated_at = now()
-            WHERE tenant_id = $1 AND agent_id = $2
-            """,
-            tenant,
-            agent,
-        )
+        key = row["tenant_id"], row["agent_id"], row["screen_generation"]
+        if key in _STARTING:
+            return row
+        _STARTING.add(key)
+        try:
+            await _bring_up(row, provider, reconnect=False)
+        finally:
+            _STARTING.discard(key)
+    elif (row["state"] in ("running", "error") and vm in ("stopped", "stopping", "deleting", "deleted")) or (
+        row["state"] == "stopped" and row["control_holder"] == "user"
+    ):
+        await stop_screen(row["tenant_id"], row["agent_id"], observed=row)
     else:
         return row
-    return await _row(tenant, agent)
+    return await _row(row["tenant_id"], row["agent_id"])
 
 
 async def status(principal: Principal, agent: UUID) -> ComputerStatus:
@@ -224,12 +265,15 @@ async def start(principal: Principal, agent: UUID, *, reconnect: bool = False) -
     vm = row["vm_state"]
     if vm in ("failed", "deleting", "deleted"):
         raise Conflict("Fix or recreate this agent's computer first.", code="computer_vm_unavailable")
-    if vm in ("stopped", "stopping"):
+    if vm in ("stopped", "stopping", "provisioning", "starting"):
         if vm == "stopped":
             await managed.action(principal, agent, "start")
-        await _set(tenant, agent, state="booting", error_code=None)
-    elif vm in ("provisioning", "starting"):
-        await _set(tenant, agent, state="booting", error_code=None)
+        await db.execute(
+            "UPDATE agent_computers SET state='booting', error_code=NULL, updated_at=now() "
+            "WHERE tenant_id=$1 AND agent_id=$2 AND state='stopped'",
+            tenant,
+            agent,
+        )
     else:
         await _bring_up(row, provider, reconnect=reconnect)
     await log_activity(
@@ -248,8 +292,29 @@ def _require_running(row: dict[str, Any], provider: ComputerProvider | None) -> 
     if provider is None:
         raise Unavailable("The screen is not available with the current compute provider.", code="computer_unavailable")
     if _derive(row, provider) != "running":
-        raise Conflict("The screen is not running. Start it first.", code="computer_not_running")
+        raise _not_running()
     return provider
+
+
+def _not_running() -> Conflict:
+    return Conflict("The screen is not running. Start it first.", code="computer_not_running")
+
+
+def _no_response() -> ApiError:
+    return ApiError("The screen did not respond.", status_code=502, code="computer_provider_error")
+
+
+async def _desktop_stopped(provider: ComputerProvider, row: dict[str, Any], exc: ProviderError) -> bool:
+    """Whether a failed screenshot means the desktop is stopped. Only a definite answer counts:
+    a failed or unclear state check leaves the screen (and any lease) as it is."""
+    if exc.code == "desktop_not_running":
+        return True
+    if exc.code != "screenshot_failed":
+        return False
+    try:
+        return await provider.desktop_state(row["sandbox_id"]) == "stopped"
+    except ProviderError:
+        return False
 
 
 async def screenshot(principal: Principal, agent: UUID) -> tuple[str, bytes]:
@@ -258,11 +323,17 @@ async def screenshot(principal: Principal, agent: UUID) -> tuple[str, bytes]:
     try:
         shot = await provider.screenshot(row["sandbox_id"])
     except ProviderError as exc:
-        if exc.code == "desktop_not_running":
-            await _set(row["tenant_id"], agent, state="stopped")
-            raise Conflict("The screen is not running. Start it first.", code="computer_not_running") from exc
-        raise ApiError("The screen did not respond.", status_code=502, code="computer_provider_error") from exc
-    await _set(row["tenant_id"], agent, last_screenshot_at=_now())
+        if await _desktop_stopped(provider, row, exc) and await stop_screen(row["tenant_id"], agent, observed=row):
+            await _publish(row["tenant_id"], agent)
+            raise _not_running() from exc
+        raise _no_response() from exc
+    await db.execute(
+        "UPDATE agent_computers SET last_screenshot_at=now(), updated_at=now() "
+        "WHERE tenant_id=$1 AND agent_id=$2 AND screen_generation=$3 AND state='running'",
+        row["tenant_id"],
+        agent,
+        row["screen_generation"],
+    )
     return shot.content_type, shot.data
 
 
@@ -283,7 +354,7 @@ async def live(principal: Principal, agent: UUID, policy: str) -> LiveView:
     try:
         await provider.live_target(row["sandbox_id"], policy)  # type: ignore[arg-type]
     except ProviderError as exc:
-        raise ApiError("The screen did not respond.", status_code=502, code="computer_provider_error") from exc
+        raise _no_response() from exc
     cap = issue(principal.tenant_id, agent, policy, row["screen_generation"], lease)
     token = seal(cap)
     return LiveView(
@@ -339,22 +410,16 @@ async def _run_reserved(tenant: UUID, agent: UUID) -> bool:
 
 
 async def renew_control(principal: Principal, agent: UUID, lease_id: UUID) -> ComputerStatus:
-    await _row(principal.tenant_id, agent)
-    renewed = await db.fetchval(
-        """
-        UPDATE agent_computers SET control_expires_at = $5, updated_at = now()
-        WHERE tenant_id = $1 AND agent_id = $2 AND control_lease_id = $3 AND control_user_id = $4
-          AND control_expires_at > now()
-        RETURNING 1
-        """,
-        principal.tenant_id,
-        agent,
-        lease_id,
-        principal.user_id,
-        _now() + CONTROL_LEASE,
-    )
-    if not renewed:
-        raise Conflict("Your control of this screen ended. Take control again.", code="computer_control_ended")
+    """Extend the caller's own live lease, only while the screen runs. Refusal never clears it."""
+    tenant = principal.tenant_id
+    async with db.transaction():
+        row = await _row(tenant, agent, lock=True)
+        held = (
+            _control_live(row) and row["control_lease_id"] == lease_id and row["control_user_id"] == principal.user_id
+        )
+        if not held or _derive(row, _provider(row)) != "running":
+            raise Conflict("Your control of this screen ended. Take control again.", code="computer_control_ended")
+        await _set(tenant, agent, control_expires_at=_now() + CONTROL_LEASE)
     return await status(principal, agent)
 
 
@@ -384,9 +449,7 @@ async def hand_back(principal: Principal, agent: UUID) -> ComputerStatus:
             entity_id=agent,
         )
         await _publish(tenant, agent)
-        from demarly.features.handoffs import service as handoffs  # late: handoffs reads this module
-
-        await handoffs.kick_agent_queue(tenant, agent)  # work held during control starts now
+        await _resume_queue(tenant, agent)
     return await status(principal, agent)
 
 

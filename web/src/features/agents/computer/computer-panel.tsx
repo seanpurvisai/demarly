@@ -15,7 +15,7 @@ import { formatRelative } from "@/lib/format";
 
 import { computerApi } from "./api";
 import { LiveViewDialog } from "./live-view";
-import { canShowScreen, computerError, computerPill, computerStateMessage } from "./model";
+import { canShowScreen, computerPill } from "./model";
 import { useComputer, useThumbnail } from "./use-computer";
 
 export function ComputerPanel({ agentId, agentName }: { agentId: string; agentName: string }) {
@@ -34,7 +34,7 @@ export function ComputerPanel({ agentId, agentName }: { agentId: string; agentNa
     try {
       await mutate(await computerApi.start(agentId, reconnect), { revalidate: false });
     } catch (err) {
-      setProblem(err instanceof ApiError ? computerError(err.code, err.message) : "The screen could not start.");
+      setProblem(err instanceof ApiError && err.message ? err.message : "The screen could not start.");
       await mutate();
     } finally {
       setBusy(false);
@@ -54,9 +54,12 @@ export function ComputerPanel({ agentId, agentName }: { agentId: string; agentNa
         <>
           <div className="flex flex-wrap items-center gap-3" aria-live="polite">
             <StatusPill status={computerPill(status).status} label={computerPill(status).label} />
-            <span className="text-small text-muted-foreground">
-              {live && status.last_screenshot_at ? `Updated ${formatRelative(status.last_screenshot_at)}` : computerStateMessage(status)}
-            </span>
+            {thumbnail.failed && status.control.holder === "none" ? (
+              <Button size="sm" pending={busy} onClick={() => void start(true)}>Reconnect</Button>
+            ) : null}
+            {live && status.last_screenshot_at ? (
+              <span className="text-small text-muted-foreground">Updated {formatRelative(status.last_screenshot_at)}</span>
+            ) : null}
           </div>
 
           {problem ? <Notice tone="danger" live title="That did not work">{problem}</Notice> : null}
@@ -89,9 +92,9 @@ export function ComputerPanel({ agentId, agentName }: { agentId: string; agentNa
             >
               <Monitor className="size-6 text-muted-foreground" aria-hidden="true" />
               {status.state === "booting" ? (
-                <Working label="Starting the screen" />
+                <Working label={status.message} />
               ) : (
-                <p className="max-w-sm text-small text-muted-foreground">{computerStateMessage(status)}</p>
+                <p className="max-w-sm text-small text-muted-foreground">{status.message}</p>
               )}
               {status.state === "stopped" ? (
                 <Button size="sm" pending={busy} onClick={() => void start(false)}>

@@ -115,6 +115,11 @@ async def queue(principal: Principal, agent: UUID, op: UUID, action: str, key=No
         op,
     )
     await db.execute("UPDATE agents SET status='offline' WHERE tenant_id=$1 AND id=$2", tenant, agent)
+    if action != "create":
+        # Revoke control in the same transaction even if nobody polls the screen during a restart.
+        from demarly.features.agent_computer.service import stop_screen
+
+        await stop_screen(tenant, agent)
     await enqueue(KIND, {"operation_id": str(op)}, tenant_id=tenant, dedupe_key=str(op))
     await roster._audit(principal, "managed_agent." + action, agent)
     await publish_state(tenant, agent, TRANSITION[action])

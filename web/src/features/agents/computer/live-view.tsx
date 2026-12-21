@@ -14,13 +14,13 @@ import { Working } from "@/components/ui/working";
 import { ApiError } from "@/lib/api";
 
 import { computerApi, liveViewUrl, type ComputerStatus, type LiveView, type ScreenPolicy } from "./api";
-import { CONNECT_TIMEOUT_MS, RENEW_SECONDS, computerError, computerPill, readFrameReport, type FrameReport } from "./model";
+import { CONNECT_TIMEOUT_MS, RENEW_SECONDS, computerPill, readFrameReport, type FrameReport } from "./model";
 
 type Busy = "control" | "hand_back" | "reconnect" | null;
 type Loaded = { key: string; view: LiveView | null; error: string | null };
 
 function message(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? computerError(err.code, err.message || fallback) : fallback;
+  return err instanceof ApiError && err.message ? err.message : fallback;
 }
 
 export function LiveViewDialog({

@@ -22,30 +22,29 @@ export function useThumbnail(agentId: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let current: string | null = null;
-    let stopped = false;
-    let controller: AbortController | null = null;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      controller?.abort();
-      controller = new AbortController();
       try {
+        if (document.visibilityState === "hidden") return;
         const blob = await computerApi.screenshot(agentId, controller.signal);
-        if (stopped) return;
+        if (controller.signal.aborted) return;
         const next = URL.createObjectURL(blob);
         setUrl(next);
         if (current) URL.revokeObjectURL(current);
         current = next;
         setFailed(false);
       } catch {
-        if (!stopped) setFailed(true);
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        // Do not cancel a slow frame or run overlapping commands on the computer.
+        if (!controller.signal.aborted) timer = setTimeout(load, THUMBNAIL_SECONDS * 1000);
       }
     };
     void load();
-    const timer = setInterval(() => void load(), THUMBNAIL_SECONDS * 1000);
     return () => {
-      stopped = true;
-      clearInterval(timer);
-      controller?.abort();
+      clearTimeout(timer);
+      controller.abort();
       if (current) URL.revokeObjectURL(current);
       setUrl(null);
     };

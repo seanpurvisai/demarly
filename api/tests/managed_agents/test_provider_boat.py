@@ -17,6 +17,7 @@ import pytest
 
 from demarly.config import get_settings
 from demarly.features.managed_agents.boat import (
+    RELEASE_CHUNK_BYTES,
     BoatClient,
     BoatConfig,
     BoatProvider,
@@ -579,3 +580,31 @@ def test_config_validation() -> None:
     assert KEY not in repr(BoatConfig(api_key=KEY))
     cfg = BoatConfig.from_env({"DEMARLY_BOAT_API_KEY": KEY, "DEMARLY_BOAT_SIZE": "default"})
     assert cfg.size == "default" and cfg.base_url == "https://boat.dev/api/v1"
+
+
+async def test_prepare_stages_a_large_release_in_chunks(boat: Boat, sleeps: Sleeps, ledger_path: Path) -> None:
+    data = bytes(range(256)) * (RELEASE_CHUNK_BYTES // 256 + 1)  # just over one chunk
+    path = get_settings().data_dir / "managed_agents_tests" / f"release-{uuid.uuid4().hex}.tar.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    big = ReleaseBundle(path=path, version="0.1.0", sha256=hashlib.sha256(data).hexdigest())
+    provider, _ = make_provider(boat, sleeps, ledger_path, release=big)
+    boat.on("GET", f"/sandboxes/{SID}", info("ready", ttlSeconds=None))
+    healthy = envelope({"ready": True, "protocol": 1, "runtime_version": "0.1.0", "engine": "simulated"})
+    boat.on(
+        "POST", f"/sandboxes/{SID}/commands", finished("", 127), finished(), finished(), finished(), finished(healthy)
+    )
+    await provider.prepare(SID)
+    _, first, second, install, _ = (json.loads(r.content) for r in boat.calls("POST", f"/sandboxes/{SID}/commands"))
+    directory = f"/opt/demarly-agent/bootstrap/{big.sha256}"
+    assert f"{directory}/0000" in first["command"] and f"{directory}/0001" in second["command"]
+    assert base64.b64decode(first["stdin"]) + base64.b64decode(second["stdin"]) == data
+    assert first["user"] == "root" and install["stdin"] == "" and f"rm -rf -- {directory}" in install["command"]
+
+    # A chunk that does not land stops before the install, with the release's own error code.
+    boat.requests.clear()
+    boat.routes[("POST", f"/sandboxes/{SID}/commands")] = [finished("", 127), finished("", 1), finished()]
+    with pytest.raises(ProviderError) as failed:
+        await provider.prepare(SID)
+    assert failed.value.code == "release_upload_failed" and failed.value.retryable
+    assert len(boat.calls("POST", f"/sandboxes/{SID}/commands")) == 2

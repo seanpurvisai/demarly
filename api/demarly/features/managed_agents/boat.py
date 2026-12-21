@@ -636,6 +636,20 @@ _STAGE_CHUNK = (
     'base64 -d > "$part"; mv -f -- "$part" {directory}/{index}'
 )
 
+
+async def stage_chunks(client: BoatClient, sandbox_id: str, directory: str, data: bytes, *, error_code: str) -> None:
+    """Upload `data` as bounded, replayable root-owned chunks `{directory}/0000`, `0001`, ... for a
+    later script to join and verify. `directory` must be a fixed path, never caller text."""
+    for offset in range(0, len(data), RELEASE_CHUNK_BYTES):
+        script = _STAGE_CHUNK.format(directory=directory, index=f"{offset // RELEASE_CHUNK_BYTES:04d}")
+        chunk = base64.b64encode(data[offset : offset + RELEASE_CHUNK_BYTES]).decode("ascii")
+        result = await client.run_command(
+            sandbox_id, command=f"sh -c {shlex.quote(script)}", stdin=chunk, timeout=60, user="root"
+        )
+        if result.get("exitCode") != 0:
+            raise ProviderError(error_code, retryable=True)
+
+
 _WRITE_ENGINE_ENV = (
     "set -eu; umask 077; install -d -m 0700 /etc/demarly-agent; "
     "file=$(mktemp /etc/demarly-agent/agent.env.XXXXXX); trap 'rm -f \"$file\"' EXIT; "
@@ -786,17 +800,8 @@ class BoatProvider:
             )
 
     async def _stage_release(self, sandbox_id: str, sha256: str, data: bytes) -> str:
-        """Upload bounded, replayable chunks before verifying the complete release on the guest."""
         directory = f"/opt/demarly-agent/bootstrap/{sha256}"
-        for offset in range(0, len(data), RELEASE_CHUNK_BYTES):
-            index = f"{offset // RELEASE_CHUNK_BYTES:04d}"
-            script = _STAGE_CHUNK.format(directory=directory, index=index)
-            chunk = base64.b64encode(data[offset : offset + RELEASE_CHUNK_BYTES]).decode("ascii")
-            result = await self.client.run_command(
-                sandbox_id, command=f"sh -c {shlex.quote(script)}", stdin=chunk, timeout=60, user="root"
-            )
-            if result.get("exitCode") != 0:
-                raise ProviderError("release_upload_failed", retryable=True)
+        await stage_chunks(self.client, sandbox_id, directory, data, error_code="release_upload_failed")
         return directory
 
     async def _configure_pi(self, sandbox_id: str, agent_id: UUID | None) -> None:
