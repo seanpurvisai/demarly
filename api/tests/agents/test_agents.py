@@ -147,6 +147,9 @@ async def test_product_override_keeps_adapter_settings_and_can_follow_link_again
     nested = (await client.patch(path, json={"adapter_config": {"endpoint": "local", "product": "codex"}})).json()
     assert nested["adapter_config"] == {"endpoint": "local", "product": "codex"}
     assert nested["product"] == "codex"
+    branded = (await client.patch(path, json={"product": "antigravity"})).json()
+    assert branded["product"] == "antigravity"
+    assert branded["link_id"] == agent["link_id"]
     cleared = (await client.patch(path, json={"product": None})).json()
     assert cleared["product"] == "grok_bot"
     assert cleared["adapter_config"] == {"endpoint": "local"}

@@ -27,6 +27,7 @@ PRODUCT_LABELS = {
     "muse": "Muse",
     "muse_code": "Muse Code",
     "gemini": "Gemini",
+    "antigravity": "Antigravity",
     "cursor": "Cursor",
     "hermes": "Hermes",
     "hermes_cli": "Hermes CLI",

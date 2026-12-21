@@ -15,7 +15,7 @@ import { BridgeKindLogos, StepBridgeDone, StepBridgeName, StepBridgeRun } from "
 import { SURFACES } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
-import { AgentLogo } from "../agent-logo";
+import { AgentLogo, agentToneStyle } from "../agent-logo";
 import { agentsApi } from "../api";
 import { actionMessage } from "../error-notice";
 import { useAgents } from "../hooks";
@@ -389,8 +389,8 @@ function TileGrid({
 
 function tileClass(selected: boolean) {
   return cn(
-    "press group flex min-h-20 min-w-0 items-center gap-3 rounded-xl border bg-surface p-3 text-left shadow-sm",
-    "transition-colors duration-[var(--duration-fast)] hover:border-control hover:bg-raised",
+    "press group flex min-h-20 min-w-0 items-center gap-3 rounded-2xl border bg-surface p-3.5 text-left shadow-[var(--elev-sm)]",
+    "transition-colors duration-[var(--duration-fast)] hover:border-[var(--agent-tone,var(--control))] hover:bg-raised",
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
     selected ? "border-accent bg-selected hover:bg-selected" : "border-rule",
   );
@@ -398,8 +398,8 @@ function tileClass(selected: boolean) {
 
 function TileButton({ tile, selected, state, onClick }: { tile: Tile; selected: boolean; state: "busy" | "connected" | null; onClick: () => void }) {
   return (
-    <button type="button" data-tile aria-current={selected ? "true" : undefined} onClick={onClick} className={tileClass(selected)}>
-      <AgentLogo product={tile.product} size={48} />
+    <button type="button" data-tile style={agentToneStyle({ product: tile.product })} aria-current={selected ? "true" : undefined} onClick={onClick} className={tileClass(selected)}>
+      <AgentLogo product={tile.product} size={50} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-body font-semibold text-foreground">
           {tile.name}
