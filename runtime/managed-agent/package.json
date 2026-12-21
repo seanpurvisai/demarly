@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "description": "Demarly managed-agent runtime that runs inside one Boat VM: a supervised service, a durable run journal, the agentctl shim and the Pi engine (OpenRouter).",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"

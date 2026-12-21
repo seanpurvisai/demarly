@@ -1,8 +1,20 @@
 # Contributing to Demarly
 
 Thanks for your interest. Demarly is in beta and changes quickly; issues, fixes and focused improvements
-are all welcome. By contributing you agree that your contributions are licensed under the project's
-licence (see LICENSE). No contributor licence agreement or DCO sign-off is required.
+are all welcome.
+
+## Licence and contributor agreement
+
+Demarly is fair source, under [FSL-1.1-ALv2](LICENSE). Before we can merge your first pull request, you
+need to agree to the [Contributor License Agreement](CLA.md). You keep the copyright in your work. You give
+Demarly LLC the right to use and relicense it, including in commercial products.
+
+To agree, post this comment on your pull request:
+
+> I have read the Demarly CLA (version 1.0) and I agree to it.
+
+You only need to do this once. If you are contributing for a company, open an issue first. Automated
+dependency updates are exempt.
 
 Please read [AGENTS.md](AGENTS.md) first. It holds the conventions for humans and AI coding agents alike:
 stack, tenant isolation, untrusted text, migrations and UI rules.

@@ -328,7 +328,12 @@ issue.
 
 ## Licence
 
-See [LICENSE](LICENSE).
+Demarly is fair source, under the [Functional Source License 1.1, ALv2 Future License](LICENSE)
+(FSL-1.1-ALv2). You may use, modify and share it for any purpose except a competing commercial product
+or service. Each version also becomes available under Apache 2.0 two years after its release.
+
+Code adapted from other projects keeps
+its own licence; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 

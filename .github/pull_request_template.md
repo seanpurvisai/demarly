@@ -17,3 +17,4 @@
 - [ ] No secrets, real hostnames, account IDs or personal data in code, tests, docs or screenshots
 - [ ] New settings are documented in `.env.example`; new migrations are new files (existing ones untouched)
 - [ ] Docs updated where behaviour changed
+- [ ] First contribution: I posted the agreement comment from [CLA.md](../blob/main/CLA.md)
