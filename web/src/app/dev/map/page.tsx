@@ -44,10 +44,10 @@ export default function ExampleMap() {
   const manager = agents.find((a) => a.id === selected?.reports_to);
   return (
     <main className="mx-auto max-w-[1560px]">
-      <div className="flex h-16 items-center gap-3 border-b border-rule px-4 md:px-8">
+      <div className="flex h-16 items-center gap-2 border-b border-rule px-4 sm:gap-3 md:px-8">
         <div className="mr-auto inline-flex shrink-0 items-center gap-2 font-brand text-xl">
           <BrandMark size={26} /> <span className="hidden sm:inline">{PRODUCT_NAME}</span>
-          <span className="ml-1 rounded-full bg-selected px-2.5 py-1 font-sans text-caption font-medium text-muted-foreground">Sample team</span>
+          <span className="ml-1 rounded-full bg-selected px-2.5 py-1 font-sans text-caption font-medium text-muted-foreground max-[360px]:hidden">Sample team</span>
         </div>
         <div className="hidden w-36 sm:block"><ThemeSwitch /></div>
         <div className="sm:hidden"><ThemeSwitch compact side="bottom" /></div>

@@ -194,7 +194,8 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
 
-  const narrow = useMedia("(max-width: 599px)");
+  // Portrait tablets can use their height for two columns instead of shrinking four across.
+  const narrow = useMedia("(max-width: 600px), (max-width: 1024px) and (max-aspect-ratio: 9/10)");
   const layout = useMemo(() => autoLayout(agents, narrow ? 2 : 4), [agents, narrow]);
   const reports = useMemo(() => {
     const counts = new Map<string, number>();

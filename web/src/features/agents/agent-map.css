@@ -119,8 +119,8 @@
 .map-agent-card[data-active] { --rim: var(--accent); }
 /* Keep the agent name and its status legible as the reporting tree gets larger. */
 .map-agent-card[data-detail] .map-agent-task { display: none; }
-.map-agent-card[data-detail] .map-agent-name { font-size: 19px; line-height: 24px; }
-.map-agent-card[data-detail] .map-agent-footer > span { font-size: 15px; }
+.map-agent-card[data-detail] .map-agent-name { font-size: 21px; line-height: 25px; }
+.map-agent-card[data-detail] .map-agent-footer > span { font-size: 18px; line-height: 20px; }
 .map-agent-card[data-detail="overview"] { justify-content: center; padding: 8px; }
 .map-agent-card[data-detail="overview"] .map-agent-name { font-size: 24px; line-height: 30px; }
 .map-agent-card[data-detail="overview"] .map-agent-footer { padding-left: 56px; }
@@ -160,7 +160,8 @@
 @media (max-width: 600px) {
   .map-legend { flex-direction: column; align-items: flex-start; gap: 3px; }
   .map-toolbar { inset: 10px 10px auto 12px; }
-  .map-canvas { height: max(400px, calc(100dvh - 245px)); }
+  /* Keep the short-screen map tall enough for tappable cards. The page can scroll. */
+  .map-canvas { height: max(558px, calc(100dvh - 245px)); }
   .map-legend i { width: 14px; }
 }
 @media (pointer: coarse) {
