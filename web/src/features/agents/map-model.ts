@@ -24,6 +24,51 @@ export function nodeSize(agent: Pick<Agent, "is_orchestrator">): Size {
   return agent.is_orchestrator ? { width: 250, height: 108 } : { width: NODE_W, height: NODE_H };
 }
 
+const LEAD = { width: 270, height: NODE_H };
+const SPECIALIST = { width: LEAD.width - 22, height: NODE_H };
+
+/**
+ * A shallow team with named departments reads left to right, with specialists stacked
+ * under their own lead. IDs, never display names or provider types, identify the groups.
+ * Fall back to the general tree if the team has changed shape.
+ */
+export function departmentLayout(agents: Agent[], departments: ReadonlyMap<string, string>, folded = false) {
+  const root = agents.find((a) => a.is_orchestrator);
+  if (!root || !departments.size) return null;
+  const pitch = LEAD.width + COLUMN_GAP;
+  const count = folded ? Math.min(2, departments.size) : departments.size;
+  const positions: Record<string, Point> = {};
+  const sizes = new Map<string, Size>();
+  const edges: LayoutEdge[] = [];
+  const place = (agent: Agent, x: number, y: number, size: Size, drop: number) => {
+    positions[agent.id] = { x, y };
+    sizes.set(agent.id, size);
+    if (agent.reports_to) edges.push({ id: `${agent.reports_to}->${agent.id}`, source: agent.reports_to, target: agent.id, drop });
+  };
+  const head = nodeSize(root);
+  place(root, (pitch * (count - 1) + LEAD.width - head.width) / 2, 0, head, 0);
+  const nextRow = Array<number>(count).fill(head.height + LEVEL_GAP);
+  for (const id of departments.keys()) {
+    const lead = agents.find((a) => a.id === id);
+    if (!lead || lead.reports_to !== root.id) return null;
+    // On phones put the next department under the shorter column. The trunk
+    // between columns remains open all the way down to the last lead.
+    const top = Math.min(...nextRow);
+    const column = nextRow.indexOf(top);
+    const x = column * pitch;
+    place(lead, x, top, LEAD, 34);
+    const reports = agents.filter((a) => a.reports_to === id);
+    let y = top + LEAD.height;
+    for (const agent of reports) {
+      y += 26;
+      place(agent, x + LEAD.width - SPECIALIST.width, y, SPECIALIST, 13);
+      y += SPECIALIST.height;
+    }
+    nextRow[column] = y + 52;
+  }
+  return sizes.size === agents.length ? { positions, edges, sizes } : null;
+}
+
 /** Split `n` siblings into rows. Every row but the last holds an even count so the trunk passes between cards. */
 export function rowSizes(n: number, columns: 2 | 4 = MAX_ROW): number[] {
   const rows: number[] = [];

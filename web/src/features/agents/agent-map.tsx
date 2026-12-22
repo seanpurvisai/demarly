@@ -21,13 +21,13 @@ import { useAgents } from "./hooks";
 import { agentsApi } from "./api";
 import { actionMessage } from "./error-notice";
 import { mapCard } from "./map-card";
-import { autoLayout, currentWork, edgeDrop, nodeSize, placeNodes, type Point } from "./map-model";
+import { autoLayout, currentWork, departmentLayout, edgeDrop, nodeSize, placeNodes, type Point } from "./map-model";
 import type { Agent } from "./types";
 
-type AgentNode = Node<{ agent: Agent; handoff?: string; reports: number; onOpen: (id: string) => void }, "agent">;
+type AgentNode = Node<{ agent: Agent; department?: string; specialist: boolean; inlet: number; outlet: number; handoff?: string; reports: number; onOpen: (id: string) => void }, "agent">;
 type ReportingEdge = Edge<{ active: boolean; drop: number }, "reporting">;
 
-function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: NodeProps<AgentNode>) {
+function AgentCard({ width, height, data: { agent, department, specialist, inlet, outlet, handoff, reports, onOpen }, selected }: NodeProps<AgentNode>) {
   const { getViewport, setViewport } = useReactFlow();
   // Subscribe to two thresholds, not a render for every frame of a zoom gesture.
   const detail = useViewportStore(({ transform: [, , zoom] }) => zoom < 0.52 ? "overview" : zoom < 0.75 ? "compact" : undefined);
@@ -49,14 +49,15 @@ function AgentCard({ data: { agent, handoff, reports, onOpen }, selected }: Node
   const card = mapCard(agent, reports, handoff);
   return (
     <>
-      {agent.reports_to && <Handle type="target" position={Position.Top} isConnectable={false} />}
+      {agent.reports_to && <Handle type="target" position={Position.Top} style={{ left: inlet }} isConnectable={false} />}
       <button type="button" className="map-agent-card" data-root={agent.is_orchestrator || undefined} data-active={handoff !== undefined || undefined}
-        data-detail={detail} onFocus={(event) => reveal(event.currentTarget)}
-        style={card.style} onClick={() => onOpen(agent.id)} aria-pressed={selected} aria-haspopup="dialog"
-        aria-label={card.label}>
+        data-specialist={specialist || undefined} data-lead={!!department || undefined} data-detail={detail} onFocus={(event) => reveal(event.currentTarget)}
+        style={{ ...card.style, width, height }} onClick={() => onOpen(agent.id)} aria-pressed={selected} aria-haspopup="dialog"
+        aria-label={department ? `${department}. ${card.label} ${reports} subagents.` : card.label}>
+        {department && <span className="map-department">{department} <span>{reports} {reports === 1 ? "subagent" : "subagents"}</span></span>}
         {card.body}
       </button>
-      {reports > 0 && <Handle type="source" position={Position.Bottom} isConnectable={false} />}
+      {reports > 0 && <Handle type="source" position={Position.Bottom} style={{ left: outlet }} isConnectable={false} />}
     </>
   );
 }
@@ -127,7 +128,8 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
     const padding = width < 600 ? 12 : 24;
     const fit = Math.min((width - padding * 2) / (maxX - minX), (height - vertical * 2) / (maxY - minY));
     // On phones the overview keeps short names and logos, with details one tap away.
-    const minimum = width < 600 ? 0.3 : 0.5;
+    const departmentView = list.some((n) => n.data.department);
+    const minimum = departmentView ? Math.min(0.52, (width - 10) / (maxX - minX)) : width < 600 ? 0.3 : 0.5;
     const zoom = Math.max(overview ? MIN_ZOOM : minimum, Math.min(1.12, fit));
     const root = list.find((n) => n.id === rootId);
     // Horizontally: centre the whole map when it fits, otherwise the orchestrator.
@@ -171,7 +173,8 @@ export function AgentMap(props: MapProps) {
 }
 
 /** Shared renderer. A sample without a persistence callback only changes local state. */
-export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProps & {
+export function AgentDiagram({ agents, selectedId, onOpen, work, save, departments }: MapProps & {
+  departments?: ReadonlyMap<string, string>;
   work: ReadonlyMap<string, { title: string }>;
   save?: (positions: Record<string, Point> | null) => Promise<void>;
 }) {
@@ -197,18 +200,22 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
 
   // Portrait tablets can use their height for two columns instead of shrinking four across.
   const narrow = useMedia("(max-width: 600px), (max-width: 1024px) and (max-aspect-ratio: 9/10)");
-  const layout = useMemo(() => autoLayout(agents, narrow ? 2 : 4), [agents, narrow]);
+  const folded = useMedia("(max-width: 799px)");
+  const columns = useMemo(() => departments ? departmentLayout(agents, departments, folded) : null, [agents, departments, folded]);
+  const layout = useMemo(() => columns ?? autoLayout(agents, narrow ? 2 : 4), [agents, narrow, columns]);
   const reports = useMemo(() => {
     const counts = new Map<string, number>();
     for (const edge of layout.edges) counts.set(edge.source, (counts.get(edge.source) ?? 0) + 1);
     return counts;
   }, [layout]);
 
-  const placed = useMemo(() => {
-    const saved: Record<string, Point | null> = {};
-    for (const agent of agents) saved[agent.id] = dragged[agent.id] ?? agent.position;
+  // Dragging one card must never relocate its neighbours. Place new arrivals only
+  // when the roster or the saved positions change, then overlay the live drag.
+  const base = useMemo(() => {
+    const saved = Object.fromEntries(agents.map((agent) => [agent.id, agent.position]));
     return placeNodes(agents, layout, saved);
-  }, [agents, dragged, layout]);
+  }, [agents, layout]);
+  const placed = useMemo(() => ({ ...base, ...dragged }), [base, dragged]);
   // Tidy is offered whenever a card sits somewhere other than its automatic spot.
   const customised = agents.some((a) => {
     const p = placed[a.id];
@@ -257,17 +264,21 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
   const rootId = agents.find((a) => a.is_orchestrator)?.id ?? null;
   const nodes = useMemo<AgentNode[]>(
     () => agents.map((agent) => {
-      const size = nodeSize(agent);
+      const size = columns?.sizes.get(agent.id) ?? nodeSize(agent);
+      const department = columns ? departments?.get(agent.id) : undefined;
+      const specialist = !!columns && !department && !agent.is_orchestrator;
+      const inlet = specialist ? 30 : size.width / 2;
+      const outlet = department ? 6 : size.width / 2;
       // Ports have fixed geometry, including before the browser measures a newly mounted card.
       const handles: AgentNode["handles"] = [
-        { type: "target", position: Position.Top, x: size.width / 2 - 4, y: -4, width: 8, height: 8 },
-        { type: "source", position: Position.Bottom, x: size.width / 2 - 4, y: size.height - 4, width: 8, height: 8 },
+        { type: "target", position: Position.Top, x: inlet - 4, y: -4, width: 8, height: 8 },
+        { type: "source", position: Position.Bottom, x: outlet - 4, y: size.height - 4, width: 8, height: 8 },
       ];
       return {
         id: agent.id,
         type: "agent",
         position: placed[agent.id],
-        data: { agent, handoff: work.get(agent.id)?.title, reports: reports.get(agent.id) ?? 0, onOpen },
+        data: { agent, department, specialist, inlet, outlet, handoff: work.get(agent.id)?.title, reports: reports.get(agent.id) ?? 0, onOpen },
         ...size,
         handles,
         measured: size,
@@ -275,7 +286,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
         focusable: false,
       };
     }),
-    [agents, placed, selectedId, onOpen, work, reports],
+    [agents, placed, selectedId, onOpen, work, reports, columns, departments],
   );
 
   const edges = useMemo<ReportingEdge[]>(() => {
@@ -311,7 +322,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
   );
 
   const diagram = (
-    <section className="map-frame" aria-label="Agent reporting lines" data-expanded={expanded || undefined}>
+    <section className="map-frame" aria-label="Agent reporting lines" data-expanded={expanded || undefined} data-columns={!!columns || undefined}>
       <div className="map-toolbar">
         <div className="map-legend" aria-label="Line legend">
           <span><i />Reports to</span>
@@ -335,7 +346,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
       </div>
       <div className="map-canvas">
         <ReactFlow<AgentNode, ReportingEdge>
-          key={agents.length + (narrow ? "-narrow" : "")}
+          key={agents.length + ((columns ? folded : narrow) ? "-narrow" : "")}
           className="agent-map-flow"
           nodes={nodes}
           edges={edges}
