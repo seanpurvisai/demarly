@@ -1,7 +1,7 @@
 "use client";
 // Drop zone plus the live per-file queue: progress while sending, the outcome after, retry and dismiss.
 import { Check, ClipboardPaste, X } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 
 import { Button } from "@/components/ui/button";
 import { DropZone } from "@/components/ui/drop-zone";
@@ -11,11 +11,13 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { pageHref } from "./api";
+import { SAMPLE_FILES } from "./client";
 import { useSources } from "./hooks";
 import { useRetrySource } from "./source-list";
 import { useUploads, type UploadItem } from "./uploads";
 
 export function UploadPanel({ onPasteText }: { onPasteText?: () => void }) {
+  const sample = useSample();
   const { items, add, clearFinished } = useUploads();
   const { data: sources } = useSources();
   const finished = new Set(
@@ -32,7 +34,8 @@ export function UploadPanel({ onPasteText }: { onPasteText?: () => void }) {
           className="kb-drop"
           onFiles={add}
           title="Drop or choose files"
-          hint="PDF, Word, Markdown, text and CSV"
+          accept={sample ? SAMPLE_FILES : undefined}
+          hint={sample ? "Local Markdown, text or CSV · 256 KB" : "PDF, Word, Markdown, text and CSV"}
         />
         {onPasteText && (
           <Button variant="ghost" size="icon-sm" aria-label="Paste text" title="Paste text" onClick={onPasteText}>

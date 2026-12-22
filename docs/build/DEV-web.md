@@ -17,6 +17,27 @@ NEXT_DIST_DIR=.next-<you> npm run build
 - API base: `NEXT_PUBLIC_API_URL` (default `http://localhost:8100/api`). The shell works without the API and shows a quiet banner.
 - Delete your `.next-<you>` folder when you finish.
 
+## Interactive demo
+
+Open `/dev/map` from the sign-in screen without credentials or a running API. The default Studio
+team uses department columns. `/dev/map?team=product` shows the smaller general reporting tree.
+The toolbar on both the map and Desk calls `useFullscreen`. If the browser declines full screen,
+the in-window view still fills the viewport. Escape dismisses a nested popup first.
+
+The demo layout scopes an in-memory workspace and SWR cache to its own navigation. Use
+`@/lib/workspace` links and router helpers for Desk and Knowledge links in shared views. Read from
+the scoped client hooks and keep live streams disabled in the sample. Never put real workspace data,
+account names, callback URLs or remote marks in the fixtures. The signed-in app uses its normal
+clients and authentication. Check both paths when editing shared components.
+
+- `/dev/desk?thread=studio` shows prepared replies with links to notes. Replay reveals those replies
+  again. Messages typed in the demo stay in the tab and do not start a handoff.
+- `/dev/connectors` uses local app marks, a separate cache and simulated access and approval controls.
+  It cannot connect an account, grant access or approve an action.
+- `/dev/knowledge` opens a linked graph. Try the file explorer, page tabs, section colours, outline
+  and backlinks. Sample notes can be edited. File imports accept text, Markdown and CSV up to 256 KB.
+  Reloading the demo recreates the sample data.
+
 ## Where your code goes
 
 | What | Where |
@@ -144,7 +165,7 @@ useEffect(() => { if (!c["--accent"]) return; draw(ctx, c); }, [c]);   // redraw
   Saved positions win. A new unsaved card takes its automatic spot where free and otherwise seeks
   space beneath its manager. Drag saves are batched. Tidy clears stored positions and refits the tree.
 - `AgentDiagram` renders the same map with or without a persistence callback. `/dev/map` supplies
-  a fictional roster, no workspace shell and no save callback. Reloading resets its local changes.
+  a fictional roster inside the demo shell with no save callback. Reloading resets local changes.
   `/agents` supplies live data, active handoffs and a serialized save queue. Full screen has its own
   focus boundary, and Escape returns to the control that opened it.
 - Use `AgentLogo` at agent references. The product palette is centralized in `globals.css` and the

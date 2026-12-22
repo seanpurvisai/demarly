@@ -2,7 +2,7 @@
 //
 //   <CitationTag id="SRC-07-P03" />                          copyable
 //   <CitationTag id={hit.citation_id} pageId={hit.page_id} />  links to the record in its page
-import Link from "next/link";
+import Link from "@/lib/workspace";
 
 import { CopyButton } from "@/components/ui/copy-button";
 import { IdTag } from "@/components/ui/id-tag";

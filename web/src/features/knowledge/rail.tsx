@@ -1,8 +1,7 @@
 "use client";
 // The knowledge explorer: add sources, search records, the page tree and the other knowledge views.
 import { FilePlus2, Search, X, type LucideIcon } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link, { usePathname } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";

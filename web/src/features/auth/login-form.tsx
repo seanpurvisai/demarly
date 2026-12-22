@@ -74,7 +74,7 @@ export function LoginForm({ destination }: { destination: string }) {
             <AgentLogo product="grok_bot" size={32} />
             <AgentLogo product="muse" size={32} />
           </span>
-          <span className="group-hover:underline">Explore a sample team</span>
+          <span className="group-hover:underline">Explore the interactive demo</span>
           <ArrowUpRight className="ml-auto shrink-0 text-muted-foreground" size={16} aria-hidden="true" />
         </Link>
       </section>

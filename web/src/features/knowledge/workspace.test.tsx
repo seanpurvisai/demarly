@@ -136,6 +136,19 @@ describe("workspace", () => {
     expect(nav.push).toHaveBeenCalledWith("/knowledge/customers");
   });
 
+  it.each([false, true])("reveals the upload queue after a window drop (narrow = %s)", (narrow) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: narrow, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    render(app(<p>Graph</p>));
+    const toggle = screen.getByRole("button", { name: "File explorer" });
+    if (!narrow) fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.drop(window, { dataTransfer: { types: ["Files"], files: [] } });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.drop(window, { dataTransfer: { types: ["Files"], files: [new File(["Test"], "Brief.txt")] } });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Brief.txt")).toBeTruthy();
+  });
+
   it("opens the explorer as a drawer on narrow screens, and returns focus on Escape", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     render(app(<p>Graph</p>));

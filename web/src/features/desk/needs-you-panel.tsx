@@ -2,7 +2,7 @@
 // "Needs you": what is waiting on the user, in the server's order. Each item can be dealt with in
 // place or opened in its thread.
 import { Check, TriangleAlert, X } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -103,6 +103,7 @@ function Item({ item }: { item: NeedsYouItem }) {
 }
 
 export function NeedsYouPanel({ data, error, isLoading, onRetry }: { data: NeedsYou | undefined; error?: ApiError; isLoading: boolean; onRetry: () => void }) {
+  const sample = useSample();
   const [all, setAll] = useState(false);
   return (
     <section aria-label="Needs you" className="flex h-full min-h-0 flex-col">
@@ -125,8 +126,19 @@ export function NeedsYouPanel({ data, error, isLoading, onRetry }: { data: Needs
             <span className="flex size-9 items-center justify-center rounded-full bg-success-soft text-success">
               <Check className="size-4.5" aria-hidden="true" />
             </span>
-            <p className="text-small font-medium">All clear</p>
-            <p className="text-caption text-muted-foreground">Approvals, questions from agents and failed handoffs show up here.</p>
+            {sample ? (
+              <>
+                <p className="text-small font-medium">No open questions in chat</p>
+                <Link href="/connectors?tab=approvals" className="text-small text-accent underline underline-offset-4">
+                  View approvals in Connections
+                </Link>
+              </>
+            ) : (
+              <>
+                <p className="text-small font-medium">All clear</p>
+                <p className="text-caption text-muted-foreground">Approvals, questions from agents and failed handoffs show up here.</p>
+              </>
+            )}
           </div>
         ) : (
           <>

@@ -1,7 +1,7 @@
 "use client";
 // Source details for a page that came from a dropped file or pasted text.
 import { Download } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSample } from "@/lib/workspace";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { DeleteSourceDialog, useRetrySource } from "./source-list";
 
 export function SourceTab({ sourceId }: { sourceId: string | null }) {
   const router = useRouter();
+  const sample = useSample();
   const { data: source, error, mutate } = useSource(sourceId);
   const { retry, pending } = useRetrySource();
   const [confirming, setConfirming] = useState(false);
@@ -62,10 +63,10 @@ export function SourceTab({ sourceId }: { sourceId: string | null }) {
         ))}
       </dl>
       <div className="flex flex-wrap items-center gap-2">
-        <Button render={<a href={sourceDownloadUrl(source.id)} download />} nativeButton={false}>
+        {!sample && <Button render={<a href={sourceDownloadUrl(source.id)} download />} nativeButton={false}>
           <Download aria-hidden="true" />
           Download original
-        </Button>
+        </Button>}
         <Button variant="danger-ghost" onClick={() => setConfirming(true)}>
           Delete source…
         </Button>

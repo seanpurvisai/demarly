@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";

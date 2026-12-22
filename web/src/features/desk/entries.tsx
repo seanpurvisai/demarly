@@ -1,7 +1,7 @@
 "use client";
 // Every message kind as its own entry: the orchestrator with the Demarly mark, agents with their logos.
 import { FileText } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 
 import { Button } from "@/components/ui/button";
 import { IdTag } from "@/components/ui/id-tag";

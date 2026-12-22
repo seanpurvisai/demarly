@@ -1,7 +1,7 @@
 "use client";
 // Renders page markdown: GitHub-flavoured, sanitised, with [[wiki links]] turned into links.
 // Page text is untrusted (agents write it), so images are shown as links, never loaded.
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";

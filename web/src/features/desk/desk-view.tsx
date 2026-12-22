@@ -3,7 +3,7 @@
 // on request, from here or from the shell's top bar. Narrow screens show them as sheets.
 import "./desk.css";
 import { Maximize, Minimize, PanelLeft, PanelRight } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 
 import { useNeedsYouCount } from "@/components/shell/needs-you";
@@ -16,9 +16,8 @@ import { errorText } from "@/features/handoffs/load-error";
 import { SURFACES } from "@/lib/brand";
 import { useFullscreen } from "@/lib/use-fullscreen";
 
-import { deskApi } from "./api";
 import { Composer } from "./composer";
-import { refreshDesk, useDeskEvents, useIsMedium, useIsWide, useNeedsYouList, useThreads } from "./hooks";
+import { useDeskClient, useDeskEvents, useIsMedium, useIsWide, useNeedsYouList, useThreads } from "./hooks";
 import { NeedsYouPanel } from "./needs-you-panel";
 import { NEEDS_YOU_HREF, needsYouHref, threadHref } from "./routes";
 import { EmptyDesk, ThreadPane } from "./thread-view";
@@ -37,6 +36,7 @@ export function NeedsYouSync() {
 }
 
 function NewThreadPane({ actions }: { actions?: React.ReactNode }) {
+  const { deskApi, refreshDesk } = useDeskClient();
   const router = useRouter();
   const agents = useAgents();
   return (

@@ -1,7 +1,8 @@
 "use client";
 // SWR hooks and live updates for the Desk.
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { mutate as globalMutate } from "swr";
+import { mutate as globalMutate, useSWRConfig } from "swr";
+import { useSample } from "@/lib/workspace";
 
 import { refreshHandoffs, useTenantEvents } from "@/features/handoffs/hooks";
 import type { Handoff } from "@/features/handoffs/types";
@@ -9,7 +10,7 @@ import { useEventStream, type StreamEvent } from "@/lib/sse";
 import { useApi } from "@/lib/swr";
 import { useMedia } from "@/lib/use-media";
 
-import { deskApi, deskPaths } from "./api";
+import { deskApi as liveDesk, deskPaths } from "./api";
 import { emptyTranscript, lastSeq, optimisticEntry, transcriptReducer } from "./messages";
 import type { Message, NeedsYou, OrchestratorSettings, ReviewRequest, Thread } from "./types";
 
@@ -36,6 +37,17 @@ export function refreshDesk() {
   ]);
 }
 
+/** Writes in a sample thread refresh only that preview's private cache. */
+export function useDeskClient() {
+  const sample = useSample();
+  const { mutate } = useSWRConfig();
+  const refreshSample = useCallback(
+    () => mutate((key) => typeof key === "string" && key.startsWith("/desk/threads")),
+    [mutate],
+  );
+  return { deskApi: sample?.desk ?? liveDesk, refreshDesk: sample ? refreshSample : refreshDesk };
+}
+
 /** One tenant-stream subscription for the whole Desk: refresh lists when handoffs, approvals or threads change. */
 export function useDeskEvents() {
   return useTenantEvents(() => void refreshDesk(), { events: ["handoff", "approval", "thread", "thread.activity"] });
@@ -54,6 +66,8 @@ export const useIsMedium = () => useMedia(MEDIUM);
  * the stored message when the API answers.
  */
 export function useLiveThread(threadId: string, initial: Message[]) {
+  const sample = useSample();
+  const { deskApi, refreshDesk } = useDeskClient();
   const [state, dispatch] = useReducer(transcriptReducer, initial, (messages) =>
     transcriptReducer(emptyTranscript, { type: "load", messages }),
   );
@@ -69,11 +83,11 @@ export function useLiveThread(threadId: string, initial: Message[]) {
       .messages(threadId, 0)
       .then((messages) => dispatch({ type: "load", messages }))
       .catch(() => undefined);
-  }, [threadId]);
+  }, [threadId, deskApi]);
 
   type Frame = { message?: Message; handoff?: Handoff; message_id?: string; data?: Record<string, unknown> };
   const { status } = useEventStream<Frame>(
-    deskPaths.events(threadId),
+    sample ? null : deskPaths.events(threadId),
     (e: StreamEvent<Frame>) => {
       if (e.type === "message" && e.data?.message) dispatch({ type: "message", message: e.data.message });
       else if (e.type === "handoff" && e.data?.handoff) dispatch({ type: "handoff", handoff: e.data.handoff });
@@ -99,11 +113,12 @@ export function useLiveThread(threadId: string, initial: Message[]) {
       try {
         const message = await deskApi.post(threadId, text);
         dispatch({ type: "confirm", localId: id, message });
+        if (sample) void refreshDesk();
       } catch (err) {
         dispatch({ type: "fail", localId: id, error: err instanceof Error ? err.message : "The message did not go through." });
       }
     },
-    [threadId],
+    [threadId, deskApi, sample, refreshDesk],
   );
 
   const send = useCallback(
@@ -120,7 +135,7 @@ export function useLiveThread(threadId: string, initial: Message[]) {
     dispatch({ type: "message", message });
     // A review commits both the request and its ticket. Catch up if the live stream is down.
     if (status !== "open") reread();
-  }, [threadId, status, reread]);
+  }, [threadId, status, reread, deskApi]);
 
   const retry = useCallback(
     (id: string) => {

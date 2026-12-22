@@ -1,7 +1,7 @@
 "use client";
 // The append-only log of everything that changed in knowledge, and the zip export.
 import { Download } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -11,7 +11,8 @@ import { SkeletonRows } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, formatRelative } from "@/lib/format";
 
-import { exportAllUrl, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useExportUrl } from "./client";
 import { ErrorNotice } from "./error-notice";
 import { useLog } from "./hooks";
 
@@ -22,6 +23,7 @@ function actionWord(action: string): string {
 }
 
 export function ChangeLog() {
+  const exportAllUrl = useExportUrl();
   const { data, error, mutate } = useLog(100);
   return (
     <Page width="default">

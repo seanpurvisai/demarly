@@ -12,7 +12,8 @@ import { isApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { KB_PATHS, knowledgeApi } from "./api";
+import { KB_PATHS } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge, useTree } from "./hooks";
 import { Markdown } from "./markdown";
 import { currentHashFrom } from "./page-actions";
@@ -20,6 +21,7 @@ import type { Page } from "./types";
 import { useWorkspace } from "./workspace-state";
 
 export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (dirty: boolean) => void }) {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const { mutate } = useSWRConfig();
   const refresh = useRefreshKnowledge();

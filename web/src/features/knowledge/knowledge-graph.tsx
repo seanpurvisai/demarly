@@ -1,10 +1,10 @@
 "use client";
 
 import { ArrowUpRight, Circle, Diamond, FileText, Focus, Minus, Plus, Square, X } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Working } from "@/components/ui/working";
 import { formatCount } from "@/lib/format";
 import { pageHref } from "./api";
@@ -79,7 +79,7 @@ function NodeDetail({
   }, [data, node.id]);
   const excerpt = page.data?.body_md
     .split(/\r?\n/)
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/^(?:>|[-*+]|\d+\.)\s+/, ""))
     .filter((s) => s && !/^#{1,6}\s/.test(s))
     .join(" ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -113,9 +113,9 @@ function NodeDetail({
       ) : (
         <p className="kb-excerpt">{excerpt || "This page has no body text yet."}</p>
       )}
-      <Button size="sm" render={<Link href={pageHref(node.id)} />} nativeButton={false}>
-        Open page <ArrowUpRight />
-      </Button>
+      <Link className={buttonVariants({ size: "sm" })} href={pageHref(node.id)}>
+        Open page <ArrowUpRight aria-hidden="true" />
+      </Link>
       <h4>
         Connections <span>{neighbors.length}</span>
       </h4>

@@ -1,9 +1,8 @@
 "use client";
 // /knowledge/[pageId]: header with actions, then the tabs Page / Records / Source / Edit.
 import { Ellipsis, PanelRight } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import Link, { usePathname, useRouter, useSample, useSearchParams } from "@/lib/workspace";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,13 +18,15 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { IdTag } from "@/components/ui/id-tag";
 import { Page as PageFrame } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { isApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
 
-import { knowledgeApi, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useKnowledgeApi } from "./client";
 import { EditTab } from "./edit-tab";
 import { ErrorNotice } from "./error-notice";
 import { usePage, useRefreshKnowledge, useSource, useTree } from "./hooks";
@@ -50,6 +51,7 @@ function authorLine(page: Page): string {
 }
 
 export function PageView({ pageId }: { pageId: string }) {
+  const sample = useSample();
   const { data: page, error, isLoading, mutate } = usePage(pageId);
 
   if (error && !page) {
@@ -60,7 +62,9 @@ export function PageView({ pageId }: { pageId: string }) {
             size="inline"
             className="px-0"
             title="This page is not here"
-            description="It may have been deleted, or the link is wrong. Pick a page from the list."
+            description={sample
+              ? "Reloading the demo resets pages you create. Choose a page from the explorer."
+              : "It may have been deleted, or the link is wrong. Pick a page from the list."}
             action={
               <Button render={<Link href="/knowledge" />} nativeButton={false}>
                 Back to knowledge
@@ -90,6 +94,7 @@ export function PageView({ pageId }: { pageId: string }) {
 }
 
 function PageDetail({ page }: { page: Page }) {
+  const knowledgeApi = useKnowledgeApi();
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -99,7 +104,23 @@ function PageDetail({ page }: { page: Page }) {
   const { data: source } = useSource(page.source_id);
   const { storeDraft } = useWorkspace();
 
+  // The shell and file explorer can both collapse. Size this by the available
+  // reading pane so the connections button never toggles content below the fold.
+  const reader = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
   const [showPanel, setShowPanel] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    if (!reader.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const small = entry.contentRect.width <= 760;
+      setNarrow(small);
+      if (!small) setDrawer(false);
+    });
+    observer.observe(reader.current);
+    return () => observer.disconnect();
+  }, []);
   const [renaming, setRenaming] = useState(false);
   const [moving, setMoving] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -142,7 +163,7 @@ function PageDetail({ page }: { page: Page }) {
   );
 
   return (
-    <div className="kb-note" style={{ "--section": ink } as React.CSSProperties}>
+    <div ref={reader} className="kb-note" style={{ "--section": ink } as React.CSSProperties}>
       <PageFrame className="kb-reader">
         <PageHeader
           titleFace="sans"
@@ -156,9 +177,15 @@ function PageDetail({ page }: { page: Page }) {
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Toggle note connections"
-                aria-expanded={showPanel}
+                aria-expanded={narrow ? drawer : showPanel}
+                aria-haspopup={narrow ? "dialog" : undefined}
                 title="Toggle note connections"
-                onClick={() => setShowPanel(!showPanel)}
+                onClick={(event) => {
+                  if (narrow) {
+                    returnFocus.current = event.currentTarget;
+                    setDrawer(true);
+                  } else setShowPanel(!showPanel);
+                }}
               >
                 <PanelRight aria-hidden="true" />
               </Button>
@@ -253,7 +280,16 @@ function PageDetail({ page }: { page: Page }) {
           }}
         />
       </PageFrame>
-      {showPanel && <NotePanel page={page} pages={pages} reading={tab === "page"} />}
+      {narrow ? (
+        <Sheet open={drawer} onOpenChange={setDrawer}>
+          <SheetContent className="kb-connections-sheet w-[min(22rem,94vw)]" finalFocus={returnFocus}
+            style={{ "--section": ink } as React.CSSProperties}>
+            <SheetHeader><SheetTitle>Note connections</SheetTitle></SheetHeader>
+            <NotePanel page={page} pages={pages} reading={tab === "page"} reader={reader}
+              onJump={(heading) => { returnFocus.current = heading; setDrawer(false); }} />
+          </SheetContent>
+        </Sheet>
+      ) : showPanel && <NotePanel page={page} pages={pages} reading={tab === "page"} />}
     </div>
   );
 }

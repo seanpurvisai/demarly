@@ -2,7 +2,7 @@
 // The composer: Enter sends, Shift+Enter adds a line, `@` opens the agent picker, files dropped or
 // attached go to Knowledge and are noted in the text.
 import { ArrowUp, Paperclip } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { Working } from "@/components/ui/working";
 import { AgentLogo, agentToneStyle } from "@/features/agents/agent-logo";
 import type { Agent } from "@/features/agents/types";
-import { uploadSourceFile } from "@/features/knowledge/api";
+import { SAMPLE_FILES, useSourceUpload } from "@/features/knowledge/client";
 import type { Handoff } from "@/features/handoffs/types";
 import { formatBytes } from "@/lib/format";
 import { ORCHESTRATOR_NAME } from "@/lib/brand";
@@ -52,6 +52,8 @@ export function Composer({
   autoFocus?: boolean;
   suggestAgents?: boolean;
 }) {
+  const sample = useSample();
+  const uploadSourceFile = useSourceUpload();
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -134,6 +136,7 @@ export function Composer({
   };
 
   const hint = (() => {
+    if (sample) return "Demo messages stay in this tab. No agents will be contacted.";
     if (broadcast) return "Sends a separate handoff to every connected, unpaused agent.";
     if (target && /\s@\S/.test(text)) return "Sends a separate handoff to each agent you mention.";
     if (target) return `Starts a new handoff to ${target.name}.`;
@@ -270,7 +273,7 @@ export function Composer({
             aria-autocomplete="list"
             aria-controls={picking ? listId : undefined}
             aria-activedescendant={picking ? `${listId}-${index}` : undefined}
-            placeholder={`Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
+            placeholder={sample ? "Add a demo message, or @ an agent" : `Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -331,6 +334,7 @@ export function Composer({
             <input
               ref={file}
               type="file"
+              accept={sample ? SAMPLE_FILES : undefined}
               multiple
               className="sr-only"
               tabIndex={-1}
@@ -340,7 +344,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            <Tooltip content="Attach files to Knowledge">
+            <Tooltip content={sample ? "Add Markdown, text or CSV to this demo" : "Attach files to Knowledge"}>
               <Button variant="ghost" size="icon-sm" aria-label="Attach files to Knowledge" onClick={() => file.current?.click()}>
                 <Paperclip aria-hidden="true" />
               </Button>
@@ -362,7 +366,7 @@ export function Composer({
         </Notice>
       ) : null}
 
-      {!disabled && (
+      {!disabled && !sample && (
         <p className={cn("desk-composer-help mt-2 px-1 text-caption text-subtle-foreground", suggestAgents && "text-center")}>
           {ORCHESTRATOR_NAME} handles /status, /agents and /ask. Attachments go to Knowledge.
         </p>

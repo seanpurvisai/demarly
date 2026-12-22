@@ -2,7 +2,7 @@
 // The open thread: header, the transcript as a register, and the composer. Loaded once, then kept
 // current by the thread's event stream.
 import { RotateCcw, SkipForward } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,10 +13,10 @@ import { LoadError, errorText } from "@/features/handoffs/load-error";
 import { useApi } from "@/lib/swr";
 import { ORCHESTRATOR_NAME } from "@/lib/brand";
 
-import { deskApi, deskPaths } from "./api";
+import { deskPaths } from "./api";
 import { Composer, type ComposerBlock } from "./composer";
 import { EntryView } from "./entries";
-import { refreshDesk, useLiveThread } from "./hooks";
+import { useDeskClient, useLiveThread } from "./hooks";
 import { replyTarget } from "./messages";
 import { preparedConversation, replayDelay } from "./replay";
 import { ResultReview } from "./result-review";
@@ -40,6 +40,7 @@ export function EmptyDesk() {
 
 /** Loads a thread and its messages, then hands over to the live view. */
 export function ThreadPane({ threadId, actions }: { threadId: string; actions?: React.ReactNode }) {
+  const sample = useSample();
   const thread = useApi<Thread>(deskPaths.thread(threadId));
   const messages = useApi<Message[]>(deskPaths.messages(threadId), quiet);
 
@@ -47,7 +48,15 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
     return (
       <div className="flex flex-1 flex-col gap-3 p-6">
         <div className="flex justify-end">{actions}</div>
-        <LoadError error={thread.error} what="this thread" onRetry={() => void thread.mutate()} />
+        {sample && thread.error.status === 404 ? (
+          <>
+            <h1 className="text-section">This thread is no longer in the demo</h1>
+            <p className="text-small text-muted-foreground">Reloading the demo resets conversations you create.</p>
+            <Link href="/desk" className="text-small text-accent underline underline-offset-4">
+              Back to group chat
+            </Link>
+          </>
+        ) : <LoadError error={thread.error} what="this thread" onRetry={() => void thread.mutate()} />}
         <p className="text-small">
           <Link href={NEW_THREAD_HREF} className="text-accent underline underline-offset-4">
             Start a new thread
@@ -80,6 +89,7 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
 }
 
 function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Message[]; actions?: React.ReactNode }) {
+  const { deskApi, refreshDesk } = useDeskClient();
   const { state, status, send, review, retry, discard, applyHandoff } = useLiveThread(thread.id, initial);
   const agents = useAgents();
   const [source, setSource] = useState<Entry | null>(null);

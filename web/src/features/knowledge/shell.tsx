@@ -11,14 +11,14 @@ import {
   PanelLeft,
   X,
 } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import Link, { usePathname, useRouter } from "@/lib/workspace";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
-import { exportAllUrl, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useExportUrl } from "./client";
 import { useTree } from "./hooks";
 import { useKnowledgeLive } from "./live";
 import { PageDropTarget } from "./page-drop-target";
@@ -50,6 +50,7 @@ function subscribeNarrow(onChange: () => void) {
 const isNarrow = () => !!window.matchMedia?.(NARROW).matches;
 
 function Workspace({ children }: { children: ReactNode }) {
+  const exportAllUrl = useExportUrl();
   const state = useWorkspaceState();
   const { drafts, storeDraft } = state;
   const pathname = usePathname() ?? "/knowledge";
@@ -118,7 +119,7 @@ function Workspace({ children }: { children: ReactNode }) {
           if (event.key === "Escape" && event.currentTarget.contains(event.target as Node)) setDrawer(false);
         }}
       >
-        <PageDropTarget />
+        <PageDropTarget showUploads={() => narrow ? setDrawer(true) : setCollapsed(false)} />
         {drawerOpen && (
           <button
             type="button"

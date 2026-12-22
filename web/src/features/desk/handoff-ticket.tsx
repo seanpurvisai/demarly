@@ -3,7 +3,7 @@ import "./desk.css";
 // A handoff in the transcript: one bordered ticket per delegated task. The receipts (brief and
 // context sent) open under it, so the user can see why the work went where it went.
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";

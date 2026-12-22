@@ -29,14 +29,18 @@ waiting for the owner easy to identify. [DEV-web.md](DEV-web.md) covers implemen
   with a static label. Keep card faces upright, with the drag target and connector ports aligned.
 - Preserve saved positions. Wrap branches sooner on phones. At smaller scales keep the name, logo and
   status visible. Opening details, switching to List and fitting the map must work with the keyboard.
-  Check both the isolated `/dev/map` sample and a populated workspace.
+  Check the department layout and Product team on `/dev/map` and a populated signed-in workspace.
+  Full screen must keep the map interactive and return focus to the same control on exit.
 - On the Desk, keep the message and the proposed recipient together. The shortcut inserts an editable
   mention. Only Send or the send shortcut submits. The BoardUI perimeter animation appears during
-  uploads, sends or active work and becomes a static line under reduced motion.
+  uploads, sends or active work and becomes a static line under reduced motion. Keep the composer
+  mounted while switching to full screen and opening Threads or Needs you.
 - Show the full approval headline and readable values at the width of the containing panel. A narrow
   desktop rail needs the same layout care as a phone. Keep confirmation controls explicit.
 - Connectors keeps its searchable library of toolkits. Knowledge keeps its upload, search and graph
-  order. Keep page titles, controls and help in sentence case. Show status with words and glyphs.
+  order. Use the section colour consistently across the explorer, tabs, notes and graph. Keep the
+  outline and both link directions available on phones. Keep page titles, controls and help in
+  sentence case. Show status with words and glyphs.
 - Check `/dev/ui` in both themes. Text should reach 4.5:1 and essential controls and focus rings 3:1.
   Check keyboard focus after closing dialogs, reduced motion, reduced transparency and forced colors.
   Keep all critical information available without animation, transparency or color cues.

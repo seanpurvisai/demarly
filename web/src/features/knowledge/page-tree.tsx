@@ -7,8 +7,7 @@
 //   Left       close, or step out to the parent
 //   Enter      open the page
 import { ChevronRight, Folder, FolderOpen, FileInput, FileText, ListTree, type LucideIcon } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link, { useRouter } from "@/lib/workspace";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/utils";

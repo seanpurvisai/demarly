@@ -1,9 +1,8 @@
 "use client";
 
 import { ArrowDownLeft, ArrowUpRight, List, Network } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import Link, { sampleHref, useRouter, useSample } from "@/lib/workspace";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { pageHref } from "./api";
 import { sectionColors, sectionInk } from "./sections";
 import type { Page, PageSummary } from "./types";
@@ -31,8 +30,15 @@ export function outgoingLinks(body: string, pages: readonly PageSummary[]) {
 
 const noPages: PageSummary[] = [];
 
-export function NotePanel({ page, pages = noPages, reading }: { page: Page; pages?: PageSummary[]; reading: boolean }) {
+export function NotePanel({ page, pages = noPages, reading, reader, onJump }: {
+  page: Page;
+  pages?: PageSummary[];
+  reading: boolean;
+  reader?: RefObject<HTMLElement | null>;
+  onJump?: (target: HTMLElement) => void;
+}) {
   const router = useRouter();
+  const sample = useSample();
   const colors = useMemo(() => sectionColors(pages), [pages]);
   const ink = (id: string) => sectionInk(colors.get(id));
   const outgoing = useMemo(() => outgoingLinks(page.body_md, pages), [page.body_md, pages]);
@@ -48,7 +54,7 @@ export function NotePanel({ page, pages = noPages, reading }: { page: Page; page
   // Read the rendered, sanitized Markdown so fences, heading aliases, and
   // setext headings have exactly the same meaning in the outline and note.
   useEffect(() => {
-    const note = aside.current?.closest(".kb-note");
+    const note = reader?.current ?? aside.current?.closest(".kb-note");
     if (!reading || !note) return;
     const frame = requestAnimationFrame(() => {
       setHeadings(
@@ -59,7 +65,7 @@ export function NotePanel({ page, pages = noPages, reading }: { page: Page; page
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [page.body_md, reading, pages]);
+  }, [page.body_md, reading, pages, reader]);
   const links = (items: Reference[], empty: string) =>
     items.length ? (
       items.map(({ id, title }) => (
@@ -87,7 +93,7 @@ export function NotePanel({ page, pages = noPages, reading }: { page: Page; page
             {dots.map((p) => (
               <a
                 key={p.id}
-                href={pageHref(p.id)}
+                href={sample ? sampleHref(pageHref(p.id)) : pageHref(p.id)}
                 aria-label={p.title}
                 onClick={(e) => {
                   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -115,11 +121,13 @@ export function NotePanel({ page, pages = noPages, reading }: { page: Page; page
               type="button"
               style={{ paddingLeft: Math.max(0, depth - 3) * 10 }}
               onClick={(event) => {
-                const target = event.currentTarget.closest(".kb-note")?.querySelectorAll<HTMLElement>(HEADINGS)[i];
+                const note = reader?.current ?? event.currentTarget.closest(".kb-note");
+                const target = note?.querySelectorAll<HTMLElement>(HEADINGS)[i];
                 if (!target) return;
                 target.scrollIntoView({ block: "start" });
                 target.tabIndex = -1;
-                target.focus({ preventScroll: true });
+                if (onJump) onJump(target);
+                else target.focus({ preventScroll: true });
               }}
             >
               {text}

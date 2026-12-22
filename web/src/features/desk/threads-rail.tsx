@@ -1,7 +1,7 @@
 "use client";
 // The threads rail: most recent first, new thread, rename, archive and restore.
 import { Ellipsis, Plus, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,8 +17,7 @@ import { LoadError, errorText } from "@/features/handoffs/load-error";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { deskApi } from "./api";
-import { refreshDesk, useThreads } from "./hooks";
+import { useDeskClient, useThreads } from "./hooks";
 import { NEW_THREAD_HREF, threadHref } from "./routes";
 import type { Thread } from "./types";
 
@@ -27,6 +26,7 @@ function threadTitle(t: Thread): string {
 }
 
 export function ThreadsRail({ selectedId, onNavigate, onArchived }: { selectedId: string | null; onNavigate?: () => void; onArchived?: (id: string) => void }) {
+  const { deskApi, refreshDesk } = useDeskClient();
   const [showArchived, setShowArchived] = useState(false);
   const { data, error, isLoading, mutate } = useThreads(showArchived ? "all" : "false");
   const { toast } = useToast();

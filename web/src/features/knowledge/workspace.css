@@ -432,20 +432,12 @@
   stroke: var(--foreground);
   stroke-width: 2px;
 }
-@container (max-width: 760px) {
-  .kb-note {
-    display: block;
-    height: auto;
-  }
-  .kb-reader {
-    overflow: visible;
-  }
-  .kb-note-panel {
-    width: 100%;
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-  }
-  .kb-note-panel section {
-    padding: 16px 20px;
-  }
+.kb-connections-sheet .kb-note-panel {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  font-size: 14px;
 }
+.kb-connections-sheet .kb-note-panel section { padding: 16px 20px; }
+.kb-connections-sheet .kb-note-panel :is(section > a, button) { padding-block: 9px; }
