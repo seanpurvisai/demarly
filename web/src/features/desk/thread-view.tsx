@@ -1,8 +1,9 @@
 "use client";
 // The open thread: header, the transcript as a register, and the composer. Loaded once, then kept
 // current by the thread's event stream.
-import Link from "next/link";
-import { useLayoutEffect, useRef, useState } from "react";
+import { RotateCcw, SkipForward } from "lucide-react";
+import Link, { useSample } from "@/lib/workspace";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,51 +13,50 @@ import { LoadError, errorText } from "@/features/handoffs/load-error";
 import { useApi } from "@/lib/swr";
 import { ORCHESTRATOR_NAME } from "@/lib/brand";
 
-import { deskApi, deskPaths } from "./api";
+import { deskPaths } from "./api";
 import { Composer, type ComposerBlock } from "./composer";
 import { EntryView } from "./entries";
-import { refreshDesk, useLiveThread } from "./hooks";
+import { useDeskClient, useLiveThread } from "./hooks";
 import { replyTarget } from "./messages";
+import { preparedConversation, replayDelay } from "./replay";
 import { ResultReview } from "./result-review";
-import { NEW_THREAD_HREF } from "./threads-rail";
+import { NEW_THREAD_HREF } from "./routes";
 import type { Entry, Message, ReviewRequest, Thread } from "./types";
 
 const quiet = { revalidateOnFocus: false, revalidateOnReconnect: false } as const;
 const NEAR_BOTTOM = 80;
 
 export function EmptyDesk() {
-  const { data: agents } = useAgents();
-  const team = (agents ?? []).filter((a) => !a.is_orchestrator).slice(0, 8);
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-6 text-center">
-      <AgentLogo is_orchestrator size={52} />
-      <h2 className="mt-1 font-display text-section">{`Tell ${ORCHESTRATOR_NAME} what needs doing.`}</h2>
-      <p className="text-small text-muted-foreground">
-        It picks the right agent and hands the work off. Start with @ and a name to choose one yourself.
+    <div className="mx-auto flex max-w-lg flex-col items-center gap-3 px-4 pb-5 text-center">
+      <AgentLogo is_orchestrator size={64} />
+      <h2 className="mt-2 font-display text-[1.75rem] leading-9 tracking-[-0.035em]">What needs doing?</h2>
+      <p className="text-body text-muted-foreground">
+        Let {ORCHESTRATOR_NAME} choose an agent or type @ to pick one.
       </p>
-      {team.length ? (
-        <ul className="mt-2 flex flex-wrap justify-center gap-1.5" aria-label="Agents you can hand work to">
-          {team.map((a) => (
-            <li key={a.id} className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-surface py-1 pr-2.5 pl-1 text-caption">
-              <AgentLogo {...a} size={20} />
-              {a.name}
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   );
 }
 
 /** Loads a thread and its messages, then hands over to the live view. */
 export function ThreadPane({ threadId, actions }: { threadId: string; actions?: React.ReactNode }) {
+  const sample = useSample();
   const thread = useApi<Thread>(deskPaths.thread(threadId));
   const messages = useApi<Message[]>(deskPaths.messages(threadId), quiet);
 
   if (thread.error && !thread.data) {
     return (
       <div className="flex flex-1 flex-col gap-3 p-6">
-        <LoadError error={thread.error} what="this thread" onRetry={() => void thread.mutate()} />
+        <div className="flex justify-end">{actions}</div>
+        {sample && thread.error.status === 404 ? (
+          <>
+            <h1 className="text-section">This thread is no longer in the demo</h1>
+            <p className="text-small text-muted-foreground">Reloading the demo resets conversations you create.</p>
+            <Link href="/desk" className="text-small text-accent underline underline-offset-4">
+              Back to group chat
+            </Link>
+          </>
+        ) : <LoadError error={thread.error} what="this thread" onRetry={() => void thread.mutate()} />}
         <p className="text-small">
           <Link href={NEW_THREAD_HREF} className="text-accent underline underline-offset-4">
             Start a new thread
@@ -68,6 +68,7 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
   if (messages.error && !messages.data) {
     return (
       <div className="flex flex-1 flex-col gap-3 p-6">
+        <div className="flex justify-end">{actions}</div>
         <LoadError error={messages.error} what="the messages" onRetry={() => void messages.mutate()} />
       </div>
     );
@@ -75,7 +76,10 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
   if (!thread.data || !messages.data) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-6" aria-busy="true">
-        <Skeleton className="h-5 w-1/3" />
+        <div className="flex items-center justify-between gap-4">
+          <Skeleton className="h-5 w-1/3" />
+          {actions}
+        </div>
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-24 w-full" />
       </div>
@@ -85,24 +89,39 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
 }
 
 function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Message[]; actions?: React.ReactNode }) {
+  const { deskApi, refreshDesk } = useDeskClient();
   const { state, status, send, review, retry, discard, applyHandoff } = useLiveThread(thread.id, initial);
   const agents = useAgents();
   const [source, setSource] = useState<Entry | null>(null);
   const [pendingReview, setPendingReview] = useState<ReviewRequest | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const [pinned, setPinned] = useState(true);
-  const [anchorLen, setAnchorLen] = useState(0);
+  const prepared = preparedConversation(state.entries);
+  const entries = prepared ?? state.entries;
+  // A prepared thread opens at its prompt; every other thread opens at the newest entry.
+  const [pinned, setPinned] = useState(!prepared);
+  const [anchorLen, setAnchorLen] = useState(entries.length);
+  /** Entries shown so far while a prepared thread replays, else null. */
+  const [reveal, setReveal] = useState<number | null>(null);
+  const playing = reveal !== null;
+  const visible = playing ? entries.slice(0, reveal) : entries;
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
-  const entries = state.entries;
-  const unseen = pinned ? 0 : Math.max(0, entries.length - anchorLen);
+  const unseen = pinned || playing ? 0 : Math.max(0, entries.length - anchorLen);
+
+  // Replay only reveals what is already loaded. It never sends, routes or approves anything.
+  const delay = replayDelay(visible.at(-1));
+  useEffect(() => {
+    if (reveal === null) return;
+    const timer = window.setTimeout(() => setReveal(reveal + 1 < entries.length ? reveal + 1 : null), delay);
+    return () => window.clearTimeout(timer);
+  }, [reveal, delay, entries.length]);
 
   // Stay at the bottom unless the reader has scrolled up.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned) el.scrollTop = el.scrollHeight;
-  }, [state, pinned]);
+  }, [state, pinned, reveal]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -142,13 +161,29 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
 
   return (
     <>
-      <header className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule px-4 py-2.5 md:px-6">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-2 border-b border-rule px-4 py-2 md:px-6">
         <h1 className="min-w-0 flex-1 truncate font-display text-section">{thread.title.trim() || "New thread"}</h1>
         {status === "reconnecting" ? <span className="text-caption text-muted-foreground">Reconnecting. New entries will appear when it is back.</span> : null}
+        {prepared && entries.length > 1 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="desk-replay"
+            aria-label={playing ? "Show all replies" : "Replay replies"}
+            title={playing ? "Show all replies" : "Replay replies"}
+            onClick={() => {
+              setPinned(true);
+              setReveal(playing ? null : 1);
+            }}
+          >
+            {playing ? <SkipForward aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}
+            <span>{playing ? "Show all" : "Replay"}</span>
+          </Button>
+        ) : null}
         {actions}
       </header>
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" data-prepared={prepared ? "" : undefined}>
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto px-4 md:px-6" role="log" aria-label="Transcript" aria-live="polite">
           {entries.length === 0 ? (
             <div className="py-12">
@@ -156,8 +191,8 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
             </div>
           ) : (
             <div className="mx-auto max-w-[52rem] py-3">
-              {entries.map((entry) => (
-                <EntryView key={entry.id} entry={entry} live={state.handoffs} onRetry={retry} onDiscard={discard}
+              {visible.map((entry) => (
+                <EntryView key={entry.id} entry={entry} prepared={!!prepared} live={state.handoffs} onRetry={retry} onDiscard={discard}
                   onHandoff={applyHandoff} onReview={!archived && agents.data ? setSource : undefined} />
               ))}
             </div>
@@ -187,6 +222,7 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
               throw error;
             }
             setPendingReview(null);
+            setReveal(null);
             jump();
           }}
         />
@@ -196,8 +232,9 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
         agentsError={!!agents.error && !agents.data}
         openHandoff={replyTarget(state.handoffs)}
         block={block}
-        autoFocus
+        autoFocus={!prepared}
         onSend={(text) => {
+          setReveal(null);
           setPinned(true);
           return send(text);
         }}

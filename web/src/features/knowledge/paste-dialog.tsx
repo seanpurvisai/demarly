@@ -17,7 +17,7 @@ import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 
-import { knowledgeApi } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge } from "./hooks";
 import type { Source } from "./types";
 
@@ -47,6 +47,7 @@ export function PasteTextDialog({
 }
 
 function PasteForm({ onDone }: { onDone: (sources: Source[]) => void }) {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const refresh = useRefreshKnowledge();
   const [title, setTitle] = useState("");

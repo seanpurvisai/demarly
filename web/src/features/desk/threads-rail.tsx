@@ -1,7 +1,7 @@
 "use client";
 // The threads rail: most recent first, new thread, rename, archive and restore.
 import { Ellipsis, Plus, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,18 +17,16 @@ import { LoadError, errorText } from "@/features/handoffs/load-error";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { deskApi } from "./api";
-import { refreshDesk, useThreads } from "./hooks";
+import { useDeskClient, useThreads } from "./hooks";
+import { NEW_THREAD_HREF, threadHref } from "./routes";
 import type { Thread } from "./types";
-
-export const threadHref = (id: string) => `/desk?thread=${id}`;
-export const NEW_THREAD_HREF = "/desk?new=1";
 
 function threadTitle(t: Thread): string {
   return t.title.trim() || "New thread";
 }
 
 export function ThreadsRail({ selectedId, onNavigate, onArchived }: { selectedId: string | null; onNavigate?: () => void; onArchived?: (id: string) => void }) {
+  const { deskApi, refreshDesk } = useDeskClient();
   const [showArchived, setShowArchived] = useState(false);
   const { data, error, isLoading, mutate } = useThreads(showArchived ? "all" : "false");
   const { toast } = useToast();
@@ -101,7 +99,7 @@ export function ThreadsRail({ selectedId, onNavigate, onArchived }: { selectedId
                       selected && "bg-selected hover:bg-selected",
                     )}
                   >
-                    <span className={cn("truncate text-small", selected ? "font-semibold" : "font-medium", archived && "text-muted-foreground")}>{threadTitle(t)}</span>
+                    <span title={threadTitle(t)} className={cn("line-clamp-2 text-small leading-snug [overflow-wrap:anywhere]", selected ? "font-semibold" : "font-medium", archived && "text-muted-foreground")}>{threadTitle(t)}</span>
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-foreground">
                       <span className="tabular">{formatRelative(t.last_message_at ?? t.created_at)}</span>
                       {archived ? <Badge>Archived</Badge> : null}

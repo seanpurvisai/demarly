@@ -2,7 +2,7 @@
 
 import { Ellipsis, Globe, Inbox, LayoutGrid, List as ListIcon, Network, Pencil, Plus, Search, Terminal, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import { BrandLockup, BrandMark } from "@/components/shell/brand";
 import { useNeedsYouCount } from "@/components/shell/needs-you";
@@ -74,7 +74,7 @@ import { formatBytes, formatDuration, formatRelative } from "@/lib/format";
 import { AGENT_STATUSES, CONNECTOR_STATUSES, HANDOFF_STATES, KNOWLEDGE_STATUSES } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-import { CONTRAST } from "./contrast-data";
+import { contrastRows } from "./contrast-data";
 
 function Section({ id, title, children, note }: { id: string; title: string; children: ReactNode; note?: ReactNode }) {
   return (
@@ -194,9 +194,15 @@ function SwatchGrid({ items }: { items: Swatch[] }) {
 }
 
 function ContrastTable({ theme }: { theme: "dark" | "light" }) {
-  const rows = CONTRAST[theme];
+  const [rows, setRows] = useState<ReturnType<typeof contrastRows>>([]);
+  const measure = useCallback((node: HTMLSpanElement | null) => {
+    if (!node) return;
+    const style = getComputedStyle(node);
+    setRows(contrastRows((name) => style.getPropertyValue("--" + name)));
+  }, []);
   return (
     <div className="max-h-96 overflow-auto rounded-lg border border-rule">
+      <span hidden data-theme={theme} ref={measure} />
       <Table>
         <TableHeader className="sticky top-0 bg-surface">
           <TableRow>
@@ -354,7 +360,7 @@ export function KitchenSink() {
           <TokenCanvasDemo />
           <details className="rounded-lg border border-rule bg-surface p-4">
             <summary className="cursor-pointer text-small font-medium">
-              Contrast for every pair ({CONTRAST.dark.length} per theme, all pass)
+              Contrast in both themes
             </summary>
             <div className="mt-4 grid gap-4 xl:grid-cols-2">
               <div>

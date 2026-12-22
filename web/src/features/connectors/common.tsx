@@ -6,13 +6,26 @@ import { Notice } from "@/components/ui/notice";
 import { isApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-/** Logo from the provider, or a plate with the app's initial when there is none or it fails to load. */
-export function ConnectorLogo({ name, logoUrl, className }: { name: string; logoUrl: string | null; className?: string }) {
+import { useConnectorsDemo } from "./demo-context";
+
+/**
+ * Logo from the provider, or a plate with the app's initial when there is none or it fails to load.
+ * Demo pages show the bundled mark for `toolkit` and never request `logoUrl`.
+ */
+export function ConnectorLogo({ name, logoUrl, toolkit, className }: {
+  name: string;
+  logoUrl: string | null;
+  toolkit?: string;
+  className?: string;
+}) {
+  const demo = useConnectorsDemo();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const words = name.replace(/\s*\(demo\)$/, "").trim().split(/\s+/);
   const initial = words.slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "?";
   const plate = "flex size-11 shrink-0 items-center justify-center rounded-[11px] border border-rule bg-surface-muted";
-  if (!logoUrl || failedUrl === logoUrl) {
+  const mark = toolkit ? demo?.mark(toolkit) : null;
+  if (mark) return <span aria-hidden="true" className={cn(plate, "bg-surface text-foreground", className)}>{mark}</span>;
+  if (demo || !logoUrl || failedUrl === logoUrl) {
     return (
       <span aria-hidden="true" className={cn(plate, "text-small font-semibold", className)}>
         {initial}

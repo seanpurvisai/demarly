@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -114,9 +115,16 @@ func TestUpdateCronRebasesAndSerializesInstallations(t *testing.T) {
 	const external = "1 2 * * * /opt/backup\n"
 	table := original
 	var reads int
+	var command sync.Mutex
 	firstRead := make(chan struct{})
 	release := make(chan struct{})
 	run := func(_ context.Context, _ []string, input string, _ string, args ...string) (string, error) {
+		// flock is invisible to the race detector. Fail on overlap instead of
+		// serializing the installers in the fake crontab.
+		if !command.TryLock() {
+			return "", errors.New("overlapping crontab commands")
+		}
+		defer command.Unlock()
 		if args[0] == "-l" {
 			reads++
 			if reads == 1 {

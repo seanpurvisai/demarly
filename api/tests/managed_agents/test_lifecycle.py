@@ -42,6 +42,12 @@ async def test_lifecycle(client, db, tenant, other_tenant, principal, monkeypatc
     detail = (await client.get(generic)).json()
     assert detail["status"] == detail["managed"]["state"] == "ready"
     assert detail["adapter_type"] == "boat_managed"
+    entity_type = await db.fetchval(
+        "SELECT entity_type FROM activity_log WHERE tenant_id=$1 AND entity_id=$2 AND action='managed_agent.create'",
+        tenant,
+        str(agent),
+    )
+    assert entity_type == "agent"
     for route in ["test", "pause", "resume"]:
         assert (await client.post(generic + "/" + route)).status_code == 409
     assert (await client.patch(generic, json={"adapter_type": "mailbox"})).status_code == 409

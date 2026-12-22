@@ -1,7 +1,6 @@
 "use client";
 // Proposals from agents: a list to triage and a review pane (current versus proposed) with Accept and Reject.
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import Link, { useRouter, usePathname, useSearchParams } from "@/lib/workspace";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +16,8 @@ import { useToast } from "@/components/ui/toast";
 import { isApiError } from "@/lib/api";
 import { formatCount, formatRelative } from "@/lib/format";
 
-import { knowledgeApi, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useKnowledgeApi } from "./client";
 import { DiffView } from "./diff-view";
 import { ErrorNotice } from "./error-notice";
 import { usePage, useProposals, useRefreshKnowledge } from "./hooks";
@@ -97,6 +97,7 @@ export function Proposals() {
 }
 
 function Review({ proposal, onDecided }: { proposal: Proposal; onDecided: () => void }) {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const refresh = useRefreshKnowledge();
   const page = usePage(proposal.kind === "edit" ? proposal.page_id : null);

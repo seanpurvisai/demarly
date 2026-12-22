@@ -453,3 +453,217 @@ async def test_upstream_socket_protocol_binary_frames_and_revocation(client, mon
     assert proxy.upstream_socket_url("https://h.example/base", "websockify", {"_token": "t"}) == (
         "wss://h.example/base/websockify?_token=t"
     )
+
+
+async def _computer(db, tenant, agent) -> dict:
+    return dict(await db.fetchrow("SELECT * FROM agent_computers WHERE tenant_id=$1 AND agent_id=$2", tenant, agent))
+
+
+async def _controlled(client, agent) -> tuple[str, str, dict]:
+    """A running screen held by the owner: its API path, the lease id and a control live view."""
+    path = f"{BASE}/{agent}/computer"
+    assert (await client.post(path + "/start")).json()["state"] == "running"
+    lease = (await client.post(path + "/control")).json()["control"]["lease_id"]
+    control = (await client.post(path + "/live", json={"policy": "control"})).json()
+    return path, lease, control
+
+
+@pytest.mark.parametrize("action", ["stop", "restart"])
+async def test_vm_transition_revokes_control_without_a_status_poll(
+    client, db, tenant, monkeypatch, drain_jobs, action
+):
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path, lease, control = await _controlled(client, agent)
+    before = await _computer(db, tenant, agent)
+    assert (await client.post(f"{BASE}/{agent}/{action}")).status_code == 202
+    await drain_jobs()
+    # No screen reads between the VM operation and starting the next desktop.
+    assert await service.user_holds_control(tenant, agent) is False
+    assert (await _computer(db, tenant, agent))["screen_generation"] > before["screen_generation"]
+    await client.post(path + "/start")
+    await drain_jobs()
+    status = (await client.get(path)).json()
+    assert status["state"] == "running" and status["control"]["holder"] == "none"
+    assert (await client.get("/api" + control["path"])).status_code == 403
+    renew = await client.post(path + "/control/renew", json={"lease_id": lease})
+    assert renew.status_code == 409 and renew.json()["error"]["code"] == "computer_control_ended"
+
+
+async def test_a_stopped_desktop_ends_control_and_frees_dispatch(client, db, tenant, monkeypatch, drain_jobs):
+    # Boat reports a dead screen as a failed screenshot; the service asks the VM before acting.
+    from demarly.features.agent_computer.provider import FakeComputerProvider, ProviderError
+
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path, lease, control = await _controlled(client, agent)
+    before = await _computer(db, tenant, agent)
+    probes = []
+
+    async def failed(self, sandbox_id):
+        raise ProviderError("screenshot_failed", "the VM did not return an image")
+
+    async def stopped(self, sandbox_id):
+        probes.append(sandbox_id)
+        return "stopped"
+
+    monkeypatch.setattr(FakeComputerProvider, "screenshot", failed)
+    monkeypatch.setattr(FakeComputerProvider, "desktop_state", stopped)
+    refused = await client.get(path + "/screenshot")
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "computer_not_running"
+    assert len(probes) == 1  # asked the VM once
+
+    after = await _computer(db, tenant, agent)
+    assert after["state"] == "stopped" and after["screen_generation"] == before["screen_generation"] + 1
+    assert after["control_holder"] == "none" and after["control_lease_id"] is None
+    assert await service.user_holds_control(tenant, agent) is False
+    async with db.transaction():
+        assert await service.lock_user_control(tenant, agent) is False  # a held handoff may start now
+    renew = await client.post(path + "/control/renew", json={"lease_id": lease})
+    assert renew.status_code == 409 and renew.json()["error"]["code"] == "computer_control_ended"
+    assert await service.authorize_screen(open_capability(token_of(control["path"])), opening=False) is None
+    status = (await client.get(path)).json()
+    assert status["state"] == "stopped" and status["control"]["holder"] == "none"
+
+
+@pytest.mark.parametrize("probe", ["raises", "running", "booting", "not_asked"])
+async def test_an_unclear_screenshot_failure_keeps_the_screen_and_lease(
+    client, db, tenant, monkeypatch, drain_jobs, probe
+):
+    from demarly.features.agent_computer.provider import FakeComputerProvider, ProviderError
+
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path, lease, control = await _controlled(client, agent)
+    before = await _computer(db, tenant, agent)
+    asked = []
+
+    async def failed(self, sandbox_id):
+        raise ProviderError("timeout" if probe == "not_asked" else "screenshot_failed", "transient")
+
+    async def state(self, sandbox_id):
+        asked.append(probe)
+        if probe == "raises":
+            raise ProviderError("desktop_state_unknown", "the VM did not report the screen state")
+        return probe
+
+    monkeypatch.setattr(FakeComputerProvider, "screenshot", failed)
+    monkeypatch.setattr(FakeComputerProvider, "desktop_state", state)
+    response = await client.get(path + "/screenshot")
+    assert response.status_code == 502 and response.json()["error"]["code"] == "computer_provider_error"
+    assert asked == ([] if probe == "not_asked" else [probe])
+    after = await _computer(db, tenant, agent)
+    assert after["state"] == "running" and after["screen_generation"] == before["screen_generation"]
+    assert after["control_lease_id"] == before["control_lease_id"] == UUID(lease)
+    assert await service.user_holds_control(tenant, agent) is True
+    assert (await client.post(path + "/control/renew", json={"lease_id": lease})).status_code == 200
+    assert await service.authorize_screen(open_capability(token_of(control["path"])), opening=False) is not None
+
+
+@pytest.mark.parametrize("reconnect", [True, False])
+async def test_a_late_stopped_report_never_ends_a_newer_session(
+    client, db, tenant, principal, monkeypatch, drain_jobs, reconnect
+):
+    # Reconnect creates a new generation. A plain start can reuse the current one.
+    from demarly.features.agent_computer.provider import FakeComputerProvider, ProviderError
+
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path, _, _ = await _controlled(client, agent)
+    await client.delete(path + "/control")
+    real_screenshot = FakeComputerProvider.screenshot
+
+    async def slow_failure(self, sandbox_id):
+        await service.start(principal, agent, reconnect=reconnect)
+        await service.take_control(principal, agent)
+        raise ProviderError("screenshot_failed", "the VM did not return an image")
+
+    async def stopped(self, sandbox_id):
+        return "stopped"
+
+    monkeypatch.setattr(FakeComputerProvider, "screenshot", slow_failure)
+    monkeypatch.setattr(FakeComputerProvider, "desktop_state", stopped)
+    late = await client.get(path + "/screenshot")
+    assert late.status_code == 502 and late.json()["error"]["code"] == "computer_provider_error"
+    new = await _computer(db, tenant, agent)
+    assert new["state"] == "running" and new["control_holder"] == "user"
+    assert await service.user_holds_control(tenant, agent) is True
+    monkeypatch.setattr(FakeComputerProvider, "screenshot", real_screenshot)
+    assert (await client.get(path + "/screenshot")).status_code == 200
+    renewed = await client.post(path + "/control/renew", json={"lease_id": str(new["control_lease_id"])})
+    assert renewed.status_code == 200
+
+
+async def test_renewal_is_refused_once_the_screen_is_not_running(
+    client, db, tenant, principal, monkeypatch, drain_jobs
+):
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path, lease, _ = await _controlled(client, agent)
+    # A screen marked stopped with its lease left in place (as an older build's screenshot path did).
+    await db.execute("UPDATE agent_computers SET state='stopped' WHERE tenant_id=$1 AND agent_id=$2", tenant, agent)
+    with pytest.raises(ApiError) as ended:
+        await service.renew_control(principal, agent, UUID(lease))
+    assert ended.value.code == "computer_control_ended"
+    # Refusing a renewal does not itself clear anything ...
+    assert (await _computer(db, tenant, agent))["control_lease_id"] == UUID(lease)
+    # ... but reading the status of a stopped screen drops the stale lease, so dispatch is free.
+    assert (await client.get(path)).json()["control"]["holder"] == "none"
+    assert await service.user_holds_control(tenant, agent) is False
+
+    # A VM that stopped under a running screen: renewal is refused before any status poll.
+    assert (await client.post(path + "/start")).json()["state"] == "running"
+    lease = (await client.post(path + "/control")).json()["control"]["lease_id"]
+    await db.execute("UPDATE managed_agents SET state='stopped' WHERE tenant_id=$1 AND agent_id=$2", tenant, agent)
+    renew = await client.post(path + "/control/renew", json={"lease_id": lease})
+    assert renew.status_code == 409 and renew.json()["error"]["code"] == "computer_control_ended"
+    assert (await client.get(path)).json()["control"]["holder"] == "none"
+    assert await service.user_holds_control(tenant, agent) is False
+
+
+async def test_a_late_desktop_start_never_overwrites_a_newer_screen(client, db, tenant, monkeypatch, drain_jobs):
+    from demarly.features.agent_computer.provider import FakeComputerProvider
+
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    path = f"{BASE}/{agent}/computer"
+    await client.post(path + "/start")
+    real_ensure = FakeComputerProvider.ensure_desktop
+
+    async def slow_start(self, sandbox_id):
+        result = await real_ensure(self, sandbox_id)
+        # While the provider call was out, the screen was stopped (its VM went away).
+        await db.execute(
+            "UPDATE agent_computers SET state='stopped', screen_generation=screen_generation+1"
+            " WHERE tenant_id=$1 AND agent_id=$2",
+            tenant,
+            agent,
+        )
+        return result
+
+    monkeypatch.setattr(FakeComputerProvider, "ensure_desktop", slow_start)
+    before = await _computer(db, tenant, agent)
+    await client.post(path + "/start", json={"reconnect": True})
+    after = await _computer(db, tenant, agent)
+    assert after["state"] == "stopped" and after["screen_generation"] == before["screen_generation"] + 1
+
+
+async def test_status_polls_share_one_desktop_start(client, db, tenant, principal, monkeypatch, drain_jobs):
+    from demarly.features.agent_computer.provider import FakeComputerProvider
+
+    agent = await make_agent(client, drain_jobs, monkeypatch)
+    await service.status(principal, agent)
+    await db.execute("UPDATE agent_computers SET state='booting' WHERE tenant_id=$1 AND agent_id=$2", tenant, agent)
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def start_desktop(self, sandbox_id):
+        calls.append(sandbox_id)
+        entered.set()
+        await release.wait()
+        return "running"
+
+    monkeypatch.setattr(FakeComputerProvider, "ensure_desktop", start_desktop)
+    first = asyncio.create_task(service.status(principal, agent))
+    try:
+        async with asyncio.timeout(10):
+            await entered.wait()
+            assert (await service.status(principal, agent)).state == "booting"
+    finally:
+        release.set()
+        finished = await first
+    assert finished.state == "running" and len(calls) == 1

@@ -91,7 +91,22 @@ async def publish(
     seq: int | None = None,
 ) -> None:
     """Send an event to every subscriber of `topic` in this tenant, in every API process."""
-    body = to_jsonable_python(payload or {}, fallback=str)
+    message = await _notification(tenant_id, topic, event, payload or {}, seq)
+    await db.execute("SELECT pg_notify($1, $2)", CHANNEL, message)
+
+
+async def publish_rows(tenant_id: UUID, topic: str, rows: Sequence[dict[str, Any]], *, event: str) -> None:
+    """Emit one event per sequenced row, in order, in one database round trip for inline payloads."""
+    messages = [await _notification(tenant_id, topic, event, row, row["seq"]) for row in rows]
+    await db.execute(
+        "SELECT pg_notify($1, msg) FROM unnest($2::text[]) WITH ORDINALITY AS m(msg, ord) ORDER BY ord",
+        CHANNEL,
+        messages,
+    )
+
+
+async def _notification(tenant_id: UUID, topic: str, event: str, payload: dict[str, Any], seq: int | None) -> str:
+    body = to_jsonable_python(payload, fallback=str)
     envelope: dict[str, Any] = {
         "t": str(tenant_id),
         "k": topic,
@@ -103,16 +118,14 @@ async def publish(
         envelope["s"] = int(seq)
     inline = json.dumps({**envelope, "p": body}, ensure_ascii=False, separators=(",", ":"))
     if len(inline.encode("utf-8")) <= MAX_INLINE_BYTES:
-        await db.execute("SELECT pg_notify($1, $2)", CHANNEL, inline)
-        return
+        return inline
     outbox_id = await db.fetchval(
         "INSERT INTO event_outbox (tenant_id, topic, payload) VALUES ($1, $2, $3) RETURNING id",
         tenant_id,
         topic,
         body,
     )
-    pointer = json.dumps({**envelope, "ref": str(outbox_id)}, separators=(",", ":"))
-    await db.execute("SELECT pg_notify($1, $2)", CHANNEL, pointer)
+    return json.dumps({**envelope, "ref": str(outbox_id)}, separators=(",", ":"))
 
 
 @recurring("events.sweep_outbox", every=300)

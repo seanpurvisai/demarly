@@ -1,6 +1,6 @@
 "use client";
 // Agents as the Desk names them: the product logo beside the name, with a small preview on hover.
-import Link from "next/link";
+import Link from "@/lib/workspace";
 
 import { HoverCard } from "@/components/ui/hover-card";
 import { StatusPill } from "@/components/ui/status-pill";

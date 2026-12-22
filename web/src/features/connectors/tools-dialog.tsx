@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/toast";
 
 import { connectorsApi } from "./api";
 import { ConnectorLogo, errorMessage, LoadError } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshConnectors, useConnectionTools } from "./hooks";
 import { TOOL_MODES, toolsOnForMode } from "./logic";
 import { ToolPicker } from "./tool-picker";
@@ -29,7 +30,7 @@ export function ToolsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-3 font-sans font-semibold">{connection && <ConnectorLogo name={connection.name} logoUrl={connection.logo_url} />}{connection ? `${connection.name} tool access` : "Tool access"}</DialogTitle>
+          <DialogTitle className="flex items-center gap-3 font-sans font-semibold">{connection && <ConnectorLogo name={connection.name} logoUrl={connection.logo_url} toolkit={connection.toolkit} />}{connection ? `${connection.name} tool access` : "Tool access"}</DialogTitle>
           <DialogDescription>
             This is the most any agent can do with {connection?.name ?? "this connector"}. Each account can be given less in Access.
           </DialogDescription>
@@ -44,6 +45,7 @@ export function ToolsDialog({
 
 function ToolsEditor({ connection, tools, onDone }: { connection: Connection; tools: Tool[]; onDone: () => void }) {
   const { toast } = useToast();
+  const demo = useConnectorsDemo();
   const [mode, setMode] = useState<ToolMode>(connection.tool_mode);
   const [custom, setCustom] = useState<Set<string>>(
     () =>
@@ -65,6 +67,7 @@ function ToolsEditor({ connection, tools, onDone }: { connection: Connection; to
   };
 
   const save = async () => {
+    if (demo) return demo.blocked();
     if (saving) return;
     setSaving(true);
     setError(null);

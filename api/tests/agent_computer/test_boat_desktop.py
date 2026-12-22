@@ -129,6 +129,20 @@ async def test_screenshot_checks_the_image():
             await provider.screenshot(SID)
 
 
+async def test_desktop_state_reports_only_what_the_vm_says():
+    boat, clock = Boat(), [1000.0]
+    provider = make(boat, clock)
+    boat.commands = [finished("running\n"), finished("stopped\n"), finished("booting\n")]
+    assert [await provider.desktop_state(SID) for _ in range(3)] == ["running", "stopped", "booting"]
+    # A failed or unclear check is an error, never a stopped desktop: the caller must not act on it.
+    boat.commands = [finished("", exit_code=1), finished("stopped\n", exit_code=255), finished("garbage")]
+    for _ in range(3):
+        with pytest.raises(ProviderError) as unknown:
+            await provider.desktop_state(SID)
+        assert unknown.value.code == "desktop_state_unknown" and unknown.value.retryable
+    assert "xdpyinfo" in sent(boat.requests[0])["command"] and sent(boat.requests[0])["user"] == "root"
+
+
 async def test_live_target_hosts_the_right_port_and_caches_it_across_provider_lookups(monkeypatch):
     boat, clock = Boat(), [1000.0]
     client = make(boat, clock).client

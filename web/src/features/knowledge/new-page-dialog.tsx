@@ -1,5 +1,5 @@
 "use client";
-import { useRouter } from "next/navigation";
+import { useRouter } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { Notice } from "@/components/ui/notice";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
 
-import { knowledgeApi, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge, useTree } from "./hooks";
 import { buildTree, pathOptions } from "./tree";
 
@@ -36,6 +37,7 @@ export function NewPageDialog({
 }
 
 function NewPageForm({ defaultParentId, onDone }: { defaultParentId: string | null; onDone: () => void }) {
+  const knowledgeApi = useKnowledgeApi();
   const router = useRouter();
   const { toast } = useToast();
   const refresh = useRefreshKnowledge();

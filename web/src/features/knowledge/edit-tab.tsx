@@ -12,21 +12,27 @@ import { isApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { KB_PATHS, knowledgeApi } from "./api";
+import { KB_PATHS } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge, useTree } from "./hooks";
 import { Markdown } from "./markdown";
 import { currentHashFrom } from "./page-actions";
 import type { Page } from "./types";
+import { useWorkspace } from "./workspace-state";
 
 export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (dirty: boolean) => void }) {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const { mutate } = useSWRConfig();
   const refresh = useRefreshKnowledge();
   const { data: pages } = useTree();
 
-  const [draft, setDraft] = useState(page.body_md);
-  const [baseBody, setBaseBody] = useState(page.body_md); // the text the draft started from
-  const [base, setBase] = useState(page.content_hash); // its hash: what `expected_hash` carries
+  // Unsaved text lives in the workspace, so it survives switching pages. The shell warns before unload.
+  const { drafts, storeDraft } = useWorkspace();
+  const cached = drafts.get(page.id);
+  const [draft, setDraft] = useState(cached?.body ?? page.body_md);
+  const [baseBody, setBaseBody] = useState(cached?.baseBody ?? page.body_md); // the text the draft started from
+  const [base, setBase] = useState(cached?.base ?? page.content_hash); // its hash: what `expected_hash` carries
   const [mode, setMode] = useState<"write" | "preview">("write");
   const [saving, setSaving] = useState(false);
   const [conflictHash, setConflictHash] = useState<string | null | undefined>(undefined); // undefined = no 409 seen
@@ -47,13 +53,6 @@ export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
-
   const conflict = conflictHash !== undefined || (remoteChanged && dirty);
 
   const save = async (expected: string) => {
@@ -66,6 +65,7 @@ export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (
       setBase(next.content_hash);
       setBaseBody(next.body_md);
       setDraft(next.body_md);
+      storeDraft(page.id);
       setConflictHash(undefined);
       toast({ title: "Page saved", tone: "success" });
     } catch (err) {
@@ -88,6 +88,7 @@ export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (
       setDraft(fresh.body_md);
       setBaseBody(fresh.body_md);
       setBase(fresh.content_hash);
+      storeDraft(page.id);
       setConflictHash(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The page could not be reloaded.");
@@ -160,7 +161,12 @@ export function EditTab({ page, onDirtyChange }: { page: Page; onDirtyChange?: (
         <Textarea
           aria-label="Page markdown"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            const body = e.target.value;
+            setDraft(body);
+            storeDraft(page.id, body === baseBody ? undefined : { body, base, baseBody });
+          }}
+          readOnly={saving}
           autoGrow
           maxRows={30}
           rows={14}

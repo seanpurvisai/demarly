@@ -272,40 +272,39 @@ async def apply_event(tenant_id: UUID, row: dict, event: Event) -> None:
         )
         return
     if kind in TERMINAL_EVENTS:
-        usage = parse_usage(data)
-        if usage is not None:
-            await service.record_usage(tenant_id, run_id, usage)
-        if kind == "run.completed":
-            await service.finalize(
-                tenant_id,
-                run_id,
-                DONE,
-                result={"summary": text_value(data.get("output")), "citations": []},
-            )
-        else:
-            error = text_value(data.get("error")) or "The local harness ended before completing the handoff."
-            await service.finalize(tenant_id, run_id, FAILED, error=error)
+        await finish_run(tenant_id, run_id, kind, data, "The local harness ended before completing the handoff.")
         await release_token(row)
         return
+    await append_transcript(tenant_id, run_id, kind, data)
+
+
+async def finish_run(tenant_id: UUID, run_id: UUID, kind: str, data: dict, fallback_error: str) -> None:
+    """Both socket adapters record usage before finalizing. The bridge alone owns a per-run token."""
+    usage = parse_usage(data)
+    if usage is not None:
+        await service.record_usage(tenant_id, run_id, usage)
+    if kind == "run.completed":
+        result = {"summary": text_value(data.get("output")), "citations": []}
+        await service.finalize(tenant_id, run_id, DONE, result=result)
+    else:
+        await service.finalize(tenant_id, run_id, FAILED, error=text_value(data.get("error")) or fallback_error)
+
+
+async def append_transcript(tenant_id: UUID, run_id: UUID, kind: str, data: dict) -> None:
     if kind == "message.delta":
         transcript, payload = "assistant", {"text": text_value(data.get("delta"))}
-    elif kind == "tool.started":
-        transcript, payload = (
-            "tool_call",
-            {
-                "name": text_value(data.get("tool_name"), 200),
-                "tool_use_id": text_value(data.get("tool_call_id"), 200),
-            },
-        )
     else:
-        transcript, payload = (
-            "tool_result",
-            {
-                "tool_use_id": text_value(data.get("tool_call_id"), 200),
+        tool_id = text_value(data.get("tool_call_id"), 200)
+        if kind == "tool.started":
+            transcript = "tool_call"
+            payload = {"name": text_value(data.get("tool_name"), 200), "tool_use_id": tool_id}
+        else:
+            transcript = "tool_result"
+            payload = {
+                "tool_use_id": tool_id,
                 "content": text_value(data.get("result")),
                 "is_error": kind == "tool.failed",
-            },
-        )
+            }
     await service.append_event(tenant_id, run_id, transcript, payload, renew_lease=True)
 
 

@@ -24,6 +24,7 @@ async def demarly_register(ctx: McpContext, args: RegisterArgs) -> dict:
 
 @mcp_tool(
     name="demarly_confirm_wake",
+    title="Verify Grok Bot delivery",
     scope="handoffs:work",
     description="Confirm a current Grok Bot verify webhook with its exact correlation value.",
     read_only=False,
@@ -34,6 +35,7 @@ async def demarly_confirm_wake(ctx: McpContext, args: ConfirmWakeArgs) -> dict:
 
 @mcp_tool(
     name="demarly_confirm_schedule",
+    title="Confirm Grok Bot schedule",
     scope="handoffs:work",
     description=(
         "After saving a Grok Bot routine that runs every 10 minutes, confirm its registered agent ID and "
@@ -47,6 +49,7 @@ async def demarly_confirm_schedule(ctx: McpContext, args: ConfirmScheduleArgs) -
 
 @mcp_tool(
     name="demarly_report_grok_wake",
+    title="Report Grok Bot delivery settings",
     scope="handoffs:work",
     description=(
         "For this Grok Bot's schedule_id, privately send webhook={url,key} from your webhook routine, or "

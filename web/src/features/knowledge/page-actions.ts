@@ -4,7 +4,8 @@ import { useSWRConfig } from "swr";
 
 import { isApiError } from "@/lib/api";
 
-import { KB_PATHS, knowledgeApi } from "./api";
+import { KB_PATHS } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge } from "./hooks";
 import type { Page, PageUpdateBody } from "./types";
 
@@ -21,6 +22,7 @@ export function currentHashFrom(err: unknown): string | null {
  * conflict with someone else's text edit.
  */
 export function usePageMetaUpdate() {
+  const knowledgeApi = useKnowledgeApi();
   const { mutate } = useSWRConfig();
   const refresh = useRefreshKnowledge();
   return useCallback(
@@ -37,6 +39,6 @@ export function usePageMetaUpdate() {
       refresh({ sources: false });
       return next;
     },
-    [mutate, refresh],
+    [mutate, refresh, knowledgeApi],
   );
 }

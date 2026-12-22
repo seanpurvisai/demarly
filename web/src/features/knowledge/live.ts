@@ -3,6 +3,7 @@
 import { useSWRConfig } from "swr";
 import { useEffect, useRef } from "react";
 
+import { useSample } from "@/lib/workspace";
 import { useEventStream, type StreamStatus } from "@/lib/sse";
 
 import { KB_PATHS } from "./api";
@@ -24,6 +25,7 @@ export function mergeSource(list: Source[] | undefined, next: Source): Source[] 
 
 export function useKnowledgeLive(): { status: StreamStatus } {
   const { mutate } = useSWRConfig();
+  const sample = useSample();
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(refreshTimer.current), []);
   const refreshGraph = () => {
@@ -82,6 +84,6 @@ export function useKnowledgeLive(): { status: StreamStatus } {
           return;
       }
     },
-    { events: ["kb.source", "kb.proposal", "kb.page", "resync"] },
+    { enabled: !sample, events: ["kb.source", "kb.proposal", "kb.page", "resync"] },
   );
 }

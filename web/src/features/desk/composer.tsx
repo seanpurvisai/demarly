@@ -2,7 +2,7 @@
 // The composer: Enter sends, Shift+Enter adds a line, `@` opens the agent picker, files dropped or
 // attached go to Knowledge and are noted in the text.
 import { ArrowUp, Paperclip } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,15 +12,16 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Working } from "@/components/ui/working";
-import { AgentLogo } from "@/features/agents/agent-logo";
+import { AgentLogo, agentToneStyle } from "@/features/agents/agent-logo";
 import type { Agent } from "@/features/agents/types";
-import { uploadSourceFile } from "@/features/knowledge/api";
+import { SAMPLE_FILES, useSourceUpload } from "@/features/knowledge/client";
 import type { Handoff } from "@/features/handoffs/types";
 import { formatBytes } from "@/lib/format";
 import { ORCHESTRATOR_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
-import { filterAgents, findMentionQuery, hasBroadcastMention, insertMention, leadingMention } from "./mentions";
+import { ComposerLoader } from "./composer-loader";
+import { filterAgents, findMentionQuery, hasBroadcastMention, insertMention, leadingMention, mentionHandle, suggestedAgents } from "./mentions";
 
 interface Attachment {
   id: string;
@@ -40,6 +41,7 @@ export function Composer({
   block,
   onSend,
   autoFocus = false,
+  suggestAgents = false,
 }: {
   agents: Agent[] | undefined;
   agentsError?: boolean;
@@ -48,7 +50,10 @@ export function Composer({
   block: ComposerBlock;
   onSend: (text: string) => void | Promise<void>;
   autoFocus?: boolean;
+  suggestAgents?: boolean;
 }) {
+  const sample = useSample();
+  const uploadSourceFile = useSourceUpload();
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
@@ -71,7 +76,9 @@ export function Composer({
   const uploading = attachments.some((a) => a.state === "uploading");
 
   const disabled = !!block || noAgents || !!agentsError;
+  const shortcuts = suggestAgents && !text && !disabled && !sending && !uploading ? suggestedAgents(workers) : [];
   const target = leadingMention(text, workers);
+  const recipient = target ?? workers.find((a) => a.id === openHandoff?.agent_id);
   const broadcast = hasBroadcastMention(text);
   const mentionedUnknown = !target && !broadcast && /^\s*@\S/.test(text) && !picking;
 
@@ -129,6 +136,7 @@ export function Composer({
   };
 
   const hint = (() => {
+    if (sample) return "Demo messages stay in this tab. No agents will be contacted.";
     if (broadcast) return "Sends a separate handoff to every connected, unpaused agent.";
     if (target && /\s@\S/.test(text)) return "Sends a separate handoff to each agent you mention.";
     if (target) return `Starts a new handoff to ${target.name}.`;
@@ -143,7 +151,7 @@ export function Composer({
 
   return (
     <div
-      className="relative bg-background px-4 pt-2 pb-4 md:px-6"
+      className="desk-composer relative bg-background px-4 pt-2 pb-4 md:px-6"
       onDragEnter={(e) => {
         if (disabled || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -212,12 +220,14 @@ export function Composer({
         </Notice>
       ) : (
         <div
+          data-attachments={attachments.length ? "" : undefined}
+          style={recipient ? agentToneStyle(recipient) : undefined}
           className={cn(
-            "relative rounded-xl border border-control/60 bg-surface shadow-sm transition-[border-color,box-shadow] duration-[var(--duration-fast)]",
-            "focus-within:border-ring focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--ring)_22%,transparent)]",
+            "desk-input relative rounded-2xl border border-control bg-surface transition-[border-color,box-shadow] duration-[var(--duration-fast)]",
             dragging && "border-ring bg-selected",
           )}
         >
+          {sending || uploading || openHandoff?.state === "working" ? <ComposerLoader /> : null}
           {picking ? (
             <ul
               id={listId}
@@ -241,7 +251,7 @@ export function Composer({
                   }}
                   onMouseEnter={() => setActive(i)}
                 >
-                  <AgentLogo {...a} size={24} />
+                  <AgentLogo {...a} size={30} />
                   <span className="font-semibold">{a.name}</span>
                   {a.title ? <span className="truncate text-muted-foreground">{a.title}</span> : null}
                   <span className="flex-1" />
@@ -263,7 +273,7 @@ export function Composer({
             aria-autocomplete="list"
             aria-controls={picking ? listId : undefined}
             aria-activedescendant={picking ? `${listId}-${index}` : undefined}
-            placeholder={`Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
+            placeholder={sample ? "Add a demo message, or @ an agent" : `Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -320,10 +330,11 @@ export function Composer({
         </ul>
       ) : null}
 
-          <div className="flex items-center gap-2 px-2 pb-2">
+          <div className="desk-input-tools flex items-center gap-2 px-2 pb-2">
             <input
               ref={file}
               type="file"
+              accept={sample ? SAMPLE_FILES : undefined}
               multiple
               className="sr-only"
               tabIndex={-1}
@@ -333,12 +344,12 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            <Tooltip content="Attach files to Knowledge">
+            <Tooltip content={sample ? "Add Markdown, text or CSV to this demo" : "Attach files to Knowledge"}>
               <Button variant="ghost" size="icon-sm" aria-label="Attach files to Knowledge" onClick={() => file.current?.click()}>
                 <Paperclip aria-hidden="true" />
               </Button>
             </Tooltip>
-            <p className="hidden min-w-0 truncate text-caption text-subtle-foreground sm:block">
+            <p className="desk-input-keys hidden min-w-0 truncate text-caption text-subtle-foreground sm:block">
               <Kbd>Enter</Kbd> sends · <Kbd>Shift</Kbd> <Kbd>Enter</Kbd> new line
             </p>
             <span className="flex-1" />
@@ -355,11 +366,28 @@ export function Composer({
         </Notice>
       ) : null}
 
-      {!disabled ? (
-        <p className="mt-2 px-1 text-caption text-subtle-foreground">
-          /status, /agents and /ask are answered by {ORCHESTRATOR_NAME} itself. Files you attach go to Knowledge.
+      {!disabled && !sample && (
+        <p className={cn("desk-composer-help mt-2 px-1 text-caption text-subtle-foreground", suggestAgents && "text-center")}>
+          {ORCHESTRATOR_NAME} handles /status, /agents and /ask. Attachments go to Knowledge.
         </p>
-      ) : null}
+      )}
+      {shortcuts.length > 0 && (
+        <ul className="mx-auto mt-6 flex max-w-[37.5rem] flex-wrap justify-center gap-2" aria-label="Mention an agent">
+          {shortcuts.map((a) => (
+            <li key={a.id} className="min-w-0 max-w-52 flex-[1_1_min(45%,11.5rem)]">
+              <button type="button" className="desk-recipient" title={a.name} aria-label={"Mention " + a.name}
+                style={agentToneStyle(a)} onClick={() => {
+                  const handle = "@" + mentionHandle(a.name) + " ";
+                  setText(handle);
+                  focusAt(handle.length);
+                }}>
+                <AgentLogo {...a} size={32} />
+                <span className="line-clamp-2 min-w-0 text-left text-small leading-4 font-medium [overflow-wrap:anywhere]">{a.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

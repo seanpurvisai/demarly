@@ -1,0 +1,21 @@
+/* Static light behind a single floating panel. The form stays opaque without blur support. */
+.login-frame {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-image:
+    radial-gradient(ellipse 29rem 25rem at calc(50% + 9rem) 65%, color-mix(in srgb, var(--agent-tone-muse) 16%, transparent), transparent),
+    radial-gradient(ellipse 25rem 22rem at calc(50% - 9rem) 36%, color-mix(in srgb, var(--accent) 12%, transparent), transparent);
+}
+.login-frame::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(var(--control) 0.8px, transparent 1px) center / 24px 24px;
+  mask-image: radial-gradient(ellipse 42rem 32rem, black, transparent);
+  opacity: 0.35;
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .login-frame, .login-frame::before { background-image: none; }
+}

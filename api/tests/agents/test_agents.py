@@ -147,6 +147,9 @@ async def test_product_override_keeps_adapter_settings_and_can_follow_link_again
     nested = (await client.patch(path, json={"adapter_config": {"endpoint": "local", "product": "codex"}})).json()
     assert nested["adapter_config"] == {"endpoint": "local", "product": "codex"}
     assert nested["product"] == "codex"
+    branded = (await client.patch(path, json={"product": "antigravity"})).json()
+    assert branded["product"] == "antigravity"
+    assert branded["link_id"] == agent["link_id"]
     cleared = (await client.patch(path, json={"product": None})).json()
     assert cleared["product"] == "grok_bot"
     assert cleared["adapter_config"] == {"endpoint": "local"}
@@ -156,7 +159,7 @@ async def test_product_override_keeps_adapter_settings_and_can_follow_link_again
     assert legacy["product"] == "custom"
 
 
-async def test_clear_agent_positions(client, other_tenant, principal):
+async def test_clear_agent_positions(client, db, tenant, other_tenant, principal):
     foreign_owner = Principal(user_id=principal.user_id, tenant_id=other_tenant, email=principal.email)
     foreign = await service.create_agent(foreign_owner, AgentCreate(name="Foreign", adapter_type="mailbox"))
     position = {"x": 5, "y": -10}
@@ -166,14 +169,25 @@ async def test_clear_agent_positions(client, other_tenant, principal):
     two = await _create(client, "Two")
     root_id = one["reports_to"]
     path = "/api/agents/positions"
-    placed = await client.put(path, json={"positions": {one["id"]: position, root_id: position}})
+    assert (await client.put(path, json={"positions": {}})).status_code == 204
+    origin = {"x": -11.75, "y": 0}
+    placed = await client.put(path, json={"positions": {one["id"]: position, root_id: origin}})
     assert placed.status_code == 204
     changed = await client.put(path, json={"positions": {one["id"]: None, two["id"]: position}})
     assert changed.status_code == 204
     assert (await client.get(f"/api/agents/{one['id']}")).json()["position"] is None
+    # A decoded JSON null looks the same to a client but would trigger a second audit on clear.
+    assert await db.fetchval(
+        "SELECT position IS NULL FROM agents WHERE tenant_id = $1 AND id = $2", tenant, one["id"]
+    )
     mixed = await client.put(path, json={"positions": {two["id"]: None, str(foreign.id): None}})
     assert mixed.status_code == 404
     assert (await client.get(f"/api/agents/{two['id']}")).json()["position"] == position
+    assert (await client.get(f"/api/agents/{root_id}")).json()["position"] == origin
+    updates = await db.fetch(
+        "SELECT entity_id FROM activity_log WHERE tenant_id = $1 AND action = 'agent.updated' ORDER BY seq", tenant
+    )
+    assert [row["entity_id"] for row in updates] == [one["id"], root_id, one["id"], two["id"]]
 
     for _ in range(2):
         cleared = await client.delete(path)

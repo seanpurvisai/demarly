@@ -10,7 +10,7 @@ from demarly.features.managed_agents.schemas import Managed
 type LinkKind = Literal["claude", "chatgpt", "grok", "muse", "hermes", "openclaw", "bridge", "custom"]
 type Product = Literal[
     "claude", "claude_code", "claude_duet", "chatgpt", "openai_dot", "codex", "grok_bot", "grok_build",
-    "muse", "muse_code", "gemini", "cursor", "hermes", "hermes_cli", "openclaw", "opencode", "custom",
+    "muse", "muse_code", "gemini", "antigravity", "cursor", "hermes", "hermes_cli", "openclaw", "opencode", "custom",
 ]
 # Terminal clients pull from a mailbox over OAuth. The VPS product "hermes" pairs a device instead.
 TERMINAL_PRODUCTS = frozenset({"claude_code", "codex", "hermes_cli"})

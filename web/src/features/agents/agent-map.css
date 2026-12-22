@@ -1,105 +1,202 @@
-.map-frame {
+/* A projected ground plane behind the graph. The camera and hit targets stay in
+   graph coordinates, so even dragged cards stay attached to their reporting lines. */
+.map-frame, .map-first-run {
+  --map-dot: color-mix(in srgb, var(--control) 42%, transparent);
+  --map-floor: color-mix(in srgb, var(--surface-muted) 70%, var(--background));
+  position: relative;
+  isolation: isolate;
   overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: 12px;
-  background: var(--background);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 50% 15%, color-mix(in srgb, var(--info) 7%, transparent), transparent 57%),
+    var(--map-floor);
 }
-.map-toolbar, .map-footnote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  background: var(--surface);
+.map-frame::before, .map-first-run::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  inset: -20% -60% -50%;
+  transform: perspective(720px) rotateX(55deg);
+  transform-origin: center 60%;
+  background-image:
+    linear-gradient(to bottom, var(--rule-strong) 1px, transparent 1px),
+    linear-gradient(to right, var(--rule-strong) 1px, transparent 1px);
+  background-size: 74px 74px;
+  opacity: 0.24;
+  mask-image: linear-gradient(transparent 21%, black 68%, transparent 92%);
+  pointer-events: none;
 }
-.map-toolbar { padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--rule); font-size: 14px; }
-.map-footnote { padding: 10px 20px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--muted-foreground); }
-.map-canvas { width: 100%; height: max(540px, calc(100dvh - 300px)); }
+.map-frame[data-expanded] {
+  flex: 1;
+  border: none;
+  border-radius: 0;
+}
+.map-canvas { width: 100%; height: max(454px, calc(100dvh - 222px)); }
+.map-frame[data-expanded] .map-canvas { height: 100dvh; }
+.map-toolbar, .map-hint {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.map-toolbar { inset: 14px 14px auto 20px; display: flex; align-items: center; justify-content: space-between; }
+.map-hint { bottom: 22px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.map-actions { display: flex; align-items: center; gap: 4px; padding: 2px; border-radius: 12px; pointer-events: auto; }
 .map-legend, .map-legend span { display: flex; align-items: center; }
-.map-legend { gap: 20px; font-size: 13px; color: var(--muted-foreground); }
-.map-legend span { gap: 8px; }
-.map-legend i { width: 24px; border-top: 2px dashed var(--control); }
-.map-legend .map-legend-active { position: relative; border-color: var(--accent); }
-.map-legend-active::after {
-  content: ""; position: absolute; top: -4px; left: 9px;
-  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
-}
+.map-legend { gap: 18px; }
+.map-legend span { gap: 7px; }
+.map-legend i { width: 22px; border-top: 1.5px solid var(--control); }
+.map-legend .map-legend-active { border-top: 2px dashed var(--accent); }
 .agent-map-flow.react-flow {
-  --xy-background-color: var(--background);
-  --xy-controls-button-background-color: var(--surface);
-  --xy-controls-button-background-color-hover: var(--raised);
-  --xy-controls-button-color: var(--foreground);
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: transparent;
+  --xy-controls-button-background-color-hover: var(--hover);
+  --xy-controls-button-color: var(--muted-foreground);
   --xy-controls-button-color-hover: var(--foreground);
   --xy-controls-button-border-color: var(--rule);
-  --xy-controls-box-shadow: none;
   --xy-attribution-background-color: transparent;
 }
 .agent-map-flow .react-flow__controls {
-  display: flex; flex-direction: row; overflow: hidden;
-  border: 1px solid var(--rule-strong); border-radius: 8px;
-  box-shadow: var(--elev-sm);
+  flex-direction: row;
+  padding: 3px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 13px;
+  background: var(--glass);
+  box-shadow: inset 0 1px 0 var(--reflection), var(--elev-sm);
 }
-.agent-map-flow .react-flow__controls-button { width: 32px; height: 32px; border: 0; }
-.agent-map-flow .react-flow__controls-button + button { border-left: 1px solid var(--rule); }
-.agent-map-flow .react-flow__controls-button svg { fill: currentColor; }
-.agent-map-flow .react-flow__controls-button:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: -2px; }
-.agent-map-flow .react-flow__attribution { opacity: 0.6; }
+.agent-map-flow .react-flow__controls-button { width: 34px; height: 34px; border: 0; border-radius: 9px; }
+.agent-map-flow .react-flow__controls-button svg:not(.lucide) { fill: currentColor; }
+.agent-map-flow .react-flow__controls-button .lucide { fill: none; }
+.agent-map-flow .react-flow__controls-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .agent-map-flow .react-flow__attribution a { color: var(--muted-foreground); }
 
+/* A lit top edge, a tinted side wall and a contact shadow give the glass a physical
+   thickness. No canvas filters or per-frame React state on the moving viewport. */
 .map-agent-card {
+  --tint: var(--agent-tone, var(--accent));
+  --rim: color-mix(in srgb, var(--tint) 30%, var(--rule-strong));
+  --wall: color-mix(in srgb, var(--tint) 14%, var(--surface-muted));
+  --depth: 4px;
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
+  padding: 11px 13px;
   text-align: left;
   cursor: grab;
-  background: var(--surface);
   color: var(--foreground);
-  border: 1px solid var(--rule-strong);
-  border-radius: 15px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--control) 20%, transparent), var(--elev-sm);
-  transition: border-color 150ms var(--ease, ease), background-color 150ms var(--ease, ease), transform 150ms var(--ease, ease);
+  border: 1px solid var(--rim);
+  border-radius: 18px;
+  background:
+    radial-gradient(80% 150% at 0% 0%, color-mix(in srgb, var(--tint) 17%, transparent), transparent 88%),
+    linear-gradient(170deg, var(--glass), var(--surface) 82%);
+  box-shadow:
+    inset 0 1px var(--reflection), inset 0 -1px color-mix(in srgb, var(--rim) 55%, transparent),
+    0 var(--depth) 0 -1px var(--wall), 0 var(--depth) 0 var(--rim),
+    0 16px 28px -19px color-mix(in srgb, var(--tint) 44%, transparent),
+    0 15px 14px -12px var(--glass-drop);
+  transition: transform var(--duration-base) var(--ease), border-color var(--duration-base), box-shadow var(--duration-base);
 }
+.map-department {
+  position: absolute;
+  inset: -25px 2px auto 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.map-department span { font-weight: 450; font-size: 13px; color: var(--muted-foreground); }
+.map-agent-card[data-lead] { border-top-color: color-mix(in srgb, var(--tint) 68%, var(--rule-strong)); }
+.map-agent-card[data-specialist] { border-radius: 15px; --depth: 3px; }
+.map-agent-card[data-detail] .map-department { font-size: 18px; }
+.map-agent-card[data-detail] .map-department span { font-size: 16px; }
+.map-agent-card[data-detail="overview"] .map-department span { display: none; }
 .map-agent-card[data-root] {
-  padding: 16px 18px;
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--rule-strong));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent), var(--elev-md);
+  --depth: 6px;
+  --rim: color-mix(in srgb, var(--accent) 47%, var(--rule-strong));
+  padding: 12px 16px;
+  border-radius: 21px;
 }
-.map-agent-name { font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.005em; }
-.map-agent-card[data-root] .map-agent-name { font-size: 20px; line-height: 26px; }
-.map-agent-card:hover { border-color: var(--control); background-color: var(--raised); box-shadow: var(--elev-md); }
-.map-agent-card[data-root]:hover { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.map-agent-name { font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.018em; }
+.map-agent-card[data-root] .map-agent-name { font-size: 19px; line-height: 25px; }
+.map-agent-card:hover, .map-agent-card:focus-visible { border-color: var(--tint); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .map-agent-card:hover:not(:active) {
+    transform: perspective(600px) translateY(-3px) rotateX(4deg);
+  }
+}
 .map-agent-card:active { cursor: grabbing; }
-.map-agent-card[aria-pressed=true], .map-agent-card:focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 3px;
-}
+.map-agent-card[aria-pressed=true], .map-agent-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 5px; }
 .map-agent-footer { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.map-agent-card[data-active] { border-color: var(--accent); }
+.map-agent-card[data-active] { --rim: var(--accent); }
+/* Keep the agent name and its status legible as the reporting tree gets larger. */
+.map-agent-card[data-detail] .map-agent-task { display: none; }
+.map-agent-card[data-detail] .map-agent-name { font-size: 21px; line-height: 25px; }
+.map-agent-card[data-detail] .map-agent-footer > span { font-size: 18px; line-height: 20px; }
+.map-agent-card[data-detail="overview"] { justify-content: center; padding: 8px; }
+.map-agent-card[data-detail="overview"] .map-agent-name { font-size: 24px; line-height: 30px; }
+.map-agent-card[data-detail="overview"] .map-agent-footer { padding-left: 56px; }
+.map-agent-card[data-detail="overview"][data-root] .map-agent-footer { padding-left: 66px; }
+.map-agent-card[data-detail="overview"] .map-agent-footer > span { font-size: 21px; line-height: 22px; }
+.map-agent-card[data-detail="overview"] .map-agent-footer .truncate { display: none; }
+.map-agent-card[data-specialist][data-detail] .map-agent-name { font-size: 18px; }
+.map-frame[data-columns] .map-agent-card[data-detail] .map-agent-footer { gap: 3px; }
+.map-frame[data-columns] .map-agent-card[data-detail] .map-agent-footer .truncate { font-size: 16px; }
+.map-frame[data-columns]:not([data-expanded]) .map-canvas { height: max(488px, calc(100dvh - 194px)); }
+@media (max-width: 1023px) {
+  .map-frame[data-columns]:not([data-expanded]) .map-canvas { height: max(470px, calc(100dvh - 226px)); }
+}
+@media (max-width: 639px) {
+  .map-frame[data-columns]:not([data-expanded]) .map-canvas { height: max(470px, calc(100dvh - 260px)); }
+}
 .agent-map-flow .react-flow__handle {
-  pointer-events: none; width: 8px; height: 8px; min-width: 0; min-height: 0; z-index: 1;
-  border: 2px solid var(--background); background: var(--control);
+  pointer-events: none;
+  width: 8px;
+  height: 8px;
+  min-width: 0;
+  min-height: 0;
+  z-index: 1;
+  border: 2px solid var(--map-floor);
+  background: var(--control);
 }
 .agent-map-flow .react-flow__node:has(.map-agent-card[data-active]) .react-flow__handle-top,
 .agent-map-flow .react-flow__node:has(.map-agent-card[data-root]) .react-flow__handle-bottom { background: var(--accent); }
 
-/* Reporting lines: a calm dashed drift when idle, a quicker lime run while work is in flight. */
 .map-link-line {
-  fill: none; stroke: var(--control); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-  stroke-dasharray: 4 6; animation: map-link-flow 2.4s linear infinite;
+  fill: none;
+  stroke: var(--control);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.map-link[data-active] .map-link-line {
-  stroke: var(--accent); stroke-width: 2.25; stroke-dasharray: 7 5;
-  animation: map-link-run 0.5s linear infinite;
-}
-@keyframes map-link-flow { to { stroke-dashoffset: -20; } }
-@keyframes map-link-run { to { stroke-dashoffset: -24; } }
+.map-link[data-active] .map-link-line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 6; }
 .map-link-static { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  .map-link-line, .map-link[data-active] .map-link-line { animation: none; }
   .map-link-marker { display: none; }
   .map-link-static { display: block; }
   .map-agent-card { transition: none; }
+}
+@media (max-width: 960px) {
+  .map-hint { display: none; }
+}
+@media (max-width: 600px) {
+  .map-legend { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .map-toolbar { inset: 10px 10px auto 12px; }
+  /* Keep the short-screen map tall enough for tappable cards. The page can scroll. */
+  .map-canvas { height: max(558px, calc(100dvh - 245px)); }
+  .map-legend i { width: 14px; }
+  .map-toolbar:has(.map-actions > button + button) .map-legend { display: none; }
+  .map-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  .map-actions button { padding-inline: 7px; }
+}
+@media (pointer: coarse) {
+  .agent-map-flow .react-flow__controls-button { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .map-agent-card, .agent-map-flow .react-flow__controls { background: var(--surface); box-shadow: none; }
+  .map-frame::before, .map-first-run::before { display: none; }
 }

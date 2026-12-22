@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Blocks } from "lucide-react";
 
 import { BrandMark } from "@/components/shell/brand";
@@ -22,12 +23,46 @@ const logoFiles: Record<string, { file: string; mode: "mono" | "color" }> = {
   muse: { file: "muse-color", mode: "color" },
   muse_code: { file: "muse-color", mode: "color" },
   gemini: { file: "gemini-color", mode: "color" },
+  antigravity: { file: "antigravity-color", mode: "color" },
   cursor: { file: "cursor", mode: "mono" },
   hermes: { file: "hermesagent", mode: "mono" },
   hermes_cli: { file: "hermesagent", mode: "mono" },
   openclaw: { file: "openclaw-color", mode: "color" },
   opencode: { file: "opencode", mode: "mono" },
 };
+
+/**
+ * Each product's glass tint. One tone per vendor family, so related products read as kin.
+ * The colours live in globals.css as --agent-tone-<tone>, per theme.
+ */
+const productTones = {
+  claude: "claude", claude_code: "claude", claude_duet: "claude",
+  chatgpt: "chatgpt", openai_dot: "openai-dot", codex: "codex",
+  grok_bot: "grok", grok_build: "grok",
+  muse: "muse", muse_code: "muse",
+  gemini: "gemini", antigravity: "antigravity", cursor: "neutral", hermes: "hermes", hermes_cli: "hermes",
+  openclaw: "openclaw", opencode: "neutral", custom: "neutral",
+  demarly: "demarly", managed: "managed",
+} as const satisfies Record<keyof typeof products, string>;
+
+export type AgentTone = (typeof productTones)[keyof typeof productTones];
+
+/** The tone key an agent's emblem uses: what `data-agent-tone` carries. */
+export function agentTone(identity: ProductIdentity): AgentTone {
+  return productTones[resolveProduct(identity)];
+}
+
+/**
+ * Hands an agent's provider colour to anything outside the logo, such as a map card.
+ * Spread it into `style`, then read `var(--agent-tone)` in CSS. A Demarly-run agent takes its own colour.
+ */
+export function agentToneStyle(identity: ProductIdentity): CSSProperties {
+  const product = resolveProduct(identity);
+  const value = product === "managed"
+    ? `var(--managed-${managedColor(identity.managed)})`
+    : `var(--agent-tone-${productTones[product]})`;
+  return { "--agent-tone": value } as CSSProperties;
+}
 
 /** The emblem fills 72% of its tile, leaving clear space of more than 12.5% of its size on each side. */
 const MANAGED_SCALE = 0.72;
@@ -53,8 +88,9 @@ export function AgentLogo({ size = 36, working = false, ...identity }: ProductId
       title={label}
       data-agent-logo={mark}
       data-emblem={size >= 32 ? product : undefined}
+      data-agent-tone={productTones[product]}
       className={`inline-flex shrink-0 items-center justify-center ${bare ? "" : "border"} ${mark === "demarly" ? "border-accent/30 bg-selected text-accent" : bare ? "text-foreground" : "border-rule bg-surface-muted text-foreground"}`}
-      style={bare ? { width: Math.max(size, MANAGED_MIN), height: Math.max(size, MANAGED_MIN) } : { width: size, height: size, borderRadius: Math.round(size * 0.24) }}
+      style={bare ? { width: Math.max(size, MANAGED_MIN), height: Math.max(size, MANAGED_MIN) } : { ...agentToneStyle(identity), width: size, height: size, borderRadius: Math.round(size * 0.24) }}
     >
       {mark === "demarly" ? (
         <BrandMark size={glyph} />

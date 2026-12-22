@@ -2,7 +2,7 @@
    Dark is the default theme, like globals.css. */
 :root,
 [data-theme="dark"] {
-  --managed-eye: #1d1714; /* slot eyes on the pale dark-theme bodies */
+  --managed-eye: #101114; /* slot eyes on the pale dark-theme bodies */
   --managed-lime: #b9c77a;
   --managed-gold: #efd66d;
   --managed-amber: #e3b45f;
@@ -38,7 +38,7 @@
 }
 
 [data-theme="light"] {
-  --managed-eye: #fffbf3; /* slot eyes on the deep light-theme bodies */
+  --managed-eye: #ffffff; /* slot eyes on the deep light-theme bodies */
   --managed-lime: #586222;
   --managed-gold: #755d08;
   --managed-amber: #8a5a0a;

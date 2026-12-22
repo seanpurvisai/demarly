@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Agent } from "@/features/agents/types";
 
-import { filterAgents, findMentionQuery, hasBroadcastMention, insertMention, leadingMention, mentionHandle } from "./mentions";
+import { filterAgents, findMentionQuery, hasBroadcastMention, insertMention, leadingMention, mentionHandle, suggestedAgents } from "./mentions";
 
 const agent = (name: string, over: Partial<Agent> = {}): Agent => ({ id: name, name, title: "", is_orchestrator: false, status: "ready", ...over }) as Agent;
 const roster = [agent("Relay", { is_orchestrator: true }), agent("Claude Code"), agent("Hermes"), agent("Hermes 2"), agent("Mailbox demo", { title: "Research" })];
@@ -72,5 +72,18 @@ describe("leadingMention", () => {
   it("needs the @ at the start and never targets the orchestrator", () => {
     expect(leadingMention("tell @Hermes", roster)).toBeNull();
     expect(leadingMention("@Relay hello", roster)).toBeNull();
+  });
+});
+
+describe("suggestedAgents", () => {
+  it("offers only available direct recipients and excludes ambiguous or broadcast names", () => {
+    const agents = [...roster, agent("CLAUDE_code"), agent("all"), agent("Everyone"), agent("x @all"),
+      agent("Paper", { status: "paused" }), agent("Offline", { status: "offline" })];
+    expect(suggestedAgents(agents).map((a) => a.name)).toEqual(["Hermes", "Hermes 2", "Mailbox demo"]);
+  });
+
+  it("keeps the first six eligible agents in roster order", () => {
+    const agents = Array.from({ length: 9 }, (_, i) => agent("Agent " + i));
+    expect(suggestedAgents(agents)).toEqual(agents.slice(0, 6));
   });
 });

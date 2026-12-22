@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { connectorsApi } from "./api";
 import { ConnectorLogo, errorMessage, LoadError } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshConnectors, useConnectionTools, useConnections, useGrants, useLinks } from "./hooks";
 import { grantCapNote, grantCell, grantModeOptions, indexGrants, KNOWLEDGE_KEY, resolveGrant, writePolicyLabel } from "./logic";
 import { ToolPicker } from "./tool-picker";
@@ -35,11 +36,13 @@ const MODE_GLYPH: Record<GrantMode, LucideIcon> = {
  */
 function WritePolicyNote({ link, onSwitched }: { link: AgentLink; onSwitched: () => void }) {
   const { toast } = useToast();
+  const demo = useConnectorsDemo();
   const [busy, setBusy] = useState(false);
   if (link.write_policy !== "allow") {
     return <p className="mt-0.5 text-caption text-muted-foreground">{writePolicyLabel(link.write_policy)}.</p>;
   }
   const switchToApproval = async () => {
+    if (demo) return demo.blocked();
     setBusy(true);
     try {
       await connectorsApi.requireApproval(link.id);
@@ -141,11 +144,11 @@ export function AccessTab() {
           <Table aria-label="Access by account and connector" className="min-w-[40rem]" onKeyDown={onGridKey}>
             <TableHeader>
               <TableRow>
-                <TableHead className="sticky left-0 z-10 min-w-56 bg-background">Account</TableHead>
+                <TableHead className="sticky left-0 z-10 min-w-36 bg-surface sm:min-w-56">Account</TableHead>
                 {columns.map((c) => (
                   <TableHead key={c.id} className="min-w-36">
                     <span className="flex items-center gap-2">
-                      <ConnectorLogo name={c.name} logoUrl={c.logo_url} className="size-6" />
+                      <ConnectorLogo name={c.name} logoUrl={c.logo_url} toolkit={c.toolkit} className="size-6" />
                       <span className="min-w-0">
                         <span className="block truncate text-small text-foreground">{c.name}</span>
                         {c.status !== "connected" ? <StatusPill status={c.status} variant="plain" className="text-caption" /> : null}
@@ -163,7 +166,7 @@ export function AccessTab() {
             <TableBody>
               {visibleLinks.map((link, r) => (
                 <TableRow key={link.id}>
-                  <TableCell className="sticky left-0 z-10 bg-background py-2 align-top">
+                  <TableCell className="sticky left-0 z-10 bg-surface py-2 align-top">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold">{link.label}</span>
                       <Badge>{link.kind}</Badge>
@@ -244,6 +247,7 @@ function Cell({
 
 function GrantEditor({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const { toast } = useToast();
+  const demo = useConnectorsDemo();
   const { link, type, key, name, grant, connection } = editing;
   const [mode, setMode] = useState<GrantMode>(grant.mode);
   const [picked, setPicked] = useState<Set<string>>(() => new Set(grant.tools ?? []));
@@ -261,6 +265,7 @@ function GrantEditor({ editing, onClose }: { editing: Editing; onClose: () => vo
   const cannotSave = saving || (mode === "custom" && (customCount === 0 || !tools)) || unchanged;
 
   const save = async () => {
+    if (demo) return demo.blocked();
     if (cannotSave) return;
     setSaving(true);
     setError(null);

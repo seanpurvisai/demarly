@@ -12,6 +12,7 @@ import { formatDateTime, formatRelative } from "@/lib/format";
 
 import { connectorsApi } from "./api";
 import { ConnectorLogo } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshConnectors } from "./hooks";
 import { toolAccessSummary } from "./logic";
 import type { Connection } from "./types";
@@ -25,6 +26,7 @@ interface ConnectedProps {
 
 export function ConnectedTab({ connections, onManage, onReconnect, busy }: ConnectedProps) {
   const { toast } = useToast();
+  const demo = useConnectorsDemo();
   const [removing, setRemoving] = useState<Connection | null>(null);
 
   if (!connections.length) return (
@@ -35,15 +37,15 @@ export function ConnectedTab({ connections, onManage, onReconnect, busy }: Conne
 
   return (
     <>
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
         {connections.map((c) => (
           <li key={c.id}>
             <Card className="flex h-full flex-col gap-3 rounded-[12px] p-4">
               <div className="flex items-center gap-3">
-                <ConnectorLogo name={c.name} logoUrl={c.logo_url} />
+                <ConnectorLogo name={c.name} logoUrl={c.logo_url} toolkit={c.toolkit} />
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-body font-semibold">{c.name}</h3>
-                  <p className="truncate text-caption text-muted-foreground" title={c.account_label ?? undefined}>{c.account_label ?? "Account not named"}</p>
+                  {!demo && <p className="truncate text-caption text-muted-foreground" title={c.account_label ?? undefined}>{c.account_label ?? "Account not named"}</p>}
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={`More actions for ${c.name}`} />}>
@@ -78,6 +80,7 @@ export function ConnectedTab({ connections, onManage, onReconnect, busy }: Conne
         destructive
         onConfirm={async () => {
           if (!removing) return;
+          if (demo) return demo.blocked();
           await connectorsApi.disconnect(removing.id);
           await refreshConnectors();
           toast({ title: `${removing.name} disconnected`, tone: "success" });

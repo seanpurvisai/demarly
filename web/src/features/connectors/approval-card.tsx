@@ -12,6 +12,7 @@ import { isApiError } from "@/lib/api";
 
 import { connectorsApi } from "./api";
 import { errorMessage } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshApprovals, refreshConnectors } from "./hooks";
 import { approvalHeadline, displayApp, approvalStatusView, previewEntries, previewPayload, requestedToolkit } from "./logic";
 import { KeyValueList } from "./payload-preview";
@@ -44,6 +45,8 @@ export function ApprovalCard({
   const [busy, setBusy] = useState<Decision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const demo = useConnectorsDemo();
+  const connect = onConnect ?? demo?.blocked;
 
   // The server copy wins once it has left "pending"; until then show what this card just decided.
   const shown = approval.status !== "pending" ? approval : decided && decided.id === approval.id ? decided : approval;
@@ -53,6 +56,7 @@ export function ApprovalCard({
   const toolkit = requestedToolkit(shown);
 
   const decide = async (d: Decision) => {
+    if (demo) return demo.blocked();
     if (inFlight.current) return; // never double-submit
     inFlight.current = true;
     setBusy(d);
@@ -82,8 +86,8 @@ export function ApprovalCard({
   return (
     <Panel aria-busy={busy !== null || undefined} aria-label={approvalHeadline(shown)} className="flex flex-col overflow-hidden rounded-[12px]">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-rule px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-small font-semibold" title={approvalHeadline(shown)}>
+        <div className="min-w-0 flex-[1_1_14rem] [overflow-wrap:anywhere]">
+          <h3 className="text-small font-semibold" title={approvalHeadline(shown)}>
             {approvalHeadline(shown)}
           </h3>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
@@ -102,7 +106,7 @@ export function ApprovalCard({
         {preview ? (
           <>
             {preview.toolkit || preview.tool ? (
-              <p className="text-small">
+              <p className="text-small [overflow-wrap:anywhere]">
                 {preview.toolkit ? <span className="font-semibold">{preview.toolkit}</span> : null}
                 {preview.toolkit && preview.tool ? <span className="text-muted-foreground"> · </span> : null}
                 {preview.tool ? <code className="font-mono text-caption">{preview.tool}</code> : null}
@@ -155,8 +159,8 @@ export function ApprovalCard({
               <Button variant="secondary" pending={busy === "reject"} disabled={busy !== null} onClick={() => void decide("reject")}>
                 Dismiss
               </Button>
-              {onConnect ? (
-                <Button variant={primary ? "primary" : "secondary"} disabled={busy !== null} onClick={() => onConnect(toolkit)}>
+              {connect ? (
+                <Button variant={primary ? "primary" : "secondary"} disabled={busy !== null} onClick={() => connect(toolkit)}>
                   Connect {toolkit ? displayApp(toolkit) : "an app"}
                 </Button>
               ) : (

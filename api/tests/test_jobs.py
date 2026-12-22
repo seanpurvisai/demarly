@@ -134,11 +134,12 @@ async def test_failure_retries_with_backoff_then_succeeds(db, tenant):
             raise ConnectionError(f"upstream down (attempt {job.attempts})")
 
     row = await jobs.enqueue("t.flaky", {}, tenant_id=tenant)
-    assert await jobs.drain() == 1  # first attempt fails; the retry is scheduled in the future
+    # Inspect a single attempt even if a busy runner takes longer than the 50 ms backoff.
+    assert await JobWorker(run_recurring=False).run_once() == 1
     after_first = await _status(db, row["id"])
     assert (after_first["status"], after_first["attempts"]) == ("queued", 1)
     assert "ConnectionError: upstream down (attempt 1)" in after_first["last_error"]
-    assert after_first["run_at"] > datetime.now(UTC) - timedelta(seconds=1)
+    assert after_first["run_at"] >= row["run_at"] + timedelta(seconds=0.05 * 0.85)
 
     assert await jobs.drain(wait_scheduled=True, timeout=5) == 2
     assert attempts == [1, 2, 3]

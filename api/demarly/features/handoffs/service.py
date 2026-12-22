@@ -100,6 +100,15 @@ def utcnow() -> datetime:
 # --------------------------------------------------------------------------------------------
 
 
+def as_record(value: Any) -> dict[str, Any]:
+    """Copy an approval or agent card supplied by another feature."""
+    if isinstance(value, dict):
+        return dict(value)
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    return dict(vars(value))
+
+
 def display_id(row: dict[str, Any]) -> str:
     number = row.get("number")
     return f"HO-{number:04d}" if number else row["public_id"]
@@ -183,12 +192,13 @@ def event_public(row: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------
 
 
-async def _row(tenant_id: UUID, handoff_id: UUID) -> dict[str, Any] | None:
-    return await db.fetchrow("SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2", tenant_id, handoff_id)
+async def _row(tenant_id: UUID, handoff_id: UUID, *, lock: bool = False) -> dict[str, Any] | None:
+    sql = "SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2"
+    return await db.fetchrow(sql + (" FOR UPDATE" if lock else ""), tenant_id, handoff_id)
 
 
-async def _require(tenant_id: UUID, handoff_id: UUID) -> dict[str, Any]:
-    row = await _row(tenant_id, handoff_id)
+async def _require(tenant_id: UUID, handoff_id: UUID, *, lock: bool = False) -> dict[str, Any]:
+    row = await _row(tenant_id, handoff_id, lock=lock)
     if row is None:
         raise NotFound("Handoff not found.")
     return row
@@ -403,7 +413,7 @@ async def append_event(
             f"""
             UPDATE handoffs SET last_event_seq = last_event_seq + 1{lease}{extra}
             WHERE tenant_id = $1 AND id = $2
-            RETURNING *
+            RETURNING {"*" if announce else "last_event_seq"}
             """,
             *args,
         )
@@ -533,18 +543,22 @@ async def _record_usage_event(row: dict[str, Any]) -> None:
     )
 
 
+async def _post_question(row: dict[str, Any]) -> None:
+    await _thread_message(
+        row,
+        kind="question",
+        body=row["question"] or "",
+        data={"question_id": row["question_id"], "question": row["question"]},
+        author_type="agent",
+        author_id=row["agent_id"],
+    )
+
+
 async def _on_enter(previous: dict[str, Any], row: dict[str, Any]) -> None:
     """Side effects of a state change, inside the transition's transaction."""
     state = row["state"]
     if state == NEEDS_INPUT:
-        await _thread_message(
-            row,
-            kind="question",
-            body=row["question"] or "",
-            data={"question_id": row["question_id"], "question": row["question"]},
-            author_type="agent",
-            author_id=row["agent_id"],
-        )
+        await _post_question(row)
     if state in TERMINAL_STATES:
         await _thread_message(row, kind="result", **_result_message(row))
         await _record_usage_event(row)
@@ -739,26 +753,22 @@ async def sync_agent_status(tenant_id: UUID, agent_id: UUID | None) -> None:
         return
     try:
         agent = await db.fetchrow(
-            "SELECT status, paused_at FROM agents WHERE tenant_id = $1 AND id = $2", tenant_id, agent_id
-        )
-        if agent is None or agent["paused_at"] is not None or agent["status"] == "paused":
-            return
-        counts = await db.fetchrow(
             """
-            SELECT count(*) FILTER (WHERE state = 'needs_input') AS asking,
-                   count(*) FILTER (WHERE state = ANY($3::text[])) AS held
-            FROM handoffs
-            WHERE tenant_id = $1 AND agent_id = $2 AND state = ANY($4::text[])
-              AND accepted_at IS NOT NULL
-              AND (lease_expires_at > now() OR (state = 'needs_input' AND lease_expires_at IS NULL))
+            SELECT a.status, bool_or(h.state = 'needs_input') AS asking, count(h.id) AS active
+            FROM agents a
+            LEFT JOIN handoffs h ON h.tenant_id = a.tenant_id AND h.agent_id = a.id
+              AND h.state = ANY($3::text[]) AND h.accepted_at IS NOT NULL
+              AND (h.lease_expires_at > now() OR (h.state = 'needs_input' AND h.lease_expires_at IS NULL))
+            WHERE a.tenant_id = $1 AND a.id = $2 AND a.paused_at IS NULL AND a.status <> 'paused'
+            GROUP BY a.status
             """,
             tenant_id,
             agent_id,
-            sorted(HELD_STATES),
             sorted(HELD_STATES | {NEEDS_INPUT}),
         )
-        assert counts is not None
-        desired = "needs_you" if counts["asking"] else "working" if counts["held"] else "ready"
+        if agent is None:
+            return
+        desired = "needs_you" if agent["asking"] else "working" if agent["active"] else "ready"
         current = agent["status"]
         if desired == current or (desired == "ready" and current not in ("working", "needs_you")):
             return
@@ -954,11 +964,7 @@ async def cancel_handoff(tenant_id: UUID, handoff_id: UUID, *, requested_by: UUI
     from . import dispatch  # late: dispatch imports this module
 
     async with db.transaction():
-        current = await db.fetchrow(
-            "SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE", tenant_id, handoff_id
-        )
-        if current is None:
-            raise NotFound("Handoff not found.")
+        current = await _require(tenant_id, handoff_id, lock=True)
         if current["state"] in TERMINAL_STATES:
             return to_public(current)
         withdrawn = current["state"] in (QUEUED, SENT, STOP_REQUESTED) and await _can_withdraw_unaccepted(current)
@@ -1057,27 +1063,23 @@ async def post_handoff_note(tenant_id: UUID, handoff_id: UUID, *, kind: str, dat
 
 async def read_approvals(tenant_id: UUID, handoff_id: UUID) -> list[dict[str, Any]]:
     """Return recent approval outcomes and mark those events seen for inbox notifications."""
-    async with db.transaction():
-        rows = await db.fetch(
-            """
-            SELECT * FROM handoff_events
+    rows = await db.fetch(
+        """
+        WITH recent AS (
+            SELECT id, handoff_id, seq, kind, data, created_at FROM handoff_events
             WHERE tenant_id = $1 AND handoff_id = $2 AND kind = 'approval'
             ORDER BY seq DESC LIMIT 20
-            """,
-            tenant_id,
-            handoff_id,
+        ), mark_seen AS (
+            UPDATE handoffs SET last_approval_read_seq = latest.seq
+            FROM (SELECT max(seq) AS seq FROM recent) latest
+            WHERE tenant_id = $1 AND id = $2 AND last_approval_read_seq < latest.seq
         )
-        if rows:
-            await db.execute(
-                """
-                UPDATE handoffs SET last_approval_read_seq = $3
-                WHERE tenant_id = $1 AND id = $2 AND last_approval_read_seq < $3
-                """,
-                tenant_id,
-                handoff_id,
-                rows[0]["seq"],
-            )
-    return [event_public(row) for row in reversed(rows)]
+        SELECT * FROM recent ORDER BY seq
+        """,
+        tenant_id,
+        handoff_id,
+    )
+    return [event_public(row) for row in rows]
 
 
 # --------------------------------------------------------------------------------------------
@@ -1130,14 +1132,7 @@ async def ask(
                     continue
                 await append_event(tenant_id, handoff_id, "question", record, fields=fields, now=now)
                 row = await _require(tenant_id, handoff_id)
-                await _thread_message(
-                    row,
-                    kind="question",
-                    body=question,
-                    data={"question_id": question_id, "question": question},
-                    author_type="agent",
-                    author_id=row["agent_id"],
-                )
+                await _post_question(row)
                 await _publish_handoff(row)
             return row
         try:
@@ -1231,11 +1226,7 @@ async def add_follow_up(
     if not text:
         raise BadRequest("The follow-up is empty.")
     async with db.transaction():
-        row = await db.fetchrow(
-            "SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE", tenant_id, handoff_id
-        )
-        if row is None:
-            raise NotFound("Handoff not found.")
+        row = await _require(tenant_id, handoff_id, lock=True)
         if row["state"] in TERMINAL_STATES or row["state"] == STOP_REQUESTED:
             raise HandoffClosed(
                 "This handoff is no longer open, so it cannot take a follow-up.", details={"state": row["state"]}
@@ -1287,9 +1278,7 @@ async def take_pending(
     if another client behind the link has already read it."""
     now = now or utcnow()
     async with db.transaction():
-        row = await db.fetchrow(
-            "SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE", tenant_id, handoff_id
-        )
+        row = await _row(tenant_id, handoff_id, lock=True)
         if row is None:
             return None, []
         answer = row["answer"] if row["answer"] is not None and row["answer_delivered_at"] is None else None
@@ -1414,9 +1403,7 @@ async def acknowledge(tenant_id: UUID, handoff_id: UUID) -> dict[str, Any]:
 
 async def _expire_one(row: dict[str, Any], now: datetime) -> str | None:
     async with db.transaction():
-        current = await db.fetchrow(
-            "SELECT * FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE", row["tenant_id"], row["id"]
-        )
+        current = await _row(row["tenant_id"], row["id"], lock=True)
         if current is None or current["state_version"] != row["state_version"]:
             raise StaleState("The handoff changed in the meantime.")
         if current["state"] == STOP_REQUESTED and await _can_withdraw_unaccepted(current):

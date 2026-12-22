@@ -1,44 +1,90 @@
-/* Light falls across the casing. Keep the artwork flat, and leave small inline marks alone. */
-[data-emblem] {
-  --tint: var(--managed-slate);
-  --glint: var(--foreground);
-  --edge: color-mix(in srgb, var(--tint) 32%, var(--rule-strong));
-  --face: color-mix(in srgb, var(--tint) 14%, var(--surface));
-  border-color: var(--edge);
+/* Vendor artwork sits above the bevel and reflection. The display and map
+   use the same theme token through agentToneStyle. */
+/* Small inline marks (under 32px): a flat, quiet tint. No depth to blur at that size. */
+[data-agent-logo][data-agent-tone]:not([data-emblem]):not([data-agent-tone="managed"]):not([data-agent-tone="demarly"]) {
+  border-color: color-mix(in srgb, var(--agent-tone) 30%, var(--rule));
+  background: color-mix(in srgb, var(--agent-tone) 9%, var(--surface-muted));
+}
+
+/* The glass casing, 32px and up. */
+[data-emblem]:not([data-emblem="managed"]) {
+  --tint: var(--agent-tone, var(--agent-tone-neutral));
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--tint) var(--glass-ink-mix), var(--glass-ink));
+  border-color: color-mix(in srgb, var(--tint) var(--glass-edge-mix), transparent);
   background:
-    radial-gradient(ellipse 105% 65% at 26% -15%, color-mix(in srgb, var(--glint) 20%, transparent), transparent),
-    linear-gradient(165deg, color-mix(in srgb, var(--tint) 24%, var(--raised)), var(--face) 56%, var(--surface-muted));
+    /* light through the body pools at the base, like a lens throwing a caustic */
+    radial-gradient(115% 70% at 50% 120%, color-mix(in srgb, var(--tint) var(--glass-glow-mix), transparent), transparent 64%),
+    /* the body: tone held near the top, clearing toward the bottom */
+    linear-gradient(162deg,
+      color-mix(in srgb, var(--tint) var(--glass-face-mix), var(--glass-ground)),
+      color-mix(in srgb, var(--tint) var(--glass-deep-mix), var(--glass-deep)) 70%);
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--glint) 22%, transparent),
-    inset 0 -2px 0 color-mix(in srgb, var(--scrim) 36%, transparent),
-    0 1px 0 var(--edge),
-    var(--elev-sm);
+    inset 0 1px 0 var(--glass-rim), /* top edge catching the light */
+    inset 0 -1px 0 color-mix(in srgb, var(--tint) 45%, transparent), /* lit lower edge */
+    inset 0 -12px 16px -14px color-mix(in srgb, var(--tint) 70%, transparent),
+    0 1px 1px var(--glass-drop),
+    0 10px 20px -12px color-mix(in srgb, var(--tint) 55%, transparent); /* coloured light thrown onto the page */
 }
 
-[data-theme="light"] [data-emblem] {
-  --glint: var(--raised);
-  --edge: color-mix(in srgb, var(--tint) 28%, var(--rule));
-  --face: color-mix(in srgb, var(--tint) 12%, var(--surface));
+/* Specular sheen across the upper half, curved like a domed face. It sits behind the mark to keep it crisp. */
+[data-emblem]:not([data-emblem="managed"])::before {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 46% 1px;
+  z-index: -1;
+  border-radius: inherit;
+  border-bottom-left-radius: 50% 28%;
+  border-bottom-right-radius: 50% 28%;
+  background: linear-gradient(180deg, var(--glass-sheen), transparent);
+  pointer-events: none;
 }
 
-[data-emblem][data-agent-logo="claude"],
-[data-emblem][data-agent-logo="claude-duet"] { --tint: var(--managed-terracotta); }
-[data-emblem][data-agent-logo="openai-dot"],
-[data-emblem="chatgpt"] { --tint: var(--managed-jade); }
-[data-emblem][data-agent-logo="grok"] { --tint: var(--managed-graphite); }
-[data-emblem][data-agent-logo="meta"],
-[data-emblem="codex"] { --tint: var(--managed-azure); }
-[data-emblem][data-agent-logo="nous"] { --tint: var(--managed-gold); }
-[data-emblem="openclaw"] { --tint: var(--managed-crimson); }
-[data-emblem="demarly"] { --tint: var(--accent); }
+/* A cut bevel: bright on the top-left facet, toned on the bottom-right. */
+[data-emblem]:not([data-emblem="managed"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(140deg, var(--glass-rim), transparent 34%, transparent 66%, color-mix(in srgb, var(--tint) 55%, transparent));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  pointer-events: none;
+}
 
-/* The thread node always sits on a plain surface, including while it is working. */
+/* The mark sits a hair inside the glass. */
+[data-emblem]:not([data-emblem="managed"]) > img,
+[data-emblem]:not([data-emblem="managed"]) > span[aria-hidden],
+[data-emblem]:not([data-emblem="managed"]) > svg {
+  filter: drop-shadow(0 1px 0.5px var(--glass-glyph-shadow));
+}
+
+/* The Demarly mark keeps its lime; the glass around it stays clear. */
+[data-emblem="demarly"] {
+  --glass-face-mix: 14%;
+  --glass-glow-mix: 34%;
+  color: var(--accent);
+}
+
+/* The thread node always sits on a plain surface, including while it is working.
+   Its own colour and shape come from managed-mark.tsx and are left alone. */
 [data-emblem="managed"] {
-  --tint: var(--control);
+  border-color: color-mix(in srgb, var(--control) 32%, var(--rule-strong));
   background: var(--surface-muted);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 10%, transparent), var(--elev-sm);
 }
 
 @media (forced-colors: active) {
-  [data-emblem] { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  [data-emblem],
+  [data-agent-logo][data-agent-tone] { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  [data-emblem]::before,
+  [data-emblem]::after { display: none; }
+  [data-agent-logo] > img,
+  [data-agent-logo] > span[aria-hidden] { filter: none; }
   [data-agent-logo] > span[aria-hidden] { forced-color-adjust: none; color: CanvasText; }
 }

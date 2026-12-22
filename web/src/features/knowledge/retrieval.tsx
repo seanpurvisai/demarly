@@ -1,8 +1,7 @@
 "use client";
 // "What an agent will get": run a query against the same search agents use, see ranked hits with
 // citation ids and scores, and copy the call an agent makes to reach the same thing.
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Link, { usePathname, useRouter, useSample, useSearchParams } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +27,7 @@ const MATCH_LABEL: Record<MatchKind, string> = { keyword: "Keyword", vector: "Se
 const LIMITS = { "5": "5 results", "8": "8 results", "12": "12 results", "20": "20 results" };
 
 export function Retrieval() {
+  const sample = useSample();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -42,7 +42,8 @@ export function Retrieval() {
     router.replace(q ? `${pathname}?q=${encodeURIComponent(q)}` : pathname, { scroll: false });
   };
 
-  const snippets = useMemo(() => buildAgentSnippets(submitted || text, Number(limit), API_BASE_URL), [submitted, text, limit]);
+  const base = sample ? "https://workspace.example.com/api" : API_BASE_URL;
+  const snippets = useMemo(() => buildAgentSnippets(submitted || text, Number(limit), base), [submitted, text, limit, base]);
   const modeLabel = data ? (data.mode === "hybrid" ? "Keyword and semantic search" : "Keyword search") : null;
 
   return (

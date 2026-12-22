@@ -7,7 +7,7 @@ import { fetcher } from "@/lib/swr";
 
 import { computerApi, liveViewUrl, type ComputerStatus } from "./api";
 import { ComputerPanel } from "./computer-panel";
-import { computerPill, computerStateMessage, readFrameReport, statusRefresh } from "./model";
+import { computerPill, readFrameReport, statusRefresh } from "./model";
 
 const AGENT = "4b0f6a4e-0000-4000-8000-000000000001";
 
@@ -41,13 +41,6 @@ describe("computer model", () => {
     expect(computerPill(status({ state: "unavailable" })).label).toBe("Not available");
   });
 
-  it("explains a screen that failed for lack of screen tools", () => {
-    const failed = status({ state: "error", error_code: "desktop_tools_missing", message: "The screen could not start." });
-    expect(computerStateMessage(failed)).toMatch(/lacks the screen tools/);
-    expect(computerStateMessage(status({ state: "error", error_code: "screen_tools_digest_mismatch" }))).toMatch(/Reconnect/);
-    expect(computerStateMessage(status({ state: "error", error_code: "other", message: "API words." }))).toBe("API words.");
-    expect(computerStateMessage(status({ error_code: "desktop_tools_missing", message: "Live." }))).toBe("Live.");
-  });
 
   it("asks again quickly only while starting", () => {
     expect(statusRefresh(status({ state: "booting" }))).toBe(2000);
@@ -119,12 +112,22 @@ describe("ComputerPanel", () => {
   });
 
   it("says why the screen failed when the VM lacks the screen tools", async () => {
-    mount(() => json(status({ state: "error", screen_available: false, error_code: "desktop_tools_missing", message: "The screen could not start." })));
+    mount(() => json(status({ state: "error", screen_available: false, error_code: "desktop_tools_missing", message: "This computer lacks the screen tools needed to start." })));
     const reasons = await screen.findAllByText(/This computer lacks the screen tools/);
-    expect(reasons.length).toBeGreaterThan(0);
+    expect(reasons).toHaveLength(1);
     expect(screen.queryByText("The screen could not start.")).toBeNull();
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeTruthy();
     expect(screen.getByText("Not responding")).toBeTruthy();
+  });
+
+  it("offers recovery when a live thumbnail fails, without starting anything automatically", async () => {
+    const f = mount((url) => url.endsWith("/screenshot") ? new Response(null, { status: 502 }) : json(status()));
+    const reconnect = await screen.findByRole("button", { name: "Reconnect" });
+    expect(f.mock.calls.some((c) => String(c[0]).endsWith("/start"))).toBe(false);
+    fireEvent.click(reconnect);
+    await waitFor(() => expect(f.mock.calls.some((c) =>
+      String(c[0]).endsWith("/start") && c[1]?.body === JSON.stringify({ reconnect: true }),
+    )).toBe(true));
   });
 
   it("shows the live thumbnail and opens the sandboxed live view", async () => {

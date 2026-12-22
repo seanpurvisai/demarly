@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Variants:
- * - primary       solid lime. ONE per view: the next useful action.
+ * - primary       high contrast. ONE per view: the next useful action.
  * - secondary     raised surface with a quiet edge. The default for everything else.
  * - ghost         no fill until hover; toolbars, row actions, icon buttons.
  * - danger        solid red; only inside a confirm step (ConfirmDialog) for destructive work.
@@ -28,12 +28,12 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: [
-          "border-transparent bg-primary text-primary-foreground shadow-xs",
+          "border-transparent bg-primary text-primary-foreground shadow-[var(--elev-xs)]",
           "hover:bg-primary-hover active:bg-primary-pressed aria-expanded:bg-primary-hover",
           "disabled:hover:bg-primary data-disabled:hover:bg-primary",
         ],
         secondary: [
-          "border-rule-strong bg-surface text-foreground shadow-xs",
+          "border-rule-strong bg-surface text-foreground shadow-[var(--elev-xs)]",
           "hover:bg-raised active:bg-raised aria-expanded:bg-raised [&_svg]:text-muted-foreground hover:[&_svg]:text-foreground",
           "disabled:hover:bg-surface data-disabled:hover:bg-surface",
         ],

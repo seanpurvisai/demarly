@@ -11,11 +11,12 @@ arguments in `details`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
 from demarly import db
-from demarly.events import TOPIC_TENANT, publish
+from demarly.events import TOPIC_TENANT, publish_rows
 
 ACTOR_TYPES = ("user", "link", "agent", "orchestrator", "system")
 MAX_PAGE = 200
@@ -33,12 +34,33 @@ async def log_activity(
     notify: bool = True,
 ) -> dict[str, Any]:
     """Append one activity row and return it. Joins the caller's transaction when there is one."""
+    rows = await log_activities(
+        tenant_id, [entity_id], actor_type=actor_type, actor_id=actor_id, action=action,
+        entity_type=entity_type, details=details, notify=notify,
+    )
+    return rows[0]
+
+
+async def log_activities(
+    tenant_id: UUID,
+    entity_ids: Sequence[UUID | str | None],
+    *,
+    actor_type: str,
+    action: str,
+    actor_id: UUID | None = None,
+    entity_type: str | None = None,
+    details: dict[str, Any] | None = None,
+    notify: bool = True,
+) -> list[dict[str, Any]]:
+    """Record the same action on several entities, retaining one row and event per entity."""
     if actor_type not in ACTOR_TYPES:
         raise ValueError(f"unknown actor_type {actor_type!r}; expected one of {ACTOR_TYPES}")
-    row = await db.fetchrow(
+    if not entity_ids:
+        return []
+    rows = await db.fetch(
         """
         INSERT INTO activity_log (tenant_id, actor_type, actor_id, action, entity_type, entity_id, details)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        SELECT $1, $2, $3, $4, $5, id, $7 FROM unnest($6::text[]) WITH ORDINALITY AS e(id, ord) ORDER BY ord
         RETURNING id, tenant_id, seq, actor_type, actor_id, action, entity_type, entity_id, details, created_at
         """,
         tenant_id,
@@ -46,13 +68,13 @@ async def log_activity(
         actor_id,
         action,
         entity_type,
-        str(entity_id) if entity_id is not None else None,
+        [str(value) if value is not None else None for value in entity_ids],
         details or {},
     )
-    assert row is not None
+    rows.sort(key=lambda row: row["seq"])
     if notify:
-        await publish(tenant_id, TOPIC_TENANT, row, event="activity", seq=row["seq"])
-    return row
+        await publish_rows(tenant_id, TOPIC_TENANT, rows, event="activity")
+    return rows
 
 
 async def list_activity(

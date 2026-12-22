@@ -89,6 +89,25 @@ async def test_handoff_waits_while_a_person_has_control_then_starts_on_hand_back
     assert len(starts) == 1
 
 
+async def test_stopped_screen_releases_queued_work(client, drain_jobs, starts, monkeypatch):
+    from demarly.features.agent_computer.provider import FakeComputerProvider, ProviderError
+
+    agent = await make_agent(client, drain_jobs)
+    await take(client, agent)
+    held = await new_handoff(client, agent)
+    await drain_jobs()
+    assert (await handoff(client, held))["state"] == "queued" and not starts
+
+    async def stopped(self, sandbox_id):
+        raise ProviderError("desktop_not_running", "The desktop stopped.")
+
+    monkeypatch.setattr(FakeComputerProvider, "screenshot", stopped)
+    assert (await client.get(f"{BASE}/{agent}/computer/screenshot")).status_code == 409
+    # A confirmed stop wakes the queue without waiting for the periodic sweep.
+    await drain_jobs()
+    assert (await handoff(client, held))["state"] == "done" and len(starts) == 1
+
+
 async def test_handoff_starts_after_the_control_lease_expires(client, db, tenant, drain_jobs, starts):
     agent = await make_agent(client, drain_jobs)
     await take(client, agent)

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from demarly.features.managed_agents.boat import _STAGE_CHUNK, RELEASE_CHUNK_BYTES, BoatClient
+from demarly.features.managed_agents.boat import BoatClient, stage_chunks
 from demarly.features.managed_agents.provider import ProviderError
 
 from .provider import DesktopState, LiveTarget, Policy, Screenshot
@@ -243,12 +243,7 @@ class BoatComputerProvider:
         if hashlib.sha256(data).hexdigest() != bundle.sha256:
             raise ProviderError("invalid_screen_tools", "the screen tools bundle digest does not match")
         directory = f"{SCREEN_TOOLS_STAGE}/{bundle.sha256}"
-        for offset in range(0, len(data), RELEASE_CHUNK_BYTES):
-            script = _STAGE_CHUNK.format(directory=directory, index=f"{offset // RELEASE_CHUNK_BYTES:04d}")
-            chunk = base64.b64encode(data[offset : offset + RELEASE_CHUNK_BYTES]).decode("ascii")
-            result = await self._run(sandbox_id, script, stdin=chunk, timeout=60)
-            if result.get("exitCode") != 0:
-                raise ProviderError("screen_tools_upload_failed", retryable=True)
+        await stage_chunks(self.client, sandbox_id, directory, data, error_code="screen_tools_upload_failed")
         result = await self._run(sandbox_id, _INSTALL_TOOLS.format(sha=bundle.sha256), timeout=INSTALL_TIMEOUT)
         word = _first_word(result)
         if result.get("exitCode") == 65 or word == "digest-mismatch":
@@ -261,11 +256,16 @@ class BoatComputerProvider:
             )
 
     async def desktop_state(self, sandbox_id: str) -> DesktopState:
+        """The desktop's state as the VM reports it. Raises on any other answer: a failed or
+        unclear check must never read as a stopped desktop."""
         task = _INSTALLS.get(sandbox_id)
         if task is not None and not task.done():
             return "booting"
-        word = _first_word(await self._run(sandbox_id, DESKTOP_STATE, timeout=30))
-        return word if word in ("running", "booting", "stopped") else "stopped"  # type: ignore[return-value]
+        result = await self._run(sandbox_id, DESKTOP_STATE, timeout=30)
+        word = _first_word(result)
+        if result.get("exitCode") not in (0, None) or word not in ("running", "booting", "stopped"):
+            raise ProviderError("desktop_state_unknown", "the VM did not report the screen state", retryable=True)
+        return word  # type: ignore[return-value]
 
     async def screenshot(self, sandbox_id: str) -> Screenshot:
         result = await self._run(sandbox_id, SCREENSHOT, timeout=45)

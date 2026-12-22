@@ -1,4 +1,7 @@
 "use client";
+import { List, Network } from "lucide-react";
+
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatRelative } from "@/lib/format";
@@ -9,6 +12,23 @@ import { isManaged, managedPill } from "./managed-model";
 import { products, resolveProduct } from "./products";
 import { agentLocation } from "./team";
 import type { Agent } from "./types";
+
+export type AgentView = "map" | "list";
+
+export function AgentViewSwitch({ value, onChange }: { value: AgentView; onChange: (view: AgentView) => void }) {
+  return (
+    <SegmentedControl<AgentView>
+      aria-label="Agent view"
+      variant="tray"
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: "map", icon: <Network size={15} />, label: "Map" },
+        { value: "list", icon: <List size={15} />, label: "List" },
+      ]}
+    />
+  );
+}
 
 /** The map as a table: the default below 840 px and the plain alternative at any width. */
 export function AgentList({ agents, selectedId, onOpen }: { agents: Agent[]; selectedId: string | null; onOpen: (id: string) => void }) {

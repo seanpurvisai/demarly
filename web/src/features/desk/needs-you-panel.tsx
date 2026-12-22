@@ -2,7 +2,7 @@
 // "Needs you": what is waiting on the user, in the server's order. Each item can be dealt with in
 // place or opened in its thread.
 import { Check, TriangleAlert, X } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import type { ApiError } from "@/lib/api";
 
 import { AgentAvatar, useAgent } from "./agent-chip";
 import { refreshDesk } from "./hooks";
-import { threadHref } from "./threads-rail";
+import { threadHref } from "./routes";
 import type { NeedsYou, NeedsYouItem } from "./types";
 
 function Where({ item }: { item: NeedsYouItem }) {
@@ -60,6 +60,15 @@ function Item({ item }: { item: NeedsYouItem }) {
     }
   };
 
+  if (item.kind === "approval" && item.approval) {
+    return (
+      <li className="flex flex-col gap-2">
+        <ApprovalCard approval={item.approval} />
+        <Where item={item} />
+      </li>
+    );
+  }
+
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-rule bg-surface p-3 shadow-xs">
       <p className="flex items-center gap-2 text-caption">
@@ -70,21 +79,15 @@ function Item({ item }: { item: NeedsYouItem }) {
         {item.created_at ? <span className="tabular text-subtle-foreground">{formatRelative(item.created_at)}</span> : null}
       </p>
 
-      {item.kind === "approval" && item.approval ? (
-        <ApprovalCard approval={item.approval} />
-      ) : (
-        <>
-          <p className="flex items-start gap-2 text-small font-semibold break-words">
-            {item.agent_id || item.handoff?.agent_id ? (
-              <span className="mt-px shrink-0">
-                <AgentAvatar agent={agentFor} size={20} />
-              </span>
-            ) : null}
-            <span className="min-w-0">{item.title}</span>
-          </p>
-          {item.detail ? <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{item.detail}</p> : null}
-        </>
-      )}
+      <p className="flex items-start gap-2 text-small font-semibold break-words">
+        {item.agent_id || item.handoff?.agent_id ? (
+          <span className="mt-px shrink-0">
+            <AgentAvatar agent={agentFor} size={20} />
+          </span>
+        ) : null}
+        <span className="min-w-0">{item.title}</span>
+      </p>
+      {item.detail ? <p className="text-small break-words whitespace-pre-wrap text-muted-foreground">{item.detail}</p> : null}
       {item.kind === "question" && item.handoff ? <ReplyBox handoff={item.handoff} mode="answer" compact onSent={() => void refreshDesk()} /> : null}
       {failure && item.handoff ? (
         <div>
@@ -100,6 +103,7 @@ function Item({ item }: { item: NeedsYouItem }) {
 }
 
 export function NeedsYouPanel({ data, error, isLoading, onRetry }: { data: NeedsYou | undefined; error?: ApiError; isLoading: boolean; onRetry: () => void }) {
+  const sample = useSample();
   const [all, setAll] = useState(false);
   return (
     <section aria-label="Needs you" className="flex h-full min-h-0 flex-col">
@@ -122,8 +126,19 @@ export function NeedsYouPanel({ data, error, isLoading, onRetry }: { data: Needs
             <span className="flex size-9 items-center justify-center rounded-full bg-success-soft text-success">
               <Check className="size-4.5" aria-hidden="true" />
             </span>
-            <p className="text-small font-medium">All clear</p>
-            <p className="text-caption text-muted-foreground">Approvals, questions from agents and failed handoffs show up here.</p>
+            {sample ? (
+              <>
+                <p className="text-small font-medium">No open questions in chat</p>
+                <Link href="/connectors?tab=approvals" className="text-small text-accent underline underline-offset-4">
+                  View approvals in Connections
+                </Link>
+              </>
+            ) : (
+              <>
+                <p className="text-small font-medium">All clear</p>
+                <p className="text-caption text-muted-foreground">Approvals, questions from agents and failed handoffs show up here.</p>
+              </>
+            )}
           </div>
         ) : (
           <>

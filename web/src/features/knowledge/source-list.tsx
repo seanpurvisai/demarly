@@ -1,7 +1,7 @@
 "use client";
 // Sources with live status. Ready sources link to their page; failed ones show the error and retry.
 import { Ellipsis } from "lucide-react";
-import Link from "next/link";
+import Link, { useSample } from "@/lib/workspace";
 import { useState } from "react";
 import { useSWRConfig } from "swr";
 
@@ -14,7 +14,8 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import { formatBytes, formatRelative } from "@/lib/format";
 
-import { KB_PATHS, knowledgeApi, pageHref, sourceDownloadUrl } from "./api";
+import { KB_PATHS, pageHref, sourceDownloadUrl } from "./api";
+import { useKnowledgeApi } from "./client";
 import { useRefreshKnowledge } from "./hooks";
 import { mergeSource } from "./live";
 import type { Source } from "./types";
@@ -31,6 +32,7 @@ export function SourceList({ sources, limit }: { sources: Source[]; limit?: numb
 }
 
 export function SourceActionsMenu({ source, onDelete }: { source: Source; onDelete: () => void }) {
+  const sample = useSample();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${source.title}`} />}>
@@ -38,7 +40,7 @@ export function SourceActionsMenu({ source, onDelete }: { source: Source; onDele
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {source.page_id ? <DropdownMenuItem render={<Link href={pageHref(source.page_id)} />}>Open page</DropdownMenuItem> : null}
-        <DropdownMenuItem render={<a href={sourceDownloadUrl(source.id)} download />}>Download original</DropdownMenuItem>
+        {!sample && <DropdownMenuItem render={<a href={sourceDownloadUrl(source.id)} download />}>Download original</DropdownMenuItem>}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="danger" onClick={onDelete}>
           Delete source…
@@ -50,6 +52,7 @@ export function SourceActionsMenu({ source, onDelete }: { source: Source; onDele
 
 /** Retry a failed source and keep the cache current. */
 export function useRetrySource() {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const { mutate } = useSWRConfig();
   const [pending, setPending] = useState(false);
@@ -81,6 +84,7 @@ export function DeleteSourceDialog({
   onOpenChange: (open: boolean) => void;
   onDeleted?: () => void;
 }) {
+  const knowledgeApi = useKnowledgeApi();
   const { toast } = useToast();
   const refresh = useRefreshKnowledge();
   return (

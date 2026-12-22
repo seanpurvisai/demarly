@@ -1,0 +1,443 @@
+/* The knowledge workspace: explorer, tab strip, and notes with their connections panel. */
+
+/* ---------- Frame ---------- */
+.kb-shell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  height: 100%;
+  overflow: clip;
+  font-size: 13px;
+}
+.kb-explorer,
+.kb-workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kb-explorer {
+  flex: none;
+  width: clamp(238px, 18.5vw, 302px);
+  border-right: 1px solid var(--rule);
+  background: var(--surface-muted);
+}
+.kb-workspace,
+.kb-pane,
+.kb-files {
+  flex: 1;
+  min-height: 0;
+}
+.kb-files,
+.kb-pane {
+  overflow: auto;
+}
+.kb-pane {
+  container-type: inline-size;
+}
+.kb-scrim,
+.kb-explorer .kb-close-drawer {
+  display: none;
+}
+
+/* ---------- Tab strip ---------- */
+.kb-tabbar,
+.kb-explorer-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 45px;
+  padding-inline: 9px;
+  border-bottom: 1px solid var(--rule);
+}
+.kb-tabbar {
+  background: var(--surface-muted);
+}
+.kb-tabs {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.kb-tabs > div,
+.kb-tabs a,
+.kb-tabs button,
+.kb-tabbar > a,
+.kb-tools a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kb-tabs > div {
+  flex: none;
+  gap: 0;
+  border-inline-end: 1px solid var(--rule);
+}
+.kb-tabs a {
+  height: 100%;
+  padding-inline: 14px;
+}
+.kb-tabs a > span {
+  max-width: 17ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb-tabs button,
+.kb-tabbar > a {
+  padding: 7px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.kb-tabs button {
+  margin: 0 5px 0 -9px;
+}
+.kb-tabs > div:hover,
+.kb-tabbar > a:hover,
+.kb-tabs button:hover,
+.kb-tools a:hover,
+.kb-tools a[aria-current] {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.kb-tabs > div:has([aria-current]) {
+  background: var(--background);
+  box-shadow: inset 0 2px var(--accent);
+}
+.kb-tabs a[aria-current] {
+  color: var(--foreground);
+}
+/* The strip clips its overflow, so focus rings are drawn inside. */
+.kb-tabs :is(a, button):focus-visible {
+  outline-offset: -3px;
+}
+.kb-dirty {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+/* ---------- Explorer ---------- */
+.kb-explorer-title {
+  padding-left: 17px;
+}
+.kb-explorer-title h2 {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+}
+.kb-import {
+  flex: none;
+  max-height: 42%;
+  padding: 14px 12px 10px;
+  overflow-y: auto;
+}
+.kb-import input[type="search"] {
+  height: 34px;
+  background: var(--background);
+}
+.kb-upload {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.kb-upload .kb-drop {
+  position: relative;
+  flex: 1;
+  flex-direction: row;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px;
+  border-radius: 9px;
+}
+.kb-upload .kb-drop > span {
+  width: auto;
+  height: auto;
+  margin: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+}
+.kb-upload .kb-drop > p {
+  font-size: 12px;
+}
+/* The accepted file types stay available to assistive technology through aria-describedby. */
+.kb-upload .kb-drop > p[id] {
+  position: absolute;
+  width: 1px;
+  clip-path: inset(50%);
+}
+.kb-pasted {
+  margin-top: 10px;
+}
+.kb-pasted li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+}
+.kb-pasted li > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-pasted a:hover {
+  text-decoration: underline;
+}
+.kb-files {
+  padding: 0 12px 12px;
+}
+.kb-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 4px 7px;
+  font-weight: 600;
+}
+.kb-caption span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.kb-files [role="tree"] {
+  margin-inline: -7px;
+}
+.kb-files [role="treeitem"] {
+  gap: 6px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  scroll-margin: 12px;
+}
+.kb-files [role="treeitem"]:not([aria-level="1"]) {
+  color: var(--muted-foreground);
+}
+.kb-files [role="treeitem"][aria-selected="true"] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+.kb-files [role="treeitem"] [data-chevron] {
+  width: 14px;
+}
+.kb-files [role="treeitem"] > svg {
+  width: 15px;
+  margin-right: 2px;
+}
+/* Record counts are noise beside single notes; folders keep the number of pages inside. */
+.kb-files [role="treeitem"]:not([aria-expanded]) > span:last-child {
+  display: none;
+}
+.kb-tools {
+  flex: none;
+  max-height: 32%;
+  padding: 8px;
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+}
+.kb-tools a {
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 9px;
+}
+.kb-tools a > span {
+  margin-left: auto;
+}
+
+/* Keep in step with NARROW in shell.tsx. */
+@media (min-width: 1001px) {
+  .kb-shell[data-collapsed="true"] .kb-explorer {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .kb-explorer {
+    display: none;
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 22;
+    width: min(304px, 88vw);
+    box-shadow: var(--elev-lg);
+  }
+  .kb-shell[data-drawer="true"] .kb-explorer,
+  .kb-explorer .kb-close-drawer {
+    display: flex;
+  }
+  .kb-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 21;
+    background: var(--scrim);
+  }
+}
+@media (pointer: coarse) {
+  .kb-tabs button,
+  .kb-tabbar > a {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .kb-tools a,
+  .kb-files [role="treeitem"] {
+    min-height: 44px;
+  }
+}
+
+/* ---------- Notes: headings, links and the panel share the section ink ---------- */
+.kb-note {
+  display: flex;
+  height: 100%;
+}
+.kb-reader {
+  flex: 1;
+  min-width: 0;
+  max-width: 850px;
+  overflow: auto;
+  padding: clamp(18px, 3cqw, 42px) clamp(18px, 4cqw, 52px);
+}
+.kb-reader [data-slot="page-header"] {
+  margin-bottom: 14px;
+}
+.kb-reader [data-slot="page-header"] > div {
+  align-items: flex-start;
+}
+.kb-reader [data-slot="page-header"] h1 {
+  font-size: clamp(24px, 3cqw, 32px);
+  line-height: 1.24;
+  overflow-wrap: anywhere;
+}
+.kb-reader [data-slot="page-header"] h1 + p {
+  font-size: 12px;
+}
+.kb-crumbs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+}
+.kb-crumbs a:hover {
+  text-decoration: underline;
+}
+.kb-crumbs a::after {
+  content: "/" / "";
+  display: inline-block;
+  margin-left: 7px;
+  color: var(--control);
+}
+.kb-prose {
+  overflow-wrap: anywhere;
+}
+.kb-prose :is(p, li) {
+  font-size: 15px;
+  line-height: 1.77;
+}
+.kb-prose :is(h2, h3, h4, h5, h6) {
+  color: var(--section);
+  scroll-margin-top: 18px;
+  letter-spacing: -0.02em;
+}
+.kb-prose :is(h2, h3) {
+  font-size: 19px;
+}
+.kb-prose li::marker {
+  color: var(--section);
+}
+.kb-prose blockquote {
+  padding: 12px 16px;
+  border-color: var(--section);
+  background: color-mix(in srgb, var(--section) 8%, transparent);
+}
+.kb-prose table {
+  overflow-wrap: normal;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.kb-prose thead {
+  background: var(--surface);
+}
+.kb-wikilink {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 3px;
+}
+.kb-wikilink:hover {
+  text-decoration-color: currentColor;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.kb-note-panel {
+  flex: none;
+  width: clamp(210px, 25cqw, 285px);
+  overflow-y: auto;
+  border-left: 1px solid var(--rule);
+  background: var(--surface-muted);
+}
+.kb-note-panel section {
+  padding: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.kb-note-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.kb-note-panel h2 svg {
+  width: 15px;
+  height: 15px;
+  color: var(--section);
+}
+.kb-note-panel h2 span {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.kb-note-panel :is(section > a, button, p) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding-block: 4px;
+  text-align: left;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.kb-note-panel :is(section > a, button):hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.kb-note-panel i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.kb-local {
+  width: 100%;
+  max-height: 155px;
+}
+.kb-local a:is(:hover, :focus-visible) > circle {
+  stroke: var(--foreground);
+  stroke-width: 2px;
+}
+.kb-connections-sheet .kb-note-panel {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  font-size: 14px;
+}
+.kb-connections-sheet .kb-note-panel section { padding: 16px 20px; }
+.kb-connections-sheet .kb-note-panel :is(section > a, button) { padding-block: 9px; }

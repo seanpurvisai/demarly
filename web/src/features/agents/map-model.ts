@@ -7,73 +7,122 @@ export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 export type LayoutEdge = { id: string; source: string; target: string; /** px above the child's top where the line turns */ drop: number };
 
-export const NODE_W = 242;
-export const NODE_H = 106;
+export const NODE_W = 222;
+export const NODE_H = 96;
 /** Horizontal space between neighbouring cards, and the width of the trunk channel. */
-export const COLUMN_GAP = 36;
+export const COLUMN_GAP = 32;
 /** Space between a parent and its first row of reports. */
-export const LEVEL_GAP = 84;
+export const LEVEL_GAP = 64;
 /** Space between two wrapped rows of the same parent's reports. */
-export const WRAP_GAP = 52;
+export const WRAP_GAP = 46;
 /** More direct reports than this wrap into rows of this many around a central trunk. */
 export const MAX_ROW = 4;
 /** Room kept free around every card when placing one that has no saved position. */
 const PLACE_MARGIN = 16;
 
 export function nodeSize(agent: Pick<Agent, "is_orchestrator">): Size {
-  return agent.is_orchestrator ? { width: 288, height: 124 } : { width: NODE_W, height: NODE_H };
+  return agent.is_orchestrator ? { width: 250, height: 108 } : { width: NODE_W, height: NODE_H };
+}
+
+const LEAD = { width: 270, height: NODE_H };
+const SPECIALIST = { width: LEAD.width - 22, height: NODE_H };
+
+/**
+ * A shallow team with named departments reads left to right, with specialists stacked
+ * under their own lead. IDs, never display names or provider types, identify the groups.
+ * Fall back to the general tree if the team has changed shape.
+ */
+export function departmentLayout(agents: Agent[], departments: ReadonlyMap<string, string>, folded = false) {
+  const root = agents.find((a) => a.is_orchestrator);
+  if (!root || !departments.size) return null;
+  const pitch = LEAD.width + COLUMN_GAP;
+  const count = folded ? Math.min(2, departments.size) : departments.size;
+  const positions: Record<string, Point> = {};
+  const sizes = new Map<string, Size>();
+  const edges: LayoutEdge[] = [];
+  const place = (agent: Agent, x: number, y: number, size: Size, drop: number) => {
+    positions[agent.id] = { x, y };
+    sizes.set(agent.id, size);
+    if (agent.reports_to) edges.push({ id: `${agent.reports_to}->${agent.id}`, source: agent.reports_to, target: agent.id, drop });
+  };
+  const head = nodeSize(root);
+  place(root, (pitch * (count - 1) + LEAD.width - head.width) / 2, 0, head, 0);
+  const nextRow = Array<number>(count).fill(head.height + LEVEL_GAP);
+  for (const id of departments.keys()) {
+    const lead = agents.find((a) => a.id === id);
+    if (!lead || lead.reports_to !== root.id) return null;
+    // On phones put the next department under the shorter column. The trunk
+    // between columns remains open all the way down to the last lead.
+    const top = Math.min(...nextRow);
+    const column = nextRow.indexOf(top);
+    const x = column * pitch;
+    place(lead, x, top, LEAD, 34);
+    const reports = agents.filter((a) => a.reports_to === id);
+    let y = top + LEAD.height;
+    for (const agent of reports) {
+      y += 26;
+      place(agent, x + LEAD.width - SPECIALIST.width, y, SPECIALIST, 13);
+      y += SPECIALIST.height;
+    }
+    nextRow[column] = y + 52;
+  }
+  return sizes.size === agents.length ? { positions, edges, sizes } : null;
 }
 
 /** Split `n` siblings into rows. Every row but the last holds an even count so the trunk passes between cards. */
-export function rowSizes(n: number): number[] {
-  if (n <= MAX_ROW) return n ? [n] : [];
+export function rowSizes(n: number, columns: 2 | 4 = MAX_ROW): number[] {
   const rows: number[] = [];
-  for (let left = n; left > 0; left -= MAX_ROW) rows.push(Math.min(MAX_ROW, left));
+  for (let left = n; left > 0; left -= columns) rows.push(Math.min(columns, left));
   return rows;
 }
 
 type Box = { left: number; right: number; height: number }; // extents from the node's centre line
 
 /**
- * Top-down tree layout. A parent with up to MAX_ROW reports gets one centred row. With more, reports with
- * no reports of their own come first in rows of MAX_ROW, then the managers; rows split either side of a
- * trunk channel straight below the parent, so every reporting line runs down the trunk, turns once
- * above its row and drops into its card without crossing another card.
+ * A top-down tree with a clear central channel for lines to lower rows. When two
+ * subteams sit side by side, each uses half the usual columns. Otherwise each new
+ * manager could add another four cards to the width of the tree.
  */
-export function autoLayout(agents: Agent[]) {
+export function autoLayout(agents: Agent[], maxColumns: 2 | 4 = MAX_ROW) {
   const positions: Record<string, Point> = {};
   const edges: LayoutEdge[] = [];
   const boxes = new Map<string, Box>();
 
   const rowsOf = new Map<string, OrgNode[][]>();
 
-  function arrange(node: OrgNode): OrgNode[][] {
+  function arrange(node: OrgNode, columns: 2 | 4): OrgNode[][] {
     const rows: OrgNode[][] = [];
     const chunk = (list: OrgNode[]) => {
       let i = 0;
-      for (const size of rowSizes(list.length)) {
+      for (const size of rowSizes(list.length, columns)) {
         rows.push(list.slice(i, i + size));
         i += size;
       }
     };
-    if (node.reports.length <= MAX_ROW) chunk(node.reports);
+    if (node.reports.length <= columns) chunk(node.reports);
     else {
-      // Reports without reports of their own first, in compact rows; managers (with their trees) below.
-      chunk(node.reports.filter((r) => !r.reports.length));
-      chunk(node.reports.filter((r) => r.reports.length));
+      const staff = node.reports.filter((r) => !r.reports.length);
+      const leads = node.reports.filter((r) => r.reports.length);
+      // One remaining report can share the last row between two subteams.
+      if (columns === MAX_ROW && leads.length === 2 && staff.length % columns === 1) {
+        leads.splice(1, 0, staff.pop()!);
+      }
+      chunk(staff);
+      chunk(leads);
     }
     rowsOf.set(node.id, rows);
     return rows;
   }
 
-  function measure(node: OrgNode): Box {
+  function measure(node: OrgNode, columns: 2 | 4 = maxColumns): Box {
     const size = nodeSize(node);
-    const rows = arrange(node);
-    node.reports.forEach(measure);
+    const rows = arrange(node, columns);
     let left = size.width / 2;
     let right = size.width / 2;
     let height = size.height;
     rows.forEach((row, r) => {
+      const split = row.filter((c) => c.reports.length).length > 1;
+      for (const child of row) measure(child, split ? 2 : maxColumns);
       const ext = rowExtents(row, rows.length > 1, r === rows.length - 1);
       left = Math.max(left, ext.left);
       right = Math.max(right, ext.right);
@@ -179,11 +228,11 @@ export function placeNodes(agents: Agent[], layout: { positions: Record<string, 
   for (const agent of unsaved) {
     const size = nodeSize(agent);
     const free = (p: Point) => !collides({ ...p, ...size }, rects);
-    let spot: Point | undefined;
     const auto = layout.positions[agent.id];
+    let spot = auto && free(auto) ? auto : undefined;
     const parent = agent.reports_to ? byId.get(agent.reports_to) : undefined;
     const parentPos = parent ? out[parent.id] : undefined;
-    if (parent && parentPos) {
+    if (!spot && parent && parentPos) {
       const ps = nodeSize(parent);
       const centre = parentPos.x + ps.width / 2 - size.width / 2;
       const stepX = size.width + COLUMN_GAP;
@@ -198,7 +247,6 @@ export function placeNodes(agents: Agent[], layout: { positions: Record<string, 
         }
       }
     }
-    if (!spot && auto && free(auto)) spot = auto;
     if (!spot) {
       // Beside everything already on the map.
       for (let r = 0; !spot && r < 200; r++) {

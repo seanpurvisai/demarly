@@ -1,19 +1,27 @@
 "use client";
 
-import { ArrowUpRight, Circle, Diamond, FileText, Focus, Minus, Network, Plus, Square, X } from "lucide-react";
-import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Circle, Diamond, FileText, Focus, Maximize2, Minimize2, Minus, Plus, RotateCcw, RotateCw, Square, X } from "lucide-react";
+import Link from "@/lib/workspace";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Working } from "@/components/ui/working";
 import { formatCount } from "@/lib/format";
+import { useFullscreen } from "@/lib/use-fullscreen";
 import { pageHref } from "./api";
 import { ErrorNotice } from "./error-notice";
 import { edgeLabels, visibleEdges, type EdgeKind, type GraphData, type GraphNode } from "./graph-model";
 import { GRAPH_COLOR_VARS } from "./graph-drawing";
-import { GraphViewport } from "./graph-viewport";
+import { GraphViewport, type GraphView } from "./graph-viewport";
 import { useThemeColors } from "@/components/theme";
+import { useWorkspace } from "./workspace-state";
 import { usePage } from "./hooks";
+
+const views: { value: GraphView; label: string; ariaLabel: string }[] = [
+  { value: "3d", label: "3D", ariaLabel: "3D scene" },
+  { value: "2d", label: "2D", ariaLabel: "2D map" },
+];
 
 const kinds = Object.keys(edgeLabels) as EdgeKind[];
 
@@ -34,7 +42,7 @@ function GraphPlaceholder() {
         <path d="m172 29 10 10-10 10-10-10Z" fill="var(--surface)" stroke="var(--muted-foreground)" />
       </svg>
       <h3>Your graph starts with a source</h3>
-      <p>Drop a file above to see its page here.</p>
+      <p>Drop a file here or add a page in the explorer.</p>
     </div>
   );
 }
@@ -78,7 +86,7 @@ function NodeDetail({
   }, [data, node.id]);
   const excerpt = page.data?.body_md
     .split(/\r?\n/)
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/^(?:>|[-*+]|\d+\.)\s+/, ""))
     .filter((s) => s && !/^#{1,6}\s/.test(s))
     .join(" ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -91,7 +99,10 @@ function NodeDetail({
       className="kb-detail"
       aria-label="Selected page"
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
       }}
     >
       <div className="flex items-center justify-between">
@@ -112,9 +123,9 @@ function NodeDetail({
       ) : (
         <p className="kb-excerpt">{excerpt || "This page has no body text yet."}</p>
       )}
-      <Button size="sm" render={<Link href={pageHref(node.id)} />} nativeButton={false}>
-        Open page <ArrowUpRight />
-      </Button>
+      <Link className={buttonVariants({ size: "sm" })} href={pageHref(node.id)}>
+        Open page <ArrowUpRight aria-hidden="true" />
+      </Link>
       <h4>
         Connections <span>{neighbors.length}</span>
       </h4>
@@ -141,28 +152,38 @@ export function KnowledgeGraph({
   selection,
   onSelect,
   matches,
+  children,
 }: {
   data: GraphData;
   selection: { id: string } | null;
   onSelect: (id: string | null) => void;
   matches: ReadonlySet<string>;
+  /** Shown in the graph header, between the title and "Locate a node". */
+  children?: ReactNode;
 }) {
+  const { fullscreen, panel, toggle } = useFullscreen<HTMLElement>();
+  const expandLabel = fullscreen ? "Exit full screen knowledge graph" : "Full screen knowledge graph";
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<GraphViewport | null>(null);
-  const [enabled, setEnabled] = useState(() => new Set(kinds));
+  const { enabled, setEnabled, view, setView } = useWorkspace();
+  const mode = useRef(view);
   const edges = useMemo(() => visibleEdges(data.edges, enabled), [data, enabled]);
   const hasNodes = data.nodes.length > 0;
   const selectedNode = data.nodes.find((n) => n.id === selection?.id);
   const options = useMemo(() => [...data.nodes].sort((a, b) => a.title.localeCompare(b.title)), [data.nodes]);
   useEffect(() => {
     if (!canvas.current) return;
-    const view = new GraphViewport(canvas.current, onSelect);
-    viewport.current = view;
+    const graph = new GraphViewport(canvas.current, onSelect, mode.current);
+    viewport.current = graph;
     return () => {
-      view.destroy();
+      graph.destroy();
       viewport.current = null;
     };
   }, [hasNodes, onSelect]);
+  useEffect(() => {
+    mode.current = view;
+    viewport.current?.setView(view);
+  }, [view]);
   const colors = useThemeColors(GRAPH_COLOR_VARS);
   useEffect(() => {
     viewport.current?.setColors(colors);
@@ -175,20 +196,18 @@ export function KnowledgeGraph({
   }, [edges, selection, matches]);
   useEffect(() => {
     if (selection) viewport.current?.focus(selection.id);
+    else viewport.current?.overview(); // closing the details brings the whole map back
   }, [selection]);
-  const toggle = (kind: EdgeKind) =>
+  const toggleEdge = (kind: EdgeKind) =>
     setEnabled((prev) => {
       const next = new Set(prev);
       if (!next.delete(kind)) next.add(kind);
       return next;
     });
   return (
-    <section className="kb-graph" aria-labelledby="graph-title">
+    <section ref={panel} className="kb-graph" data-expanded={fullscreen || undefined} aria-labelledby="graph-title">
       <header className="kb-graph-head">
         <div className="flex items-center gap-3">
-          <span className="kb-map-icon">
-            <Network size={18} />
-          </span>
           <div>
             <h2 id="graph-title">Knowledge graph</h2>
             <p aria-live="polite">
@@ -197,30 +216,74 @@ export function KnowledgeGraph({
             </p>
           </div>
         </div>
-        {hasNodes && (
-          <label className="kb-locate">
-            <span className="sr-only">Locate a node</span>
-            <select value={selectedNode?.id ?? ""} onChange={(e) => onSelect(e.target.value || null)}>
-              <option value="">Locate a node…</option>
-              {options.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.title}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {children}
+        <div className="kb-graph-actions">
+          {hasNodes && (
+            <label className="kb-locate">
+              <span className="sr-only">Locate a node</span>
+              <select value={selectedNode?.id ?? ""} onChange={(e) => onSelect(e.target.value || null)}>
+                <option value="">Locate…</option>
+                {options.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={expandLabel}
+            title={expandLabel}
+            aria-pressed={fullscreen}
+            onClick={toggle}
+          >
+            {fullscreen ? <Minimize2 /> : <Maximize2 />}
+          </Button>
+        </div>
       </header>
       <div className={"kb-stage" + (selectedNode ? " kb-inspecting" : "")}>
-        <div className="kb-map">
+        <div className="kb-map" data-spatial={view === "3d" || undefined}>
           {hasNodes ? (
             <>
               <canvas
                 ref={canvas}
-                role="img"
+                role="application"
+                tabIndex={0}
                 aria-label="Interactive knowledge graph. Use Locate a node to explore by keyboard."
+                aria-describedby="graph-keys"
               />
-              <div className="kb-camera" role="group" aria-label="Graph view">
+              <p id="graph-keys" className="sr-only">
+                {view === "3d"
+                  ? "Arrow keys turn the scene. Shift and arrow keys move it."
+                  : "Arrow keys move the map."}{" "}
+                Plus and minus zoom. Zero fits the graph to the view.
+              </p>
+              {view === "3d" && (
+                <span className="kb-turn-hint" aria-hidden="true">Drag to rotate · Shift + drag to pan</span>
+              )}
+              <div className="kb-camera glass-panel" role="group" aria-label="Graph view">
+                <SegmentedControl
+                  aria-label="Graph dimensions"
+                  size="sm"
+                  variant="tray"
+                  options={views}
+                  value={view}
+                  onChange={setView}
+                />
+                {view === "3d" && (
+                  <>
+                    <Button size="icon-sm" variant="ghost" title="Rotate left" aria-label="Rotate left"
+                      onClick={() => viewport.current?.turn(-1)}>
+                      <RotateCcw />
+                    </Button>
+                    <Button size="icon-sm" variant="ghost" title="Rotate right" aria-label="Rotate right"
+                      onClick={() => viewport.current?.turn(1)}>
+                      <RotateCw />
+                    </Button>
+                  </>
+                )}
                 <Button
                   size="icon-sm"
                   variant="ghost"
@@ -244,7 +307,7 @@ export function KnowledgeGraph({
                   variant="ghost"
                   aria-label="Fit to view"
                   title="Fit to view"
-                  onClick={() => viewport.current?.fit()}
+                  onClick={() => viewport.current?.home()}
                 >
                   <Focus />
                 </Button>
@@ -288,7 +351,7 @@ export function KnowledgeGraph({
               <button
                 key={k}
                 aria-pressed={enabled.has(k)}
-                onClick={() => toggle(k)}
+                onClick={() => toggleEdge(k)}
                 title={k === "related" ? "Pages sharing at least three indexed terms" : edgeLabels[k]}
               >
                 <i data-kind={k} />

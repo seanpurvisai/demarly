@@ -6,7 +6,8 @@ import { useSWRConfig } from "swr";
 
 import { isApiError } from "@/lib/api";
 
-import { KB_PATHS, uploadSourceFile } from "./api";
+import { KB_PATHS } from "./api";
+import { useSourceUpload } from "./client";
 import { mergeSource } from "./live";
 import type { Source } from "./types";
 
@@ -47,6 +48,7 @@ export function uploadErrorMessage(err: unknown, file: File): string {
 let counter = 0;
 
 export function UploadsProvider({ children }: { children: ReactNode }) {
+  const uploadSourceFile = useSourceUpload();
   const { mutate } = useSWRConfig();
   const [items, setItems] = useState<UploadItem[]>([]);
   const ref = useRef<UploadItem[]>([]);
@@ -92,7 +94,7 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
           pumpRef.current();
         });
     },
-    [mutate, patch],
+    [mutate, patch, uploadSourceFile],
   );
 
   useEffect(() => {

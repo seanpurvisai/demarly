@@ -20,7 +20,7 @@ export function PageHeader({
   actions,
   children,
   ruled = true,
-  titleFace = "brand",
+  titleFace = "sans",
   className,
 }: {
   title: ReactNode;
@@ -33,7 +33,7 @@ export function PageHeader({
   /** Kept for compatibility. The new look separates the header by space, not a rule; `ruled`
    *  only adds a little more room below when nothing follows inside the header. */
   ruled?: boolean;
-  /** "brand" sets the title in Young Serif (default); "sans" in Instrument Sans semibold. */
+  /** "brand" sets the title in Young Serif. The default is Instrument Sans semibold. */
   titleFace?: "brand" | "sans";
   className?: string;
 }) {
@@ -45,7 +45,7 @@ export function PageHeader({
           <h1
             className={cn(
               "text-foreground",
-              titleFace === "brand" ? "font-brand text-[1.75rem] leading-9" : "font-display text-title",
+              titleFace === "brand" ? "font-brand text-[1.75rem] leading-9" : "font-display text-[1.75rem] leading-9 tracking-[-0.035em]",
             )}
           >
             {title}

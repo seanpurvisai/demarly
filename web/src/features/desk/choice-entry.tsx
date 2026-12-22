@@ -1,7 +1,7 @@
 "use client";
 // "Who should take this?": the router was not sure, so the candidates are rows the user picks from.
 import { Check, Users } from "lucide-react";
-import Link from "next/link";
+import Link from "@/lib/workspace";
 import { useState } from "react";
 
 import { Notice } from "@/components/ui/notice";

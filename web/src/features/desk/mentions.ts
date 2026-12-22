@@ -80,3 +80,17 @@ export function leadingMention(text: string, agents: readonly Agent[]): Agent | 
   }
   return best?.agent ?? null;
 }
+
+/** Each shortcut must address one available agent unambiguously. */
+export function suggestedAgents(agents: Agent[]) {
+  const names = new Map<string, Agent | null>();
+  for (const agent of agents) {
+    if (agent.is_orchestrator) continue;
+    const key = slug(agent.name);
+    names.set(key, names.has(key) ? null : agent);
+  }
+  return [...names.values()].filter((a): a is Agent =>
+    !!a && a.status === "ready" && !a.paused_at && !a.name.includes("@") &&
+    !hasBroadcastMention("@" + mentionHandle(a.name)),
+  ).slice(0, 6);
+}

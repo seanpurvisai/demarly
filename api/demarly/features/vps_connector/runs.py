@@ -2,10 +2,10 @@ from datetime import timedelta
 from uuid import UUID
 
 from demarly import db
-from demarly.adapters.runs_http import build_input, parse_usage
-from demarly.features.bridge.runs import ACTIVE, TERMINAL_EVENTS, frame, text_value
+from demarly.adapters.runs_http import build_input
+from demarly.features.bridge.runs import ACTIVE, TERMINAL_EVENTS, append_transcript, finish_run, frame, text_value
 from demarly.features.handoffs import service
-from demarly.features.handoffs.states import ACCEPTED, DONE, EXPIRED, FAILED, STOP_REQUESTED, WORKING
+from demarly.features.handoffs.states import ACCEPTED, EXPIRED, STOP_REQUESTED, WORKING
 from demarly.safety import wrap_untrusted
 
 from .schemas import LEASE, Event
@@ -233,42 +233,9 @@ async def apply_event(tenant_id: UUID, row: dict, incoming: Event) -> None:
         await apply_gate(tenant_id, run_id, kind, data, row)
         return
     if kind in TERMINAL_EVENTS:
-        if usage := parse_usage(data):
-            await service.record_usage(tenant_id, run_id, usage)
-        if kind == "run.completed":
-            await service.finalize(
-                tenant_id,
-                run_id,
-                DONE,
-                result={
-                    "summary": text_value(data.get("output")),
-                    "citations": [],
-                },
-            )
-        else:
-            error = text_value(data.get("error")) or "Hermes ended before completing the handoff."
-            await service.finalize(tenant_id, run_id, FAILED, error=error)
+        await finish_run(tenant_id, run_id, kind, data, "Hermes ended before completing the handoff.")
         return
-    if kind == "message.delta":
-        transcript, payload = "assistant", {"text": text_value(data.get("delta"))}
-    elif kind == "tool.started":
-        transcript, payload = (
-            "tool_call",
-            {
-                "name": text_value(data.get("tool_name"), 200),
-                "tool_use_id": text_value(data.get("tool_call_id"), 200),
-            },
-        )
-    else:
-        transcript, payload = (
-            "tool_result",
-            {
-                "tool_use_id": text_value(data.get("tool_call_id"), 200),
-                "content": text_value(data.get("result")),
-                "is_error": kind == "tool.failed",
-            },
-        )
-    await service.append_event(tenant_id, run_id, transcript, payload, renew_lease=True)
+    await append_transcript(tenant_id, run_id, kind, data)
 
 
 async def apply_gate(tenant_id: UUID, run_id: UUID, kind: str, data: dict, row: dict) -> None:

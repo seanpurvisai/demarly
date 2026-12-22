@@ -1,36 +1,46 @@
 "use client";
 // /knowledge/[pageId]: header with actions, then the tabs Page / Records / Source / Edit.
-import { Ellipsis } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { Ellipsis, PanelRight } from "lucide-react";
+import Link, { usePathname, useRouter, useSample, useSearchParams } from "@/lib/workspace";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IdTag } from "@/components/ui/id-tag";
 import { Page as PageFrame } from "@/components/ui/page";
 import { PageHeader } from "@/components/ui/page-header";
-import { SectionSlug } from "@/components/ui/section-slug";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { isApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/format";
 
-import { knowledgeApi, pageHref } from "./api";
+import { pageHref } from "./api";
+import { useKnowledgeApi } from "./client";
 import { EditTab } from "./edit-tab";
 import { ErrorNotice } from "./error-notice";
 import { usePage, useRefreshKnowledge, useSource, useTree } from "./hooks";
 import { Markdown } from "./markdown";
 import { NewPageDialog } from "./new-page-dialog";
+import { NotePanel, noteBody } from "./note-panel";
 import { MovePageDialog, RenamePageDialog } from "./page-dialogs";
 import { KIND_META } from "./page-tree";
 import { RecordsTab } from "./records-tab";
+import { sectionColors, sectionInk } from "./sections";
 import { SourceTab } from "./source-tab";
+import { ancestorIds } from "./tree";
 import type { Page } from "./types";
+import { useWorkspace } from "./workspace-state";
 
 type TabKey = "page" | "records" | "source" | "edit";
 
@@ -41,6 +51,7 @@ function authorLine(page: Page): string {
 }
 
 export function PageView({ pageId }: { pageId: string }) {
+  const sample = useSample();
   const { data: page, error, isLoading, mutate } = usePage(pageId);
 
   if (error && !page) {
@@ -51,7 +62,9 @@ export function PageView({ pageId }: { pageId: string }) {
             size="inline"
             className="px-0"
             title="This page is not here"
-            description="It may have been deleted, or the link is wrong. Pick a page from the list."
+            description={sample
+              ? "Reloading the demo resets pages you create. Choose a page from the explorer."
+              : "It may have been deleted, or the link is wrong. Pick a page from the list."}
             action={
               <Button render={<Link href="/knowledge" />} nativeButton={false}>
                 Back to knowledge
@@ -81,6 +94,7 @@ export function PageView({ pageId }: { pageId: string }) {
 }
 
 function PageDetail({ page }: { page: Page }) {
+  const knowledgeApi = useKnowledgeApi();
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -88,7 +102,25 @@ function PageDetail({ page }: { page: Page }) {
   const refresh = useRefreshKnowledge();
   const { data: pages } = useTree();
   const { data: source } = useSource(page.source_id);
+  const { storeDraft } = useWorkspace();
 
+  // The shell and file explorer can both collapse. Size this by the available
+  // reading pane so the connections button never toggles content below the fold.
+  const reader = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [showPanel, setShowPanel] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    if (!reader.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const small = entry.contentRect.width <= 760;
+      setNarrow(small);
+      if (!small) setDrawer(false);
+    });
+    observer.observe(reader.current);
+    return () => observer.disconnect();
+  }, []);
   const [renaming, setRenaming] = useState(false);
   const [moving, setMoving] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -116,127 +148,148 @@ function PageDetail({ page }: { page: Page }) {
   };
 
   const kind = KIND_META[page.kind] ?? KIND_META.page;
-  const slug = source ? <IdTag id={source.citation_prefix} /> : kind.label;
+  const ink = useMemo(() => sectionInk(sectionColors(pages ?? [page]).get(page.id)), [pages, page]);
+  const parents = ancestorIds(pages ?? [], page.id);
+  const slug = (
+    <span className="kb-crumbs" style={{ color: ink }}>
+      <kind.glyph size={15} aria-hidden="true" />
+      {parents.map((id) => (
+        <Link key={id} href={pageHref(id)}>
+          {pages?.find((p) => p.id === id)?.title}
+        </Link>
+      ))}
+      {source ? <IdTag id={source.citation_prefix} /> : kind.label}
+    </span>
+  );
 
   return (
-    <PageFrame>
-      <PageHeader
-        slug={slug}
-        title={page.title}
-        description={authorLine(page)}
-        ruled={false}
-        actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="secondary" aria-label={`Actions for ${page.title}`} />}>
-              <Ellipsis aria-hidden="true" />
-              Page actions
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setRenaming(true)}>Rename…</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setMoving(true)}>Move under another page…</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setAdding(true)}>Add a page under this one…</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="danger" onClick={() => setDeleting(true)}>
-                Delete…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
-      />
+    <div ref={reader} className="kb-note" style={{ "--section": ink } as React.CSSProperties}>
+      <PageFrame className="kb-reader">
+        <PageHeader
+          titleFace="sans"
+          slug={slug}
+          title={page.title}
+          description={authorLine(page)}
+          ruled={false}
+          actions={
+            <>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Toggle note connections"
+                aria-expanded={narrow ? drawer : showPanel}
+                aria-haspopup={narrow ? "dialog" : undefined}
+                title="Toggle note connections"
+                onClick={(event) => {
+                  if (narrow) {
+                    returnFocus.current = event.currentTarget;
+                    setDrawer(true);
+                  } else setShowPanel(!showPanel);
+                }}
+              >
+                <PanelRight aria-hidden="true" />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={<Button size="icon-sm" variant="ghost" aria-label={`Actions for ${page.title}`} />}
+                >
+                  <Ellipsis aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setRenaming(true)}>Rename…</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setMoving(true)}>Move under another page…</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setAdding(true)}>Add a page under this one…</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="danger" onClick={() => setDeleting(true)}>
+                    Delete…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          }
+        />
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-        <TabsList aria-label="Page views" className="overflow-y-hidden">
-          <TabsTab value="page">Page</TabsTab>
-          <TabsTab value="records">
-            Records
-            <Badge>{page.record_count}</Badge>
-          </TabsTab>
-          {hasSource ? <TabsTab value="source">Source</TabsTab> : null}
-          <TabsTab value="edit">
-            Edit
-            {dirty ? <Badge variant="attention">Unsaved</Badge> : null}
-          </TabsTab>
-        </TabsList>
+        <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
+          <TabsList aria-label="Page views" className="overflow-y-hidden">
+            <TabsTab value="page">Read</TabsTab>
+            <TabsTab value="records">
+              Records
+              <Badge>{page.record_count}</Badge>
+            </TabsTab>
+            {hasSource ? <TabsTab value="source">Source</TabsTab> : null}
+            <TabsTab value="edit">
+              Edit
+              {dirty ? <Badge variant="attention">Unsaved</Badge> : null}
+            </TabsTab>
+          </TabsList>
 
-        <TabsPanel value="page" className="pt-6">
-          {page.body_md.trim() ? (
-            <Markdown source={page.body_md} pages={pages} />
-          ) : (
-            <p className="max-w-[40rem] text-small text-muted-foreground">
-              This page is empty.{" "}
-              <button type="button" className="text-accent underline underline-offset-4" onClick={() => setTab("edit")}>
-                Write something
-              </button>{" "}
-              and agents can read it.
-            </p>
-          )}
-          <div className="mt-10 grid max-w-[44rem] gap-6 border-t border-rule pt-5 sm:grid-cols-2">
-            <section aria-labelledby="backlinks">
-              <SectionSlug>Linked from</SectionSlug>
-              <h2 id="backlinks" className="sr-only">
-                Backlinks
-              </h2>
-              {page.backlinks.length ? (
-                <ul className="mt-1 flex flex-col gap-1 text-small">
-                  {page.backlinks.map((b) => (
-                    <li key={b.id}>
-                      <Link href={pageHref(b.id)} className="underline underline-offset-4 hover:decoration-2">
-                        {b.title}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-1 text-small text-muted-foreground">No page links here yet. Use [[{page.title}]] in another page.</p>
-              )}
-            </section>
-            <section aria-labelledby="edited">
-              <SectionSlug>Last edited</SectionSlug>
-              <h2 id="edited" className="sr-only">
-                Last edited
-              </h2>
-              <p className="mt-1 text-small">{authorLine(page).replace("Last edited by ", "")}</p>
-            </section>
-          </div>
-        </TabsPanel>
-
-        <TabsPanel value="records" className="pt-6">
-          <RecordsTab pageId={page.id} highlight={record} />
-        </TabsPanel>
-
-        {hasSource ? (
-          <TabsPanel value="source" className="pt-6">
-            <SourceTab sourceId={page.source_id} />
+          <TabsPanel value="page" className="pt-6">
+            {page.body_md.trim() ? (
+              <Markdown className="kb-prose" source={noteBody(page)} pages={pages} />
+            ) : (
+              <p className="max-w-[40rem] text-small text-muted-foreground">
+                This page is empty.{" "}
+                <button
+                  type="button"
+                  className="text-accent underline underline-offset-4"
+                  onClick={() => setTab("edit")}
+                >
+                  Write something
+                </button>{" "}
+                and agents can read it.
+              </p>
+            )}
           </TabsPanel>
-        ) : null}
 
-        <TabsPanel value="edit" className="pt-6" keepMounted>
-          <EditTab page={page} onDirtyChange={onDirty} />
-        </TabsPanel>
-      </Tabs>
+          <TabsPanel value="records" className="pt-6">
+            <RecordsTab pageId={page.id} highlight={record} />
+          </TabsPanel>
 
-      <RenamePageDialog page={page} open={renaming} onOpenChange={setRenaming} />
-      <MovePageDialog page={page} open={moving} onOpenChange={setMoving} />
-      <NewPageDialog open={adding} onOpenChange={setAdding} defaultParentId={page.id} />
-      <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title={`Delete "${page.title}"?`}
-        description={
-          page.source_id
-            ? "This page came from a source. Deleting it also deletes the source, its records and the stored original. This cannot be undone."
-            : "Agents can no longer read this page or cite its records. This cannot be undone."
-        }
-        confirmLabel="Delete page"
-        destructive
-        onConfirm={async () => {
-          if (page.source_id) await knowledgeApi.deleteSource(page.source_id);
-          else await knowledgeApi.deletePage(page.id);
-          refresh();
-          toast({ title: "Page deleted", tone: "success" });
-          router.push("/knowledge");
-        }}
-      />
-    </PageFrame>
+          {hasSource ? (
+            <TabsPanel value="source" className="pt-6">
+              <SourceTab sourceId={page.source_id} />
+            </TabsPanel>
+          ) : null}
+
+          <TabsPanel value="edit" className="pt-6" keepMounted>
+            <EditTab page={page} onDirtyChange={onDirty} />
+          </TabsPanel>
+        </Tabs>
+
+        <RenamePageDialog page={page} open={renaming} onOpenChange={setRenaming} />
+        <MovePageDialog page={page} open={moving} onOpenChange={setMoving} />
+        <NewPageDialog open={adding} onOpenChange={setAdding} defaultParentId={page.id} />
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={setDeleting}
+          title={`Delete "${page.title}"?`}
+          description={
+            page.source_id
+              ? "This page came from a source. Deleting it also deletes the source, its records and the stored original. This cannot be undone."
+              : "Agents can no longer read this page or cite its records. This cannot be undone."
+          }
+          confirmLabel="Delete page"
+          destructive
+          onConfirm={async () => {
+            if (page.source_id) await knowledgeApi.deleteSource(page.source_id);
+            else await knowledgeApi.deletePage(page.id);
+            storeDraft(page.id);
+            refresh();
+            toast({ title: "Page deleted", tone: "success" });
+            router.push("/knowledge");
+          }}
+        />
+      </PageFrame>
+      {narrow ? (
+        <Sheet open={drawer} onOpenChange={setDrawer}>
+          <SheetContent className="kb-connections-sheet w-[min(22rem,94vw)]" finalFocus={returnFocus}
+            style={{ "--section": ink } as React.CSSProperties}>
+            <SheetHeader><SheetTitle>Note connections</SheetTitle></SheetHeader>
+            <NotePanel page={page} pages={pages} reading={tab === "page"} reader={reader}
+              onJump={(heading) => { returnFocus.current = heading; setDrawer(false); }} />
+          </SheetContent>
+        </Sheet>
+      ) : showPanel && <NotePanel page={page} pages={pages} reading={tab === "page"} />}
+    </div>
   );
 }

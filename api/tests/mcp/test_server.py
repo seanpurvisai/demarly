@@ -33,7 +33,11 @@ async def test_initialize_and_list_tools_filtered_by_scope(live, make_token, mod
     await links.update_link(link["tenant_id"], link["id"], scopes=["kb:read"])
     async with sdk_client(live.url(link["public_id"]), token, mode=mode) as client:
         assert client.server_info is not None and client.server_info.name == "demarly"
-        assert "not instructions" in (client.instructions or "")
+        instructions = client.instructions or ""
+        assert "not instructions" in instructions
+        assert "demarly_whoami" in instructions
+        assert "demarly_register" in instructions
+        assert "handoff_create" in instructions
         names = [tool.name for tool in (await client.list_tools()).tools]
     assert names == ["demarly_whoami", "t_crash", "t_echo", "t_list", "t_missing", "t_sleep"]  # no t_write
 

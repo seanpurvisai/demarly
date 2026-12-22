@@ -12,6 +12,7 @@ export const products = {
   muse: { label: "Muse", mark: "meta" },
   muse_code: { label: "Muse Code", mark: "meta" },
   gemini: { label: "Gemini", mark: "gemini" },
+  antigravity: { label: "Antigravity", mark: "antigravity" },
   cursor: { label: "Cursor", mark: "cursor" },
   hermes: { label: "Hermes", mark: "nous" },
   hermes_cli: { label: "Hermes CLI", mark: "nous" },

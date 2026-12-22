@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,15 +71,18 @@ type gateKey struct {
 }
 
 func (e hermesEvent) gate() gateKey {
-	kind := e.Kind
-	if kind == "" {
-		kind, _, _ = strings.Cut(e.Event, ".")
+	kind, _, _ := strings.Cut(e.Event, ".")
+	return gateKey{cmp.Or(e.Kind, kind), cmp.Or(e.Prompt, e.Request), e.Generation}
+}
+
+// Older gateways expose a pending approval separately from pending_controls.
+func (s *snapshot) controls() []hermesEvent {
+	if s.Approval == nil || s.Status != "waiting_for_approval" {
+		return s.Pending
 	}
-	id := e.Prompt
-	if id == "" {
-		id = e.Request
-	}
-	return gateKey{kind, id, e.Generation}
+	legacy := *s.Approval
+	legacy.Kind = "approval"
+	return append(s.Pending, legacy)
 }
 
 func newHermes(c config) *hermes {
@@ -206,13 +210,7 @@ func (h *hermes) control(ctx context.Context, original snapshot, command wire) b
 	if err != nil || !sameExecution(original, current) || current.Generation != command.Generation {
 		return false
 	}
-	pending := current.Pending
-	if current.Approval != nil && current.Status == "waiting_for_approval" {
-		legacy := *current.Approval
-		legacy.Kind = "approval"
-		pending = append(pending, legacy)
-	}
-	for _, prompt := range pending {
+	for _, prompt := range current.controls() {
 		if prompt.gate() != command.gateKey {
 			continue
 		}
@@ -261,23 +259,26 @@ func (h *hermes) streamOnce(ctx context.Context, id string, last *int64, out cha
 	if resp.StatusCode != http.StatusOK {
 		return
 	}
+	const maxEvent = 1 << 20
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
-	var data string
+	scanner.Buffer(make([]byte, 4096), maxEvent)
+	var data bytes.Buffer
 	for scanner.Scan() {
-		line := scanner.Text()
-		if part, ok := strings.CutPrefix(line, "data:"); ok {
-			data += strings.TrimPrefix(part, " ") + "\n"
-			if len(data) > 1<<20 {
+		line := scanner.Bytes()
+		if part, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			part = bytes.TrimPrefix(part, []byte(" "))
+			if data.Len()+len(part) >= maxEvent { // Leave room for the SSE newline.
 				return
 			}
+			data.Write(part)
+			data.WriteByte('\n')
 		}
-		if line != "" || data == "" {
+		if len(line) != 0 || data.Len() == 0 {
 			continue
 		}
 		var event hermesEvent
-		valid := json.Unmarshal([]byte(data), &event) == nil && event.Run == id && event.Seq != nil && *event.Seq > *last
-		data = ""
+		valid := json.Unmarshal(data.Bytes(), &event) == nil && event.Run == id && event.Seq != nil && *event.Seq > *last
+		data.Reset()
 		if valid {
 			select {
 			case out <- event:
@@ -366,12 +367,7 @@ func (h *hermes) run(ctx context.Context, job wire, commands <-chan wire, emit f
 				"usage": state.Usage, "runtime": runtime, "settled": settled})
 			return true
 		}
-		pending := state.Pending
-		if state.Approval != nil && state.Status == "waiting_for_approval" {
-			legacy := *state.Approval
-			legacy.Kind = "approval"
-			pending = append(pending, legacy)
-		}
+		pending := state.controls()
 		if resumed {
 			for key, resolved := range seen {
 				if !resolved && !slices.ContainsFunc(pending, func(prompt hermesEvent) bool { return prompt.gate() == key }) {
@@ -458,10 +454,7 @@ func (h *hermes) forward(event hermesEvent, seen map[gateKey]bool, emit func(str
 	case "message.delta":
 		emit(event.Event, map[string]any{"delta": h.sanitize(event.Delta)})
 	case "tool.started", "tool.completed", "tool.failed":
-		name := event.ToolName
-		if name == "" {
-			name = event.Tool
-		}
+		name := cmp.Or(event.ToolName, event.Tool)
 		kind := event.Event
 		if kind == "tool.completed" && string(event.ToolError) == "true" {
 			kind = "tool.failed"

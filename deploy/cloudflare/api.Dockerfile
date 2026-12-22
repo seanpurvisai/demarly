@@ -43,9 +43,13 @@ ENV PATH="/app/api/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
     DEMARLY_NO_ENV_FILE=1 DATA_DIR=/app/data VPS_RELEASE_DIR=/app/releases/vps \
     DEMARLY_BOAT_RELEASE_DIR=/app/releases/managed-agent \
     DEMARLY_BOAT_SCREEN_TOOLS_DIR=/app/releases/screen-tools
-RUN useradd --system --no-create-home demarly && install -d -o demarly /app/data
+# Hosted browser sessions still start the Playwright driver locally to connect over CDP.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --no-create-home demarly && install -d -o demarly /app/data
 WORKDIR /app/api
 COPY --from=build /app/api/.venv .venv
+RUN python -m playwright --version
 COPY api/demarly demarly
 COPY db/migrations /app/db/migrations
 COPY --from=vps /out /app/releases/vps

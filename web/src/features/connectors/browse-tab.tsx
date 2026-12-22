@@ -44,7 +44,7 @@ function AppCard({ app, connection, busyKey, onConnect, onManage, onSetup }: {
   return (
     <Card className="flex h-full flex-col items-start rounded-[12px] p-4 max-sm:p-3 hover:border-rule-strong motion-safe:transition-[transform,border-color] motion-safe:hover:-translate-y-0.5">
       <div className="flex w-full items-center gap-3">
-        <ConnectorLogo name={app.name} logoUrl={app.logo_url} />
+        <ConnectorLogo name={app.name} logoUrl={app.logo_url} toolkit={app.key} />
         <h3 className="min-w-0 text-body leading-tight font-semibold">{app.name}</h3>
       </div>
       <p className="mt-3 mb-4 line-clamp-2 text-small leading-snug text-muted-foreground max-sm:mt-2 max-sm:mb-2 max-sm:line-clamp-1" title={app.description}>{app.description}</p>
@@ -169,7 +169,7 @@ export function BrowseTab({ initialQuery = "" }: { initialQuery?: string }) {
       <Dialog open={setup !== null} onOpenChange={(open) => !open && setSetup(null)}>
         <DialogContent size="sm">
           <DialogHeader>
-            {setup && <ConnectorLogo name={setup.name} logoUrl={setup.logo_url} />}
+            {setup && <ConnectorLogo name={setup.name} logoUrl={setup.logo_url} toolkit={setup.key} />}
             <DialogTitle>Connect {setup?.name}</DialogTitle>
             <DialogDescription>Set <code>COMPOSIO_API_KEY</code> to a development key in your local <code>.env</code> file, then restart the API. See <code>.env.example</code> for the setting.</DialogDescription>
           </DialogHeader>

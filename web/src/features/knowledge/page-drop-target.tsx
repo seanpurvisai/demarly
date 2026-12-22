@@ -10,14 +10,14 @@ function hasFiles(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes("Files");
 }
 
-export function PageDropTarget() {
+export function PageDropTarget({ showUploads }: { showUploads: () => void }) {
   const { add } = useUploads();
   const [active, setActive] = useState(false);
   const depth = useRef(0);
-  const addRef = useRef(add);
+  const latest = useRef({ add, showUploads });
   useEffect(() => {
-    addRef.current = add;
-  }, [add]);
+    latest.current = { add, showUploads };
+  }, [add, showUploads]);
 
   useEffect(() => {
     const enter = (e: DragEvent) => {
@@ -42,7 +42,11 @@ export function PageDropTarget() {
       if (e.defaultPrevented) return; // a DropZone already took it
       e.preventDefault();
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length) addRef.current(files);
+      if (files.length) {
+        // The explorer owns progress, errors and retry, even for drops outside it.
+        latest.current.showUploads();
+        latest.current.add(files);
+      }
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
