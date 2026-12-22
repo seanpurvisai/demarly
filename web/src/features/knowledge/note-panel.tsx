@@ -2,7 +2,7 @@
 
 import { ArrowDownLeft, ArrowUpRight, List, Network } from "lucide-react";
 import Link, { sampleHref, useRouter, useSample } from "@/lib/workspace";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { pageHref } from "./api";
 import { sectionColors, sectionInk } from "./sections";
 import type { Page, PageSummary } from "./types";
@@ -28,6 +28,16 @@ export function outgoingLinks(body: string, pages: readonly PageSummary[]) {
   return [...links.values()];
 }
 
+/** The light on a dot of the local graph, to match the 3D scene. */
+function GlassDot({ id, x, y, r }: { id: string; x: number; y: number; r: number }) {
+  return (
+    <g pointerEvents="none">
+      <circle cx={x} cy={y} r={r} fill={`url(#${id}shade)`} />
+      <circle cx={x} cy={y} r={r} fill={`url(#${id}light)`} />
+    </g>
+  );
+}
+
 const noPages: PageSummary[] = [];
 
 export function NotePanel({ page, pages = noPages, reading, reader, onJump }: {
@@ -47,8 +57,11 @@ export function NotePanel({ page, pages = noPages, reading, reader, onJump }: {
   const dots = [...neighbors.values()].map((p, i) => {
     const angle = (i * Math.PI * 2) / neighbors.size - 0.7;
     const radius = i % 2 ? 0.73 : 1;
-    return { ...p, x: 105 + Math.cos(angle) * 83 * radius, y: 68 + Math.sin(angle) * 55 * radius };
+    // The notes lie on a tilted ring, so the lower ones are nearer.
+    const near = Math.sin(angle) * radius;
+    return { ...p, x: 105 + Math.cos(angle) * 83 * radius, y: 68 + near * 53, r: 7 + near * 1.8, near };
   });
+  const glass = useId();
   const aside = useRef<HTMLElement>(null);
   const [headings, setHeadings] = useState<{ text: string; depth: number }[]>([]);
   // Read the rendered, sanitized Markdown so fences, heading aliases, and
@@ -87,8 +100,27 @@ export function NotePanel({ page, pages = noPages, reading, reader, onJump }: {
             Local graph
           </h2>
           <svg className="kb-local" viewBox="0 0 210 136" role="group" aria-label="Directly linked notes">
+            <defs>
+              <radialGradient id={glass + "shade"} cx=".36" cy=".32" r=".74">
+                <stop offset=".3" stopColor="var(--kb-glass-shade)" stopOpacity="0" />
+                <stop offset="1" stopColor="var(--kb-glass-shade)" stopOpacity=".6" />
+              </radialGradient>
+              <radialGradient id={glass + "light"} cx=".33" cy=".27" r=".42">
+                <stop offset="0" stopColor="var(--kb-glass-light)" stopOpacity=".95" />
+                <stop offset="1" stopColor="var(--kb-glass-light)" stopOpacity="0" />
+              </radialGradient>
+            </defs>
             {dots.map((p) => (
-              <line key={p.id} x1="105" y1="68" x2={p.x} y2={p.y} stroke={ink(p.id)} strokeOpacity=".54" />
+              <line
+                key={p.id}
+                x1="105"
+                y1="68"
+                x2={p.x}
+                y2={p.y}
+                stroke={ink(p.id)}
+                strokeOpacity={0.56 + p.near * 0.16}
+                strokeWidth={1.3 + p.near * 0.5}
+              />
             ))}
             {dots.map((p) => (
               <a
@@ -102,10 +134,12 @@ export function NotePanel({ page, pages = noPages, reading, reader, onJump }: {
                 }}
               >
                 <title>{p.title}</title>
-                <circle cx={p.x} cy={p.y} r="6" fill={ink(p.id)} stroke="transparent" strokeWidth="8" />
+                <circle cx={p.x} cy={p.y} r={p.r} fill={ink(p.id)} stroke="transparent" strokeWidth="8" />
+                <GlassDot id={glass} x={p.x} y={p.y} r={p.r} />
               </a>
             ))}
-            <circle cx="105" cy="68" r="10" fill={ink(page.id)} stroke="var(--background)" strokeWidth="2" />
+            <circle cx="105" cy="68" r="11" fill={ink(page.id)} stroke="var(--background)" strokeWidth="2" />
+            <GlassDot id={glass} x={105} y={68} r={11} />
           </svg>
         </section>
       )}

@@ -428,7 +428,7 @@
   width: 100%;
   max-height: 155px;
 }
-.kb-local a:is(:hover, :focus-visible) circle {
+.kb-local a:is(:hover, :focus-visible) > circle {
   stroke: var(--foreground);
   stroke-width: 2px;
 }

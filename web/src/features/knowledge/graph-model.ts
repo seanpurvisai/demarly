@@ -21,7 +21,11 @@ export interface Point {
   x: number;
   y: number;
 }
-export type LayoutNode = GraphNode & Point & { ink: Ink };
+export interface Point3 extends Point {
+  /** Towards the viewer. The flat view ignores it. */
+  z: number;
+}
+export type LayoutNode = GraphNode & Point3 & { ink: Ink };
 
 export const edgeLabels: Record<EdgeKind, string> = {
   link: "Wiki link",
@@ -59,7 +63,7 @@ export function nodeRadius(n: GraphNode) {
   return !n.parent_id && n.kind === "page" ? 18 : Math.min(15, 5 + 1.6 * Math.sqrt(n.degree));
 }
 
-export function seedLayout(nodes: GraphNode[], previous?: ReadonlyMap<string, Point>): LayoutNode[] {
+export function seedLayout(nodes: GraphNode[], previous?: ReadonlyMap<string, Point3>): LayoutNode[] {
   const colors = sectionColors(nodes);
   return [...nodes]
     .sort((a, b) => a.id.localeCompare(b.id))
@@ -69,7 +73,11 @@ export function seedLayout(nodes: GraphNode[], previous?: ReadonlyMap<string, Po
       return {
         ...n,
         ink: colors.get(n.id)!,
-        ...(previous?.get(n.id) ?? { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance }),
+        ...(previous?.get(n.id) ?? {
+          x: Math.cos(angle) * distance,
+          y: Math.sin(angle) * distance,
+          z: Math.sin(angle * 1.7) * distance,
+        }),
       };
     });
 }
@@ -104,4 +112,48 @@ export function layoutSimulation(nodes: LayoutNode[], edges: GraphEdge[]) {
       .force("y", forceY<LayoutNode>((n) => groups.get(n.ink)!.y).strength(0.29))
       .force("center", forceCenter())
   );
+}
+
+/**
+ * The third axis. d3-force lays out a plane, so once the map has settled this settles depth against
+ * height with the heights held: sections move apart front to back, and notes at one height spread out.
+ * Call `tick`, then `apply` to write the depths back. The plane layout does not change.
+ */
+export function depthSimulation(nodes: LayoutNode[], edges: GraphEdge[]) {
+  interface Slice {
+    node: LayoutNode;
+    x: number;
+    y: number;
+    fy: number;
+  }
+  const slices: Slice[] = nodes.map((node) => ({ node, x: node.z, y: node.y, fy: node.y }));
+  const inks = [...new Set(nodes.map((n) => n.ink))].sort();
+  const spread = inks.length < 2 ? 0 : Math.sqrt(nodes.length) * 40;
+  // Steps of the golden ratio, so sections next to each other on the map are far apart in depth.
+  const depths = new Map(
+    inks.map((ink, i) => [ink, ink === "index" ? 0 : (((i * 0.618034 + 0.25) % 1) * 2 - 1) * spread]),
+  );
+  const links = forceLink<Slice, { source: string | Slice; target: string | Slice; kind: EdgeKind }>(
+    edges.map(({ source, target, kind }) => ({ source, target, kind })),
+  )
+    .id((s) => s.node.id)
+    .distance(60)
+    .strength((e) => (e.kind === "contains" ? 0.12 : 0.01));
+  const simulation = forceSimulation(slices)
+    .stop()
+    .alphaDecay(0.08)
+    .force("links", links)
+    .force("repel", forceManyBody().strength(-420))
+    .force(
+      "collision",
+      forceCollide<Slice>().radius((s) => nodeRadius(s.node) + 14),
+    )
+    .force("section", forceX<Slice>((s) => depths.get(s.node.ink)!).strength(0.3));
+  return {
+    tick: (count = 1) => void simulation.tick(count),
+    apply() {
+      const middle = slices.reduce((sum, s) => sum + s.x, 0) / Math.max(1, slices.length);
+      for (const s of slices) s.node.z = s.x - middle;
+    },
+  };
 }

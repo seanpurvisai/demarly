@@ -99,6 +99,19 @@
   flex-direction: column;
   container-type: inline-size;
 }
+.kb-graph[data-expanded] {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--background);
+}
+.kb-graph-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kb-graph-actions > button { flex: none; }
 .kb-graph-head,
 .kb-legend,
 .kb-symbols,
@@ -149,6 +162,31 @@
   overflow: hidden;
   background-color: var(--background);
 }
+.kb-map[data-spatial] {
+  container-type: inline-size;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--info) 5%, transparent), transparent 74%), var(--background);
+}
+.kb-turn-hint {
+  position: absolute;
+  right: 18px;
+  bottom: 22px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+@container (width < 690px) {
+  .kb-turn-hint { display: none; }
+  .kb-map[data-spatial] canvas { height: calc(100% - 52px); }
+}
+@media (pointer: coarse) {
+  .kb-turn-hint { display: none; }
+  .kb-map .kb-camera > button { min-width: 40px; min-height: 40px; }
+  .kb-map .kb-camera .ui-segc[data-size="sm"] { --ui-segc-h: 40px; }
+}
+@media (max-width: 359px) {
+  .kb-map .kb-camera { left: 6px; bottom: 6px; gap: 0; }
+  .kb-map .kb-camera > button { min-width: 36px; }
+}
 .kb-map canvas {
   position: absolute;
   inset: 0;
@@ -156,6 +194,10 @@
   height: 100%;
   touch-action: none;
   cursor: grab;
+}
+/* The stage clips its overflow, so the focus ring is drawn inside. */
+.kb-map canvas:focus-visible {
+  outline-offset: -3px;
 }
 .kb-camera {
   position: absolute;
@@ -170,8 +212,11 @@
   background: var(--surface);
   box-shadow: var(--elev-sm);
 }
-.kb-camera button:last-child {
+.kb-camera > button:last-child {
   margin-left: 3px;
+}
+.kb-camera [role="radiogroup"] {
+  margin-right: 4px;
 }
 .kb-camera svg {
   width: 15px;
@@ -336,7 +381,11 @@
     order: 3;
     min-width: 100%;
   }
+  .kb-graph-actions {
+    max-width: calc(100% - 155px);
+  }
   .kb-locate select {
+    width: 100%;
     max-width: 126px;
   }
   .kb-inspecting {

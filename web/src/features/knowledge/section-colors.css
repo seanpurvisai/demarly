@@ -1,7 +1,13 @@
 /* Section inks: each works as text on the note, explorer and graph grounds in its theme.
-   Dark is the default theme, like globals.css. */
+   Dark is the default theme, like globals.css.
+   The glass tokens are the light and shade on 3D graph nodes. Each has a clear version, because
+   canvas gradients fade through grey when they end in plain transparent. */
 :root,
 [data-theme="dark"] {
+  --kb-glass-light: #ffffff;
+  --kb-glass-light-clear: #ffffff00;
+  --kb-glass-shade: #04060a;
+  --kb-glass-shade-clear: #04060a00;
   --kb-ink-aqua: #5fd3df;
   --kb-ink-coral: #ff907d;
   --kb-ink-rose: #f199bc;
@@ -15,6 +21,10 @@
 }
 
 [data-theme="light"] {
+  --kb-glass-light: #ffffff;
+  --kb-glass-light-clear: #ffffff00;
+  --kb-glass-shade: #0a14248c;
+  --kb-glass-shade-clear: #0a142400;
   --kb-ink-aqua: #036977;
   --kb-ink-coral: #af402e;
   --kb-ink-rose: #a33463;

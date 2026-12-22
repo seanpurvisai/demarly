@@ -1,4 +1,5 @@
 import { INKS, inkVar, type Ink } from "./sections";
+import type { Camera } from "./graph-camera";
 import { nodeRadius, type GraphEdge, type LayoutNode, type Point } from "./graph-model";
 
 /** Theme variables the graph draws with; read through useThemeColors so a theme switch redraws it. */
@@ -6,6 +7,10 @@ export const GRAPH_COLOR_VARS = [
   "--foreground",
   "--muted-foreground",
   "--background",
+  "--kb-glass-light",
+  "--kb-glass-light-clear",
+  "--kb-glass-shade",
+  "--kb-glass-shade-clear",
   ...INKS.map(inkVar),
 ] as const;
 
@@ -17,13 +22,15 @@ export function graphPalette(colors: GraphColors, font: string) {
     ink: colors["--foreground"],
     muted: colors["--muted-foreground"],
     ground: colors["--background"],
+    light: colors["--kb-glass-light"],
+    lightClear: colors["--kb-glass-light-clear"],
+    shade: colors["--kb-glass-shade"],
+    shadeClear: colors["--kb-glass-shade-clear"],
     font,
   };
 }
+export type Palette = ReturnType<typeof graphPalette>;
 
-export interface Camera extends Point {
-  zoom: number;
-}
 export interface Rect {
   x: number;
   y: number;
@@ -39,7 +46,40 @@ export interface MapFrame {
   selected: string | null;
   hovered: string | null;
   matches: ReadonlySet<string>;
-  palette: ReturnType<typeof graphPalette>;
+  palette: Palette;
+}
+/** Where a node landed on screen, for its label. */
+export interface Spot extends Point {
+  r: number;
+  color: string;
+  /** Pixels per layout unit here: small ones give up their label first. */
+  scale: number;
+  /** Strength of an unemphasised label, 0 to 1. Zero hides it. */
+  ink: number;
+}
+
+/** The active node with everything it connects to. */
+export function neighborhoodOf(active: string | null, edges: readonly GraphEdge[]): Set<string | null> {
+  const near = new Set([active]);
+  for (const e of edges) {
+    if (active === e.target) near.add(e.source);
+    if (active === e.source) near.add(e.target);
+  }
+  return near;
+}
+
+/** Where each edge sits among the edges that join the same two notes: 0 is straight, others bow. */
+export function edgeBends(edges: readonly GraphEdge[]): number[] {
+  const pairKey = (e: GraphEdge) => [e.source, e.target].sort().join(":");
+  const total = new Map<string, number>();
+  for (const edge of edges) total.set(pairKey(edge), (total.get(pairKey(edge)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return edges.map((edge) => {
+    const key = pairKey(edge);
+    const slot = seen.get(key) ?? 0;
+    seen.set(key, slot + 1);
+    return (slot - (total.get(key)! - 1) / 2) * 23 * (edge.source < edge.target ? 1 : -1);
+  });
 }
 
 function intersects(a: Rect, b: Rect) {
@@ -67,7 +107,7 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
   const { nodes, edges, camera, palette: p, selected, hovered, matches, width, height } = frame;
   ctx.clearRect(0, 0, width, height);
   const active = hovered ?? selected;
-  const neighborhood = new Set([active]);
+  const neighborhood = neighborhoodOf(active, edges);
   const points = new Map(
     nodes.map((n) => [
       n.id,
@@ -76,19 +116,13 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
         x: (n.x - camera.x) * camera.zoom + width / 2,
         y: (n.y - camera.y) * camera.zoom + height / 2,
         r: Math.max(3.5, Math.min(35, nodeRadius(n) * camera.zoom)),
+        scale: camera.zoom,
+        ink: 1,
       },
     ]),
   );
-  for (const e of edges) {
-    if (active === e.target) neighborhood.add(e.source);
-    if (active === e.source) neighborhood.add(e.target);
-  }
-
-  const pairKey = (e: GraphEdge) => [e.source, e.target].sort().join(":");
-  const multiplicity = new Map<string, number>();
-  for (const edge of edges) multiplicity.set(pairKey(edge), (multiplicity.get(pairKey(edge)) ?? 0) + 1);
-  const drawn = new Map<string, number>();
-  for (const edge of edges) {
+  const bends = edgeBends(edges);
+  for (const [i, edge] of edges.entries()) {
     const a = points.get(edge.source),
       b = points.get(edge.target);
     if (!a || !b) continue;
@@ -98,13 +132,10 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
     ctx.strokeStyle = lit ? points.get(active!)!.color : local ? a.color : p.muted;
     ctx.lineWidth = lit ? 1.8 : local ? 1.25 : 0.85;
     ctx.setLineDash(edge.kind === "related" ? [2, 5] : edge.kind === "derived" ? [7, 4] : []);
-    const key = pairKey(edge);
-    const slot = drawn.get(key) ?? 0;
-    drawn.set(key, slot + 1);
     const d = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
       dx = (b.x - a.x) / d,
       dy = (b.y - a.y) / d;
-    const bend = (slot - (multiplicity.get(key)! - 1) / 2) * 23 * (edge.source < edge.target ? 1 : -1);
+    const bend = bends[i];
     const cx = (a.x + b.x) / 2 - dy * bend,
       cy = (a.y + b.y) / 2 + dx * bend;
     ctx.beginPath();
@@ -123,7 +154,6 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
     }
   }
   ctx.setLineDash([]);
-  const labelBoxes = new Map<string, Rect>();
   const occupied: Rect[] = [];
   for (const n of nodes) {
     const { x, y, r } = points.get(n.id)!;
@@ -155,13 +185,33 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
     ctx.stroke();
     occupied.push({ x: x - r - 2, y: y - r - 2, w: r * 2 + 4, h: r * 2 + 4 });
   }
+  return paintLabels(ctx, frame, points, occupied);
+}
+
+/**
+ * Titles, most important first, each where it covers the least. Returns their boxes, for picking.
+ * The 3D scene passes `sides`, which remembers the side each title took so titles hold still while it
+ * turns. Its nearest notes are larger than the rest, so it also names notes at a smaller scale.
+ */
+export function paintLabels(
+  ctx: CanvasRenderingContext2D,
+  frame: Omit<MapFrame, "camera">,
+  points: ReadonlyMap<string, Spot>,
+  occupied: Rect[],
+  sides?: Map<string, number>,
+) {
+  const { nodes, edges, palette: p, selected, hovered, matches, width, height } = frame;
+  const active = hovered ?? selected;
+  const neighborhood = neighborhoodOf(active, edges);
+  const labelBoxes = new Map<string, Rect>();
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   const priority = (n: LayoutNode) =>
-    (n.id === active ? 10000 : 0) + (n.id === selected ? 5000 : 0) + (matches.has(n.id) ? 1000 : 0) + nodeRadius(n);
+    (n.id === active ? 10000 : 0) + (n.id === selected ? 5000 : 0) + (matches.has(n.id) ? 1000 : 0) + nodeRadius(n) * points.get(n.id)!.scale;
   const ordered = [...nodes].sort((a, b) => priority(b) - priority(a));
   for (const n of ordered) {
-    const { x, y, r } = points.get(n.id)!;
+    const { x, y, r, scale, ink } = points.get(n.id)!;
+    if (!ink) continue;
     const focus = n.id === active || n.id === selected || matches.has(n.id);
     const large = nodeRadius(n) >= 17 || n.kind === "index";
     if (
@@ -169,7 +219,7 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
       !large &&
       !neighborhood.has(n.id) &&
       nodes.length > 24 &&
-      (camera.zoom < 0.48 || (camera.zoom < 0.82 && n.degree < 13))
+      (scale < 0.48 || (scale < (sides ? 0.6 : 0.82) && n.degree < 13))
     )
       continue;
     if (x < -60 || x > width + 60 || y < -40 || y > height + 20) continue;
@@ -198,9 +248,11 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
             : 0),
         0,
       );
-    const free = candidates.find(
-      (b) => b.x >= 1 && b.x + w < width && b.y > 0 && b.y + h < height && !occupied.some((a) => intersects(a, b)),
-    );
+    const isFree = (b: Rect) =>
+      b.x >= 1 && b.x + w < width && b.y > 0 && b.y + h < height && !occupied.some((a) => intersects(a, b));
+    const kept = candidates[sides?.get(n.id) ?? 0];
+    const free = isFree(kept) ? kept : candidates.find(isFree);
+    if (free) sides?.set(n.id, candidates.indexOf(free));
     const bounded = candidates.map((b) => ({
       ...b,
       x: Math.max(2, Math.min(width - w - 2, b.x)),
@@ -211,7 +263,7 @@ export function paintGraph(ctx: CanvasRenderingContext2D, frame: MapFrame) {
     occupied.push(box);
     labelBoxes.set(n.id, box);
     const faded = (active && !neighborhood.has(n.id) && !focus) || (!active && matches.size && !focus);
-    ctx.globalAlpha = faded ? 0.32 : focus || large || nodes.length <= 24 ? 1 : 0.9;
+    ctx.globalAlpha = faded ? 0.32 : focus ? 1 : ink * (large || nodes.length <= 24 ? 1 : 0.9);
     ctx.lineJoin = "round";
     ctx.lineWidth = 4;
     ctx.strokeStyle = p.ground;
