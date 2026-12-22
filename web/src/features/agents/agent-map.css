@@ -163,6 +163,9 @@
   /* Keep the short-screen map tall enough for tappable cards. The page can scroll. */
   .map-canvas { height: max(558px, calc(100dvh - 245px)); }
   .map-legend i { width: 14px; }
+  .map-toolbar:has(.map-actions > button + button) .map-legend { display: none; }
+  .map-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  .map-actions button { padding-inline: 7px; }
 }
 @media (pointer: coarse) {
   .agent-map-flow .react-flow__controls-button { width: 44px; height: 44px; }

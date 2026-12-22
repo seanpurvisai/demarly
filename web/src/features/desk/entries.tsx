@@ -1,5 +1,6 @@
 "use client";
 // Every message kind as its own entry: the orchestrator with the Demarly mark, agents with their logos.
+import { FileText } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { costLabel, isTerminal } from "@/features/handoffs/logic";
 import { RichText } from "@/features/handoffs/markdown";
 import type { Handoff } from "@/features/handoffs/types";
 import { AgentLogo } from "@/features/agents/agent-logo";
+import { pageHref } from "@/features/knowledge/api";
 import { CitationTag } from "@/features/knowledge/citation-tag";
 import { ORCHESTRATOR_NAME } from "@/lib/brand";
 import { useApi } from "@/lib/swr";
@@ -22,6 +24,7 @@ import { ChoiceEntry } from "./choice-entry";
 import { EntryFrame } from "./entry-frame";
 import { HandoffTicket } from "./handoff-ticket";
 import { handoffFor } from "./messages";
+import { isPreparedReply, linkedPages } from "./replay";
 import type { Entry } from "./types";
 
 /** Citation ids from `data.citations`, which may be plain ids or objects carrying one. */
@@ -87,11 +90,59 @@ function UserEntry({ entry, onRetry, onDiscard }: { entry: Entry; onRetry: (id: 
   );
 }
 
-function ResultEntry({ entry, handoff, onReview }: {
-  entry: Entry;
-  handoff: Handoff | null;
-  onReview?: (entry: Entry) => void;
-}) {
+function PageLinks({ raw }: { raw: unknown }) {
+  const pages = linkedPages(raw);
+  if (!pages.length) return null;
+  return (
+    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1" aria-label="Knowledge pages">
+      {pages.map((page) => (
+        <li key={page.id} className="min-w-0">
+          <Link href={pageHref(page.id)} className="inline-flex items-center gap-1.5 text-small text-accent underline-offset-4 hover:underline">
+            <FileText className="size-3.5 shrink-0" aria-hidden="true" /> {page.title}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type ResultProps = { entry: Entry; handoff: Handoff | null; onReview?: (entry: Entry) => void };
+
+/** Offered on an agent's completed result, when this thread can take a review. */
+function ReviewButton({ entry, handoff, onReview }: ResultProps) {
+  if (!onReview || (entry.data.outcome ?? "done") !== "done" || entry.author_type !== "agent" || !entry.author_id) return null;
+  if (!entry.data.summary?.trim() || handoff?.state !== "done") return null;
+  return <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => onReview(entry)}>Ask another agent</Button>;
+}
+
+/** A completed result in a prepared thread: the agent speaks under its own name, as in a group chat. */
+function PreparedReply({ entry, handoff, onReview }: ResultProps) {
+  const agent = useAgent(handoff?.agent_id ?? entry.author_id);
+  return (
+    <EntryFrame
+      kind="result"
+      label={agent ? <Link href={`/agents/${agent.id}`} className="hover:underline">{agent.name}</Link> : handoff?.agent_name ?? "Agent"}
+      time={entry.created_at}
+      avatar={<AgentAvatar agent={agent} />}
+      aside={
+        handoff ? (
+          <Link href={`/handoffs/${handoff.public_id}`} className="ml-auto text-subtle-foreground underline-offset-4 hover:underline">
+            Open {handoff.display_id}
+          </Link>
+        ) : null
+      }
+    >
+      <RichText source={entry.body || "Done."} />
+      <PageLinks raw={entry.data.pages} />
+      <Citations raw={entry.data.citations} />
+      <div className="mt-2 empty:hidden">
+        <ReviewButton entry={entry} handoff={handoff} onReview={onReview} />
+      </div>
+    </EntryFrame>
+  );
+}
+
+function ResultEntry({ entry, handoff, onReview }: ResultProps) {
   const outcome = typeof entry.data.outcome === "string" ? entry.data.outcome : "done";
   const agent = useAgent(handoff?.agent_id);
   const done = outcome === "done";
@@ -122,9 +173,7 @@ function ResultEntry({ entry, handoff, onReview }: {
         <Citations raw={entry.data.citations} />
       </div>
       <p className="mt-2 flex flex-wrap items-center gap-x-3 text-caption text-subtle-foreground">
-        {onReview && done && entry.author_type === "agent" && entry.author_id && entry.data.summary?.trim() && handoff?.state === "done" ? (
-          <Button variant="secondary" size="sm" aria-haspopup="dialog" onClick={() => onReview(entry)}>Ask another agent</Button>
-        ) : null}
+        <ReviewButton entry={entry} handoff={handoff} onReview={onReview} />
         <span className="tabular">{cost}</span>
         {handoff ? (
           <Link href={`/handoffs/${handoff.public_id}`} className="text-accent underline-offset-4 hover:underline">
@@ -194,6 +243,7 @@ function ApprovalEntry({ entry }: { entry: Entry }) {
 
 export function EntryView({
   entry,
+  prepared = false,
   live,
   onRetry,
   onDiscard,
@@ -201,6 +251,8 @@ export function EntryView({
   onHandoff,
 }: {
   entry: Entry;
+  /** The entry belongs to a prepared demo thread (see replay.ts). */
+  prepared?: boolean;
   live: Record<string, Handoff>;
   onRetry: (id: string) => void;
   onDiscard: (id: string) => void;
@@ -242,6 +294,7 @@ export function EntryView({
         </EntryFrame>
       );
     case "result":
+      if (prepared && isPreparedReply(entry)) return <PreparedReply entry={entry} handoff={handoff} onReview={onReview} />;
       return <ResultEntry entry={entry} handoff={handoff} onReview={onReview} />;
     case "question":
       return <QuestionEntry entry={entry} handoff={handoff} onHandoff={onHandoff} />;

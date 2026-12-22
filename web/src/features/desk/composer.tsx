@@ -148,7 +148,7 @@ export function Composer({
 
   return (
     <div
-      className="relative bg-background px-4 pt-2 pb-4 md:px-6"
+      className="desk-composer relative bg-background px-4 pt-2 pb-4 md:px-6"
       onDragEnter={(e) => {
         if (disabled || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -217,6 +217,7 @@ export function Composer({
         </Notice>
       ) : (
         <div
+          data-attachments={attachments.length ? "" : undefined}
           style={recipient ? agentToneStyle(recipient) : undefined}
           className={cn(
             "desk-input relative rounded-2xl border border-control bg-surface transition-[border-color,box-shadow] duration-[var(--duration-fast)]",
@@ -326,7 +327,7 @@ export function Composer({
         </ul>
       ) : null}
 
-          <div className="flex items-center gap-2 px-2 pb-2">
+          <div className="desk-input-tools flex items-center gap-2 px-2 pb-2">
             <input
               ref={file}
               type="file"
@@ -344,7 +345,7 @@ export function Composer({
                 <Paperclip aria-hidden="true" />
               </Button>
             </Tooltip>
-            <p className="hidden min-w-0 truncate text-caption text-subtle-foreground sm:block">
+            <p className="desk-input-keys hidden min-w-0 truncate text-caption text-subtle-foreground sm:block">
               <Kbd>Enter</Kbd> sends · <Kbd>Shift</Kbd> <Kbd>Enter</Kbd> new line
             </p>
             <span className="flex-1" />
@@ -362,7 +363,7 @@ export function Composer({
       ) : null}
 
       {!disabled && (
-        <p className={cn("mt-2 px-1 text-caption text-subtle-foreground", suggestAgents && "text-center")}>
+        <p className={cn("desk-composer-help mt-2 px-1 text-caption text-subtle-foreground", suggestAgents && "text-center")}>
           {ORCHESTRATOR_NAME} handles /status, /agents and /ask. Attachments go to Knowledge.
         </p>
       )}

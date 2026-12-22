@@ -99,7 +99,7 @@ export function ThreadsRail({ selectedId, onNavigate, onArchived }: { selectedId
                       selected && "bg-selected hover:bg-selected",
                     )}
                   >
-                    <span className={cn("truncate text-small", selected ? "font-semibold" : "font-medium", archived && "text-muted-foreground")}>{threadTitle(t)}</span>
+                    <span title={threadTitle(t)} className={cn("line-clamp-2 text-small leading-snug [overflow-wrap:anywhere]", selected ? "font-semibold" : "font-medium", archived && "text-muted-foreground")}>{threadTitle(t)}</span>
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-foreground">
                       <span className="tabular">{formatRelative(t.last_message_at ?? t.created_at)}</span>
                       {archived ? <Badge>Archived</Badge> : null}

@@ -56,3 +56,26 @@
   border-color: var(--agent-tone);
   box-shadow: var(--elev-sm);
 }
+
+/* The conversation sizes its own toolbar: either side panel can narrow it. */
+.desk-conversation { container-type: inline-size; }
+@container (max-width: 710px) {
+  .desk-actions button > span:not([data-slot="badge"]), .desk-replay > span { display: none; }
+  .desk-actions button, .desk-replay { padding-inline: 6px; }
+  .desk-conversation > header { padding-inline: 12px; }
+}
+
+/* Group chat: replies are set off by a rule, with the agent's name as the speaker. */
+[data-prepared] article[data-kind="result"] { border-top: 1px solid var(--rule); }
+[data-prepared] article[data-kind="result"] > div > header { font-size: var(--text-small); }
+
+/* Short windows: keep room for the conversation by folding the composer into one row. */
+@media (max-height: 620px) {
+  .desk-conversation > header { min-height: 40px; padding-block: 4px; }
+  .desk-composer { padding-block: 5px 8px; }
+  .desk-composer-help, .desk-input-keys { display: none; }
+  .desk-input textarea { max-height: 5rem; }
+  .desk-input:not([data-attachments]) { display: flex; align-items: end; }
+  .desk-input:not([data-attachments]) textarea { min-width: 0; flex: 1; padding-block: 9px; }
+  .desk-input:not([data-attachments]) .desk-input-tools { flex: none; padding-left: 0; }
+}

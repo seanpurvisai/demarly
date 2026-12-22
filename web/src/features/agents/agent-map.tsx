@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
+import { useFullscreen } from "@/lib/use-fullscreen";
 import { useMedia } from "@/lib/use-media";
 import { useActiveHandoffs, useNow } from "@/features/handoffs/hooks";
 
@@ -177,7 +178,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
   const { toast } = useToast();
   const [dragged, setDragged] = useState<Record<string, Point>>({});
   const [tidying, setTidying] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const { fullscreen: expanded, toggle: toggleFullscreen } = useFullscreen();
   const expandButton = useRef<HTMLButtonElement>(null);
   // The dialog and inline map use different DOM nodes. Restore focus on the new button.
   const wasExpanded = useRef(false);
@@ -324,9 +325,10 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
             </Button>
           )}
           <Tooltip content={toggleLabel}>
-            <Button ref={expandButton} variant="ghost" size="icon" aria-label={toggleLabel}
-              aria-pressed={expanded} onClick={() => setExpanded((value) => !value)}>
+            <Button ref={expandButton} variant="ghost" size="sm" aria-label={toggleLabel}
+              aria-pressed={expanded} onClick={toggleFullscreen}>
               {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              <span>{expanded ? <>Exit<span className="hidden sm:inline"> full screen</span></> : "Full screen"}</span>
             </Button>
           </Tooltip>
         </div>
@@ -367,7 +369,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save }: MapProp
 
   if (!expanded) return diagram;
   return (
-    <Dialog open onOpenChange={setExpanded}>
+    <Dialog open onOpenChange={(open) => { if (!open) toggleFullscreen(); }}>
       <DialogContent className="h-dvh max-h-dvh w-screen max-w-none rounded-none border-0 p-0" showClose={false}
         initialFocus={expandButton} finalFocus={false}>
         <DialogTitle className="sr-only">Full screen agent map</DialogTitle>

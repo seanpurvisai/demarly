@@ -1,8 +1,9 @@
 "use client";
 // The open thread: header, the transcript as a register, and the composer. Loaded once, then kept
 // current by the thread's event stream.
+import { RotateCcw, SkipForward } from "lucide-react";
 import Link from "next/link";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,6 +18,7 @@ import { Composer, type ComposerBlock } from "./composer";
 import { EntryView } from "./entries";
 import { refreshDesk, useLiveThread } from "./hooks";
 import { replyTarget } from "./messages";
+import { preparedConversation, replayDelay } from "./replay";
 import { ResultReview } from "./result-review";
 import { NEW_THREAD_HREF } from "./routes";
 import type { Entry, Message, ReviewRequest, Thread } from "./types";
@@ -44,6 +46,7 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
   if (thread.error && !thread.data) {
     return (
       <div className="flex flex-1 flex-col gap-3 p-6">
+        <div className="flex justify-end">{actions}</div>
         <LoadError error={thread.error} what="this thread" onRetry={() => void thread.mutate()} />
         <p className="text-small">
           <Link href={NEW_THREAD_HREF} className="text-accent underline underline-offset-4">
@@ -56,6 +59,7 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
   if (messages.error && !messages.data) {
     return (
       <div className="flex flex-1 flex-col gap-3 p-6">
+        <div className="flex justify-end">{actions}</div>
         <LoadError error={messages.error} what="the messages" onRetry={() => void messages.mutate()} />
       </div>
     );
@@ -63,7 +67,10 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
   if (!thread.data || !messages.data) {
     return (
       <div className="flex flex-1 flex-col gap-4 p-6" aria-busy="true">
-        <Skeleton className="h-5 w-1/3" />
+        <div className="flex items-center justify-between gap-4">
+          <Skeleton className="h-5 w-1/3" />
+          {actions}
+        </div>
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-24 w-full" />
       </div>
@@ -78,19 +85,33 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
   const [source, setSource] = useState<Entry | null>(null);
   const [pendingReview, setPendingReview] = useState<ReviewRequest | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const [pinned, setPinned] = useState(true);
-  const [anchorLen, setAnchorLen] = useState(0);
+  const prepared = preparedConversation(state.entries);
+  const entries = prepared ?? state.entries;
+  // A prepared thread opens at its prompt; every other thread opens at the newest entry.
+  const [pinned, setPinned] = useState(!prepared);
+  const [anchorLen, setAnchorLen] = useState(entries.length);
+  /** Entries shown so far while a prepared thread replays, else null. */
+  const [reveal, setReveal] = useState<number | null>(null);
+  const playing = reveal !== null;
+  const visible = playing ? entries.slice(0, reveal) : entries;
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
 
-  const entries = state.entries;
-  const unseen = pinned ? 0 : Math.max(0, entries.length - anchorLen);
+  const unseen = pinned || playing ? 0 : Math.max(0, entries.length - anchorLen);
+
+  // Replay only reveals what is already loaded. It never sends, routes or approves anything.
+  const delay = replayDelay(visible.at(-1));
+  useEffect(() => {
+    if (reveal === null) return;
+    const timer = window.setTimeout(() => setReveal(reveal + 1 < entries.length ? reveal + 1 : null), delay);
+    return () => window.clearTimeout(timer);
+  }, [reveal, delay, entries.length]);
 
   // Stay at the bottom unless the reader has scrolled up.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned) el.scrollTop = el.scrollHeight;
-  }, [state, pinned]);
+  }, [state, pinned, reveal]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -130,13 +151,29 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
 
   return (
     <>
-      <header className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule px-4 py-2.5 md:px-6">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-2 border-b border-rule px-4 py-2 md:px-6">
         <h1 className="min-w-0 flex-1 truncate font-display text-section">{thread.title.trim() || "New thread"}</h1>
         {status === "reconnecting" ? <span className="text-caption text-muted-foreground">Reconnecting. New entries will appear when it is back.</span> : null}
+        {prepared && entries.length > 1 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="desk-replay"
+            aria-label={playing ? "Show all replies" : "Replay replies"}
+            title={playing ? "Show all replies" : "Replay replies"}
+            onClick={() => {
+              setPinned(true);
+              setReveal(playing ? null : 1);
+            }}
+          >
+            {playing ? <SkipForward aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}
+            <span>{playing ? "Show all" : "Replay"}</span>
+          </Button>
+        ) : null}
         {actions}
       </header>
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" data-prepared={prepared ? "" : undefined}>
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto px-4 md:px-6" role="log" aria-label="Transcript" aria-live="polite">
           {entries.length === 0 ? (
             <div className="py-12">
@@ -144,8 +181,8 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
             </div>
           ) : (
             <div className="mx-auto max-w-[52rem] py-3">
-              {entries.map((entry) => (
-                <EntryView key={entry.id} entry={entry} live={state.handoffs} onRetry={retry} onDiscard={discard}
+              {visible.map((entry) => (
+                <EntryView key={entry.id} entry={entry} prepared={!!prepared} live={state.handoffs} onRetry={retry} onDiscard={discard}
                   onHandoff={applyHandoff} onReview={!archived && agents.data ? setSource : undefined} />
               ))}
             </div>
@@ -175,6 +212,7 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
               throw error;
             }
             setPendingReview(null);
+            setReveal(null);
             jump();
           }}
         />
@@ -184,8 +222,9 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
         agentsError={!!agents.error && !agents.data}
         openHandoff={replyTarget(state.handoffs)}
         block={block}
-        autoFocus
+        autoFocus={!prepared}
         onSend={(text) => {
+          setReveal(null);
           setPinned(true);
           return send(text);
         }}
