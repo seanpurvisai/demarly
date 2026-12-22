@@ -205,13 +205,14 @@ async def _resume_queue(tenant: UUID, agent: UUID) -> None:
 
 async def stop_screen(tenant: UUID, agent: UUID, *, observed: dict[str, Any] | None = None) -> bool:
     """Revoke the old session during a VM transition, or after a confirmed desktop stop.
+    A VM change must invalidate even a stopped screen, since its first start may be in flight.
     After provider I/O only the observed version may be stopped. A newer session wins."""
     changed = await db.execute_count(
         """
         UPDATE agent_computers SET state = 'stopped', screen_generation = screen_generation + 1,
             control_holder = 'none', control_user_id = NULL, control_lease_id = NULL,
             control_expires_at = NULL, last_screenshot_at = NULL, error_code = NULL, updated_at = now()
-        WHERE tenant_id = $1 AND agent_id = $2 AND (state <> 'stopped' OR control_holder = 'user')
+        WHERE tenant_id = $1 AND agent_id = $2
           AND ($3::int IS NULL OR (screen_generation = $3 AND state = $4 AND updated_at = $5))
         """,
         tenant,
