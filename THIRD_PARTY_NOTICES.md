@@ -49,5 +49,7 @@ Full licence texts for adapted code ship in `licenses/`:
 
 ## Product trademarks
 
+- The sample workspace uses app marks from [Simple Icons](https://github.com/simple-icons/simple-icons/tree/16.39.0) 16.39.0, plus the Slack and LinkedIn paths from [11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0/icons) in `web/src/features/connectors/demo-marks.ts` (CC0-1.0). Trademarks belong to their respective owners.
+
 - `web/public/logos/agents/openai-dot.svg`. OpenAI owns the Dots mark, used to identify the Dots product. Source: [Meet dots](https://learn.chatgpt.com/docs/dots), the inline SVG for the Dots character icon.
 - `web/public/logos/agents/claude-duet.svg`. Anthropic, PBC owns the Claude Duet mark, used to identify the Claude Duet product. Source: [Introducing Claude Duet](https://claude.com/resources/articles/claude-duet) ([app icon SVG](https://assets.claude.com/9273e22b909074c1c2d42ca3514a239623f8af40.svg)).

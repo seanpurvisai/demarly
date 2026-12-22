@@ -12,6 +12,7 @@ import { isApiError } from "@/lib/api";
 
 import { connectorsApi } from "./api";
 import { errorMessage } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshApprovals, refreshConnectors } from "./hooks";
 import { approvalHeadline, displayApp, approvalStatusView, previewEntries, previewPayload, requestedToolkit } from "./logic";
 import { KeyValueList } from "./payload-preview";
@@ -44,6 +45,8 @@ export function ApprovalCard({
   const [busy, setBusy] = useState<Decision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const demo = useConnectorsDemo();
+  const connect = onConnect ?? demo?.blocked;
 
   // The server copy wins once it has left "pending"; until then show what this card just decided.
   const shown = approval.status !== "pending" ? approval : decided && decided.id === approval.id ? decided : approval;
@@ -53,6 +56,7 @@ export function ApprovalCard({
   const toolkit = requestedToolkit(shown);
 
   const decide = async (d: Decision) => {
+    if (demo) return demo.blocked();
     if (inFlight.current) return; // never double-submit
     inFlight.current = true;
     setBusy(d);
@@ -155,8 +159,8 @@ export function ApprovalCard({
               <Button variant="secondary" pending={busy === "reject"} disabled={busy !== null} onClick={() => void decide("reject")}>
                 Dismiss
               </Button>
-              {onConnect ? (
-                <Button variant={primary ? "primary" : "secondary"} disabled={busy !== null} onClick={() => onConnect(toolkit)}>
+              {connect ? (
+                <Button variant={primary ? "primary" : "secondary"} disabled={busy !== null} onClick={() => connect(toolkit)}>
                   Connect {toolkit ? displayApp(toolkit) : "an app"}
                 </Button>
               ) : (

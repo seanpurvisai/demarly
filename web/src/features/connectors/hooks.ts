@@ -9,6 +9,7 @@ import { useEventStream } from "@/lib/sse";
 import { useApi } from "@/lib/swr";
 
 import { connectorsApi, paths } from "./api";
+import { useConnectorsDemo } from "./demo-context";
 import type { AgentLink, Approval, Connection, Grant, ProviderInfo, Tool, Toolkit } from "./types";
 
 export function useProvider() {
@@ -53,13 +54,14 @@ export function refreshApprovals() {
  * Mount it once per page; hooks that need live data (usePendingApprovals) mount it for you.
  */
 export function useConnectorEvents(enabled = true) {
+  const demo = useConnectorsDemo();
   return useEventStream(
     "/events",
     (e) => {
       if (e.type === "approval") void refreshApprovals();
       else if (e.type === "connection") void refreshConnectors();
     },
-    { enabled, events: ["approval", "connection"] },
+    { enabled: enabled && !demo, events: ["approval", "connection"] },
   );
 }
 
@@ -86,11 +88,13 @@ export function connectorsReturnUrl(): string {
  */
 export function useConnect() {
   const { toast } = useToast();
+  const demo = useConnectorsDemo();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const inFlight = useRef(false);
 
   const connect = useCallback(
     async (toolkit: string, label: string) => {
+      if (demo) return demo.blocked();
       if (inFlight.current) return;
       inFlight.current = true;
       setBusyKey(toolkit);
@@ -119,7 +123,7 @@ export function useConnect() {
         }
       }
     },
-    [toast],
+    [demo, toast],
   );
 
   return { connect, busyKey };

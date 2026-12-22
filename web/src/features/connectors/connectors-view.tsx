@@ -15,6 +15,7 @@ import { AccessTab } from "./access-tab";
 import { BrowseTab } from "./browse-tab";
 import { connectorsApi } from "./api";
 import { errorMessage } from "./common";
+import { useConnectorsDemo } from "./demo-context";
 import { refreshConnectors, usePendingApprovals } from "./hooks";
 
 const TABS = ["library", "access", "approvals"] as const;
@@ -28,6 +29,7 @@ type Outcome = { tone: NoticeTone; title: string; body?: string };
 
 export function ConnectorsView() {
   const params = useSearchParams();
+  const demo = useConnectorsDemo();
   const [tab, setTab] = useState<TabId>(() => {
     const t = params.get("tab");
     return isTab(t) ? t : "library";
@@ -48,7 +50,7 @@ export function ConnectorsView() {
   }, []);
 
   // Return from the provider's sign-in: ?connection=<id>. Confirm it, show the outcome, clean the URL.
-  const connectionId = params.get("connection");
+  const connectionId = demo ? null : params.get("connection");
   useEffect(() => {
     if (!connectionId) {
       confirmation.current = null;
@@ -105,6 +107,7 @@ export function ConnectorsView() {
             </TabsList>
           }
         />
+        {demo && <p className="mb-4 text-small text-muted-foreground">Sample data. Nothing here is connected to a real account.</p>}
         {outcome ? (
           <Notice
             className="mb-4"
