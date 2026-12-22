@@ -53,7 +53,7 @@ export function GraphSearch({
         type="text"
         role="searchbox"
         aria-label="Search knowledge records"
-        placeholder="Search pages and passages…"
+        placeholder="Find on graph…"
         maxLength={500}
         value={query}
         onChange={(e) => {

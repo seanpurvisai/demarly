@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowUpRight, Circle, Diamond, FileText, Focus, Minus, Network, Plus, Square, X } from "lucide-react";
+import { ArrowUpRight, Circle, Diamond, FileText, Focus, Minus, Plus, Square, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Working } from "@/components/ui/working";
@@ -13,6 +13,7 @@ import { edgeLabels, visibleEdges, type EdgeKind, type GraphData, type GraphNode
 import { GRAPH_COLOR_VARS } from "./graph-drawing";
 import { GraphViewport } from "./graph-viewport";
 import { useThemeColors } from "@/components/theme";
+import { useWorkspace } from "./workspace-state";
 import { usePage } from "./hooks";
 
 const kinds = Object.keys(edgeLabels) as EdgeKind[];
@@ -34,7 +35,7 @@ function GraphPlaceholder() {
         <path d="m172 29 10 10-10 10-10-10Z" fill="var(--surface)" stroke="var(--muted-foreground)" />
       </svg>
       <h3>Your graph starts with a source</h3>
-      <p>Drop a file above to see its page here.</p>
+      <p>Drop a file here or add a page in the explorer.</p>
     </div>
   );
 }
@@ -141,15 +142,18 @@ export function KnowledgeGraph({
   selection,
   onSelect,
   matches,
+  children,
 }: {
   data: GraphData;
   selection: { id: string } | null;
   onSelect: (id: string | null) => void;
   matches: ReadonlySet<string>;
+  /** Shown in the graph header, between the title and "Locate a node". */
+  children?: ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<GraphViewport | null>(null);
-  const [enabled, setEnabled] = useState(() => new Set(kinds));
+  const { enabled, setEnabled } = useWorkspace();
   const edges = useMemo(() => visibleEdges(data.edges, enabled), [data, enabled]);
   const hasNodes = data.nodes.length > 0;
   const selectedNode = data.nodes.find((n) => n.id === selection?.id);
@@ -175,6 +179,7 @@ export function KnowledgeGraph({
   }, [edges, selection, matches]);
   useEffect(() => {
     if (selection) viewport.current?.focus(selection.id);
+    else viewport.current?.fit(); // closing the details brings the whole map back
   }, [selection]);
   const toggle = (kind: EdgeKind) =>
     setEnabled((prev) => {
@@ -186,9 +191,6 @@ export function KnowledgeGraph({
     <section className="kb-graph" aria-labelledby="graph-title">
       <header className="kb-graph-head">
         <div className="flex items-center gap-3">
-          <span className="kb-map-icon">
-            <Network size={18} />
-          </span>
           <div>
             <h2 id="graph-title">Knowledge graph</h2>
             <p aria-live="polite">
@@ -197,6 +199,7 @@ export function KnowledgeGraph({
             </p>
           </div>
         </div>
+        {children}
         {hasNodes && (
           <label className="kb-locate">
             <span className="sr-only">Locate a node</span>

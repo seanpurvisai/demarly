@@ -1,0 +1,28 @@
+/* Section inks: each works as text on the note, explorer and graph grounds in its theme.
+   Dark is the default theme, like globals.css. */
+:root,
+[data-theme="dark"] {
+  --kb-ink-aqua: #5fd3df;
+  --kb-ink-coral: #ff907d;
+  --kb-ink-rose: #f199bc;
+  --kb-ink-blue: #68bcfa;
+  --kb-ink-gold: #e9bf63;
+  --kb-ink-jade: #60d2ac;
+  --kb-ink-leaf: #b9d568;
+  --kb-ink-amber: #ffa852;
+  --kb-ink-source: var(--subtle-foreground);
+  --kb-ink-index: var(--foreground);
+}
+
+[data-theme="light"] {
+  --kb-ink-aqua: #036977;
+  --kb-ink-coral: #af402e;
+  --kb-ink-rose: #a33463;
+  --kb-ink-blue: #11629c;
+  --kb-ink-gold: #895800;
+  --kb-ink-jade: #087055;
+  --kb-ink-leaf: #576b10;
+  --kb-ink-amber: #9a4909;
+  --kb-ink-source: var(--subtle-foreground);
+  --kb-ink-index: var(--foreground);
+}

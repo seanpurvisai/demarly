@@ -156,17 +156,6 @@ export class GraphViewport {
         this.layoutFrame = requestAnimationFrame(step);
         return;
       }
-      if (nodes.length > 1 && this.width > this.height) {
-        const xs = nodes.map((n) => n.x),
-          ys = nodes.map((n) => n.y);
-        const spanX = Math.max(1, Math.max(...xs) - Math.min(...xs));
-        const spanY = Math.max(1, Math.max(...ys) - Math.min(...ys));
-        const stretch = Math.min(
-          2.2,
-          Math.max(1, ((this.width - 120) * spanY) / (Math.max(100, this.height - 75) * spanX)),
-        );
-        for (const node of nodes) node.x *= stretch;
-      }
       this.nodes = nodes;
       this.boxes.clear();
       if (this.autoFit) this.fit();
@@ -200,12 +189,24 @@ export class GraphViewport {
       right = Math.max(...xs),
       top = Math.min(...ys),
       bottom = Math.max(...ys);
+    // Refit both portrait and landscape canvases, including after a resize.
+    // Keep the scale of node glyphs circular by stretching positions only.
+    const spanX = right - left;
+    let spanY = bottom - top;
+    if (this.nodes.length > 8 && spanX > 0 && spanY > 0 && this.width > 120 && this.height > 120) {
+      const ratio = ((this.width - 86) * spanY) / ((this.height - 90) * spanX);
+      const center = (top + bottom) / 2;
+      if (Math.abs(ratio - 1) > 0.01) {
+        for (const n of this.nodes) n.y = center + (n.y - center) / ratio;
+        spanY /= ratio;
+      }
+    }
     const zoom = Math.max(
       0.06,
       Math.min(
         1.65,
         (this.width - 96) / Math.max(64, right - left + 48),
-        (this.height - 88) / Math.max(64, bottom - top + 40),
+        (this.height - 88) / Math.max(64, spanY + 40),
       ),
     );
     this.camera = { x: (left + right) / 2, y: (top + bottom) / 2, zoom };

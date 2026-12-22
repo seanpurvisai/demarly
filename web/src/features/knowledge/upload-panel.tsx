@@ -31,17 +31,12 @@ export function UploadPanel({ onPasteText }: { onPasteText?: () => void }) {
         <DropZone
           className="kb-drop"
           onFiles={add}
-          title={
-            <>
-              Drop files here or <span className="text-accent underline underline-offset-2">choose files</span>
-            </>
-          }
+          title="Drop or choose files"
           hint="PDF, Word, Markdown, text and CSV"
         />
         {onPasteText && (
-          <Button className="kb-paste" variant="secondary" size="sm" onClick={onPasteText}>
-            <ClipboardPaste />
-            Paste text
+          <Button variant="ghost" size="icon-sm" aria-label="Paste text" title="Paste text" onClick={onPasteText}>
+            <ClipboardPaste aria-hidden="true" />
           </Button>
         )}
       </div>

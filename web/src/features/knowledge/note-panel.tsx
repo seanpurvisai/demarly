@@ -1,0 +1,146 @@
+"use client";
+
+import { ArrowDownLeft, ArrowUpRight, List, Network } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { pageHref } from "./api";
+import { sectionColors, sectionInk } from "./sections";
+import type { Page, PageSummary } from "./types";
+import { parseWikiLinks, resolveWikiTarget } from "./wiki-links";
+
+type Reference = Pick<PageSummary, "id" | "title">;
+
+const HEADINGS = ".kb-prose :is(h2,h3,h4,h5,h6)";
+
+/** The body without its first heading when that heading only repeats the page title. */
+export function noteBody(page: Pick<Page, "title" | "body_md">) {
+  const heading = /^#[ \t]+([^\r\n]+)\r?\n?/.exec(page.body_md);
+  return heading?.[1].trim() === page.title.trim() ? page.body_md.slice(heading[0].length).trimStart() : page.body_md;
+}
+
+/** Pages this body links to, each once. Links in code and to missing pages are left out. */
+export function outgoingLinks(body: string, pages: readonly PageSummary[]) {
+  const links = new Map<string, Reference>();
+  for (const { target } of parseWikiLinks(body)) {
+    const page = resolveWikiTarget(target, pages);
+    if (page) links.set(page.id, page);
+  }
+  return [...links.values()];
+}
+
+const noPages: PageSummary[] = [];
+
+export function NotePanel({ page, pages = noPages, reading }: { page: Page; pages?: PageSummary[]; reading: boolean }) {
+  const router = useRouter();
+  const colors = useMemo(() => sectionColors(pages), [pages]);
+  const ink = (id: string) => sectionInk(colors.get(id));
+  const outgoing = useMemo(() => outgoingLinks(page.body_md, pages), [page.body_md, pages]);
+  const neighbors = new Map([...page.backlinks, ...outgoing].map((p) => [p.id, p]));
+  neighbors.delete(page.id);
+  const dots = [...neighbors.values()].map((p, i) => {
+    const angle = (i * Math.PI * 2) / neighbors.size - 0.7;
+    const radius = i % 2 ? 0.73 : 1;
+    return { ...p, x: 105 + Math.cos(angle) * 83 * radius, y: 68 + Math.sin(angle) * 55 * radius };
+  });
+  const aside = useRef<HTMLElement>(null);
+  const [headings, setHeadings] = useState<{ text: string; depth: number }[]>([]);
+  // Read the rendered, sanitized Markdown so fences, heading aliases, and
+  // setext headings have exactly the same meaning in the outline and note.
+  useEffect(() => {
+    const note = aside.current?.closest(".kb-note");
+    if (!reading || !note) return;
+    const frame = requestAnimationFrame(() => {
+      setHeadings(
+        [...note.querySelectorAll(HEADINGS)].map((el) => ({
+          text: el.textContent ?? "",
+          depth: Number(el.tagName[1]),
+        })),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [page.body_md, reading, pages]);
+  const links = (items: Reference[], empty: string) =>
+    items.length ? (
+      items.map(({ id, title }) => (
+        <Link key={id} href={pageHref(id)}>
+          <i style={{ background: ink(id) }} />
+          {title}
+        </Link>
+      ))
+    ) : (
+      <p>{empty}</p>
+    );
+
+  return (
+    <aside ref={aside} className="kb-note-panel" aria-label="Note connections">
+      {dots.length > 0 && (
+        <section>
+          <h2>
+            <Network aria-hidden="true" />
+            Local graph
+          </h2>
+          <svg className="kb-local" viewBox="0 0 210 136" role="group" aria-label="Directly linked notes">
+            {dots.map((p) => (
+              <line key={p.id} x1="105" y1="68" x2={p.x} y2={p.y} stroke={ink(p.id)} strokeOpacity=".54" />
+            ))}
+            {dots.map((p) => (
+              <a
+                key={p.id}
+                href={pageHref(p.id)}
+                aria-label={p.title}
+                onClick={(e) => {
+                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  router.push(pageHref(p.id));
+                }}
+              >
+                <title>{p.title}</title>
+                <circle cx={p.x} cy={p.y} r="6" fill={ink(p.id)} stroke="transparent" strokeWidth="8" />
+              </a>
+            ))}
+            <circle cx="105" cy="68" r="10" fill={ink(page.id)} stroke="var(--background)" strokeWidth="2" />
+          </svg>
+        </section>
+      )}
+      {reading && headings.length > 0 && (
+        <section>
+          <h2>
+            <List aria-hidden="true" />
+            Outline
+          </h2>
+          {headings.map(({ depth, text }, i) => (
+            <button
+              key={i}
+              type="button"
+              style={{ paddingLeft: Math.max(0, depth - 3) * 10 }}
+              onClick={(event) => {
+                const target = event.currentTarget.closest(".kb-note")?.querySelectorAll<HTMLElement>(HEADINGS)[i];
+                if (!target) return;
+                target.scrollIntoView({ block: "start" });
+                target.tabIndex = -1;
+                target.focus({ preventScroll: true });
+              }}
+            >
+              {text}
+            </button>
+          ))}
+        </section>
+      )}
+      <section>
+        <h2>
+          <ArrowDownLeft aria-hidden="true" />
+          Backlinks <span>{page.backlinks.length}</span>
+        </h2>
+        {links(page.backlinks, `No page links here yet. Use [[${page.title}]] in another page.`)}
+      </section>
+      <section>
+        <h2>
+          <ArrowUpRight aria-hidden="true" />
+          Outgoing links <span>{outgoing.length}</span>
+        </h2>
+        {links(outgoing, "This page links to no other page yet.")}
+      </section>
+    </aside>
+  );
+}

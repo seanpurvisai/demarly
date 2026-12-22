@@ -6,15 +6,16 @@
 //   Right      open, or step into the first child
 //   Left       close, or step out to the parent
 //   Enter      open the page
-import { ChevronRight, FileInput, FileText, ListTree, type LucideIcon } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, FileInput, FileText, ListTree, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/utils";
 
 import { pageHref } from "./api";
-import { visibleNodes, type TreeNode } from "./tree";
+import { sectionColors, sectionInk } from "./sections";
+import { flattenTree, visibleNodes, type TreeNode } from "./tree";
 import type { PageKind } from "./types";
 
 export const KIND_META: Record<PageKind, { label: string; glyph: LucideIcon }> = {
@@ -37,9 +38,13 @@ export function PageTree({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  useEffect(() => {
+    if (selectedId) rowRefs.current.get(selectedId)?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
   const ancestorSet = useMemo(() => new Set(ancestors), [ancestors]);
 
-  const isOpen = (n: TreeNode) => open[n.page.id] ?? (n.depth < 1 || ancestorSet.has(n.page.id));
+  const colors = useMemo(() => sectionColors(flattenTree(roots).map((n) => n.page)), [roots]);
+  const isOpen = (n: TreeNode) => open[n.page.id] ?? (ancestorSet.has(n.page.id) || n.page.id === selectedId);
   const rows = visibleNodes(roots, isOpen);
   const tabbableId =
     rows.find((r) => r.page.id === focusId)?.page.id ?? rows.find((r) => r.page.id === selectedId)?.page.id ?? rows[0]?.page.id;
@@ -102,7 +107,7 @@ export function PageTree({
         const hasKids = node.children.length > 0;
         const expanded = hasKids ? isOpen(node) : undefined;
         const kind = KIND_META[page.kind] ?? KIND_META.page;
-        const Glyph = kind.glyph;
+        const Glyph = hasKids ? (expanded ? FolderOpen : Folder) : kind.glyph;
         return (
           <div
             key={page.id}
@@ -134,14 +139,20 @@ export function PageTree({
             >
               {hasKids ? <ChevronRight className={cn("size-4 transition-transform", expanded && "rotate-90")} /> : null}
             </span>
-            <Glyph className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Glyph
+              className="size-4 shrink-0"
+              style={{ color: sectionInk(colors.get(page.id)) }}
+              fill={hasKids ? "currentColor" : "none"}
+              fillOpacity={0.25}
+              aria-hidden="true"
+            />
             <span className="sr-only">{kind.label}: </span>
-            <Link href={pageHref(page.id)} tabIndex={-1} className="min-w-0 flex-1 truncate py-1.5">
+            <Link title={page.title} href={pageHref(page.id)} tabIndex={-1} className="min-w-0 flex-1 truncate py-1.5">
               {page.title}
             </Link>
             <span className="tabular text-caption font-normal text-muted-foreground">
-              {page.record_count}
-              <span className="sr-only"> records</span>
+              {hasKids ? node.children.length : page.record_count}
+              <span className="sr-only"> {hasKids ? "pages inside" : "records"}</span>
             </span>
           </div>
         );
