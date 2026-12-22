@@ -9,7 +9,7 @@ import { nodeSize } from "./map-model";
 import type { Agent } from "./types";
 
 /** Shared by the interactive map button and the connection confirmation link. */
-export function mapCard(agent: Agent, reports = 0, handoff?: string) {
+export function mapCard(agent: Agent, reports = 0, handoff?: string, orb?: { diameter: number; department?: string }) {
   const root = agent.is_orchestrator;
   const product = products[resolveProduct(agent)].label;
   const location = root ? `${reports} direct ${reports === 1 ? "report" : "reports"}` : agentLocation(agent);
@@ -23,7 +23,21 @@ export function mapCard(agent: Agent, reports = 0, handoff?: string) {
   return {
     label: `${identity}, ${statusWord}. ${location}. ${delivery ? `${delivery}. ` : ""}${handoff ? `In flight: ${handoff}. ` : ""}Open details.`,
     style: { ...nodeSize(agent), ...agentToneStyle(agent) },
-    body: (
+    body: orb ? (
+      <>
+        <span className="map-orb" style={{ width: orb.diameter, height: orb.diameter }}>
+          <span className="map-dock" aria-hidden="true" />
+          <AgentLogo {...agent} size={orb.diameter} working={status === "working"} />
+        </span>
+        <span className="map-caption" title={handoff || delivery || role}>
+          <span className="map-agent-name">{agent.name}</span>
+          <span className="map-orb-meta">
+            <StatusPill status={status} label={setup?.label} variant="plain" />
+            <span className="truncate">{orb.department ?? (root ? role : location)}</span>
+          </span>
+        </span>
+      </>
+    ) : (
       <>
         <span className="flex w-full min-w-0 items-center gap-3">
           <AgentLogo {...agent} size={root ? 54 : 44} working={status === "working"} />

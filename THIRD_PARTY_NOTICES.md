@@ -37,6 +37,11 @@ with their own licences and are not repeated here.
 | `runtime/managed-agent` | [Pi](https://github.com/earendil-works/pi), `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai` | MIT | Pinned runtime dependencies for the OpenRouter engine. Package notices travel with the guest release. |
 | `runtime/screen-tools` bundle (built into the API image) | Ubuntu 24.04 packages `x11vnc` (GPL-2.0), `websockify` (LGPL-3.0), noVNC from `novnc` (MPL-2.0) and their dependencies | Each package's own licence | Unmodified Ubuntu binary packages and noVNC's web files, redistributed to agent VMs. Each package's copyright file travels with it; sources are in the Ubuntu archive. |
 
+## Spatial views
+
+- The web app uses [gl-matrix](https://github.com/toji/gl-matrix) 3.4.4 for camera and projection math in the agent map and Knowledge graph. The MIT notice ships in `web/public/licenses/gl-matrix-MIT.txt`.
+- The map adapts the curved links and depth cues of [affectUI Model Orbit](https://github.com/flohoeller/affectui/blob/b4c3d125d7b57b057a27febfd04ecb58646f2b29/illustrations/model-orbit.tsx) (MIT, © 2026 Florian Höller). The original notice is in `licenses/affectui-MIT.txt`.
+
 ## Licence texts
 
 Full licence texts for adapted code ship in `licenses/`:

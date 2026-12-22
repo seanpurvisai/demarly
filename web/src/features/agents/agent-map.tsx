@@ -1,6 +1,7 @@
 "use client";
 import "@xyflow/react/dist/style.css";
 import "./agent-map.css";
+import "./spatial-map.css";
 
 import {
   Background, ControlButton, Controls, Handle, Position, ReactFlow, getBezierPath, useReactFlow, useViewportStore,
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { useFullscreen } from "@/lib/use-fullscreen";
@@ -20,14 +22,29 @@ import { useActiveHandoffs, useNow } from "@/features/handoffs/hooks";
 import { useAgents } from "./hooks";
 import { agentsApi } from "./api";
 import { actionMessage } from "./error-notice";
+import { agentToneStyle } from "./agent-logo";
 import { mapCard } from "./map-card";
+import { OrbitControls, OrbitFloor, useOrbit } from "./map-orbit";
+import { spatialBeam, spatialLayout, type Obstacle } from "./spatial-map";
 import { autoLayout, currentWork, departmentLayout, edgeDrop, nodeSize, placeNodes, type Point } from "./map-model";
 import type { Agent } from "./types";
 
-type AgentNode = Node<{ agent: Agent; department?: string; specialist: boolean; inlet: number; outlet: number; handoff?: string; reports: number; onOpen: (id: string) => void }, "agent">;
-type ReportingEdge = Edge<{ active: boolean; drop: number }, "reporting">;
+type AgentNode = Node<{
+  agent: Agent;
+  department?: string;
+  specialist: boolean;
+  inlet: number;
+  outlet: number;
+  diameter?: number;
+  handoff?: string;
+  reports: number;
+  onOpen: (id: string) => void;
+  inspect?: (id: string | null) => void;
+}, "agent">;
+type Beam = { from: number; to: number; tone: React.CSSProperties; obstacles: Obstacle[]; highlighted?: boolean };
+type ReportingEdge = Edge<{ active: boolean; drop: number; beam?: Beam }, "reporting">;
 
-function AgentCard({ width, height, data: { agent, department, specialist, inlet, outlet, handoff, reports, onOpen }, selected }: NodeProps<AgentNode>) {
+function AgentCard({ width, height, data: { agent, department, specialist, inlet, outlet, diameter, handoff, reports, onOpen, inspect }, selected }: NodeProps<AgentNode>) {
   const { getViewport, setViewport } = useReactFlow();
   // Subscribe to two thresholds, not a render for every frame of a zoom gesture.
   const detail = useViewportStore(({ transform: [, , zoom] }) => zoom < 0.52 ? "overview" : zoom < 0.75 ? "compact" : undefined);
@@ -46,18 +63,23 @@ function AgentCard({ width, height, data: { agent, department, specialist, inlet
     }
   }
 
-  const card = mapCard(agent, reports, handoff);
+  const card = mapCard(agent, reports, handoff, diameter ? { diameter, department } : undefined);
+  const port = diameter ? { top: diameter / 2, left: inlet, bottom: "auto", transform: "translate(-50%, -50%)" } : undefined;
   return (
     <>
-      {agent.reports_to && <Handle type="target" position={Position.Top} style={{ left: inlet }} isConnectable={false} />}
-      <button type="button" className="map-agent-card" data-root={agent.is_orchestrator || undefined} data-active={handoff !== undefined || undefined}
-        data-specialist={specialist || undefined} data-lead={!!department || undefined} data-detail={detail} onFocus={(event) => reveal(event.currentTarget)}
+      {agent.reports_to && <Handle type="target" position={Position.Top} style={port ?? { left: inlet }} isConnectable={false} />}
+      <button type="button" className="map-agent-card" data-spatial={!!diameter || undefined} data-root={agent.is_orchestrator || undefined} data-active={handoff !== undefined || undefined}
+        data-specialist={specialist || undefined} data-lead={!!department || undefined} data-detail={detail}
+        onFocus={(event) => { reveal(event.currentTarget); inspect?.(agent.id); }}
+        onBlur={() => inspect?.(null)}
+        onMouseEnter={() => inspect?.(agent.id)}
+        onMouseLeave={() => inspect?.(null)}
         style={{ ...card.style, width, height }} onClick={() => onOpen(agent.id)} aria-pressed={selected} aria-haspopup="dialog"
         aria-label={department ? `${department}. ${card.label} ${reports} subagents.` : card.label}>
-        {department && <span className="map-department">{department} <span>{reports} {reports === 1 ? "subagent" : "subagents"}</span></span>}
+        {!diameter && department && <span className="map-department">{department} <span>{reports} {reports === 1 ? "subagent" : "subagents"}</span></span>}
         {card.body}
       </button>
-      {reports > 0 && <Handle type="source" position={Position.Bottom} style={{ left: outlet }} isConnectable={false} />}
+      {reports > 0 && <Handle type="source" position={Position.Bottom} style={port ?? { left: outlet }} isConnectable={false} />}
     </>
   );
 }
@@ -82,17 +104,23 @@ export function reportingPath(sx: number, sy: number, tx: number, ty: number, dr
 
 function FlowEdge(props: EdgeProps<ReportingEdge>) {
   const active = props.data?.active ?? false;
-  const [path, x, y] = reportingPath(props.sourceX, props.sourceY, props.targetX, props.targetY, props.data?.drop ?? 40);
+  const beam = props.data?.beam;
+  const [path, x, y] = beam
+    ? spatialBeam(props.sourceX, props.sourceY, props.targetX, props.targetY, beam.from, beam.to, beam.obstacles)
+    : reportingPath(props.sourceX, props.sourceY, props.targetX, props.targetY, props.data?.drop ?? 40);
   return (
-    <g className="map-link" data-active={active || undefined} aria-hidden="true">
+    <g className="map-link" data-active={active || undefined} data-highlighted={beam?.highlighted} style={beam?.tone} aria-hidden="true">
+      {beam && <path className="map-link-glow" d={path} />}
       <path className="map-link-line" d={path} />
       {active && <>
         <circle className="map-link-marker" r={3.5} fill="var(--accent)">
           <animateMotion path={path} dur="1.8s" repeatCount="indefinite" />
         </circle>
         <g className="map-link-static" transform={`translate(${x} ${y})`}>
-          <rect x="-32" y="-10" width="64" height="20" rx="10" fill="var(--surface)" stroke="var(--accent)" />
-          <text textAnchor="middle" y="4" fontSize="12" fill="var(--accent)">In flight</text>
+          {beam ? <circle r={5} fill="var(--accent)" stroke="var(--map-floor)" strokeWidth={2} /> : <>
+            <rect x="-32" y="-10" width="64" height="20" rx="10" fill="var(--surface)" stroke="var(--accent)" />
+            <text textAnchor="middle" y="4" fontSize="12" fill="var(--accent)">In flight</text>
+          </>}
         </g>
       </>}
     </g>
@@ -106,8 +134,14 @@ const SAVE_DELAY_MS = 700;
 const MIN_ZOOM = 0.2;
 
 /** The opening view prioritizes the root. The explicit fit action prioritizes the whole tree. */
-function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: string | null; fitRef: React.RefObject<(() => void) | null> }) {
-  const { setViewport } = useReactFlow();
+function MapCamera({ nodes, rootId, fitRef, restingAngle }: {
+  nodes: AgentNode[];
+  rootId: string | null;
+  fitRef: React.RefObject<(() => void) | null>;
+  restingAngle?: number;
+}) {
+  const { getViewport, setViewport } = useReactFlow();
+  const lastFit = useRef<ReturnType<typeof getViewport> | null>(null);
   const width = useViewportStore((s) => s.width);
   const height = useViewportStore((s) => s.height);
   const nodesRef = useRef(nodes);
@@ -124,13 +158,14 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
       maxY = Math.max(maxY, n.position.y + (n.height ?? 0));
     }
     // Reserve space for the floating toolbar and zoom controls outside the nodes.
-    const vertical = width < 600 ? 76 : 68;
+    const spatial = !!list[0]?.data.diameter;
+    const vertical = spatial ? (width < 600 ? 64 : 60) : width < 600 ? 76 : 68;
     const padding = width < 600 ? 12 : 24;
     const fit = Math.min((width - padding * 2) / (maxX - minX), (height - vertical * 2) / (maxY - minY));
     // On phones the overview keeps short names and logos, with details one tap away.
     const departmentView = list.some((n) => n.data.department);
-    const minimum = departmentView ? Math.min(0.52, (width - 10) / (maxX - minX)) : width < 600 ? 0.3 : 0.5;
-    const zoom = Math.max(overview ? MIN_ZOOM : minimum, Math.min(1.12, fit));
+    const minimum = spatial ? MIN_ZOOM : departmentView ? Math.min(0.52, (width - 10) / (maxX - minX)) : width < 600 ? 0.3 : 0.5;
+    const zoom = Math.max(overview ? MIN_ZOOM : minimum, Math.min(spatial ? 1.23 : 1.12, fit));
     const root = list.find((n) => n.id === rootId);
     // Horizontally: centre the whole map when it fits, otherwise the orchestrator.
     const cx = (maxX - minX) * zoom <= width - padding * 2 || !root ? (minX + maxX) / 2 : root.position.x + (root.width ?? 0) / 2;
@@ -138,13 +173,22 @@ function MapCamera({ nodes, rootId, fitRef }: { nodes: AgentNode[]; rootId: stri
     // Vertically: centre when it fits, otherwise start at the top so the orchestrator is in view.
     const y = (maxY - minY) * zoom <= height - vertical * 2 ? height / 2 - ((minY + maxY) / 2) * zoom : vertical - minY * zoom;
     const animate = overview && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    void setViewport({ x, y, zoom }, animate ? { duration: 240 } : undefined);
+    lastFit.current = { x, y, zoom };
+    void setViewport(lastFit.current, animate ? { duration: 240 } : undefined);
   }, [width, height, rootId, setViewport]);
 
   useEffect(() => {
     // Reframe when the canvas resizes, including after expanding or collapsing the rail.
     if (width && height) frame();
   }, [frame, width, height]);
+  useEffect(() => {
+    // Follow the silhouette at the end of a turn only while the map is fitted.
+    // A manually zoomed or panned viewport stays where the user left it.
+    const last = lastFit.current;
+    if (restingAngle === undefined || !last) return;
+    const { x, y, zoom } = getViewport();
+    if (Math.abs(x - last.x) < 1 && Math.abs(y - last.y) < 1 && Math.abs(zoom - last.zoom) < 0.001) frame();
+  }, [restingAngle, getViewport, frame]);
   useEffect(() => {
     fitRef.current = () => frame(true);
   }, [fitRef, frame]);
@@ -179,6 +223,10 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
   save?: (positions: Record<string, Point> | null) => Promise<void>;
 }) {
   const { toast } = useToast();
+  const [dimension, setDimension] = useState<"2D" | "3D">("3D");
+  const orbit = useOrbit();
+  const [inspected, setInspected] = useState<string | null>(null);
+  const [offsets, setOffsets] = useState<Record<string, Point>>({});
   const [dragged, setDragged] = useState<Record<string, Point>>({});
   const [tidying, setTidying] = useState(false);
   const { fullscreen: expanded, toggle: toggleFullscreen } = useFullscreen();
@@ -186,13 +234,16 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
   // The dialog and inline map use different DOM nodes. Restore focus on the new button.
   const wasExpanded = useRef(false);
   useEffect(() => {
-    const restore = wasExpanded.current && !expanded;
-    wasExpanded.current = expanded;
-    if (restore) {
-      const id = requestAnimationFrame(() => expandButton.current?.focus({ preventScroll: true }));
-      return () => cancelAnimationFrame(id);
-    }
-  }, [expanded]);
+    if (expanded) wasExpanded.current = true;
+    // Some browsers leave native full screen before the agent sheet sees
+    // Escape. Let the sheet retain keyboard focus until it closes.
+    if (expanded || selectedId || !wasExpanded.current) return;
+    const id = requestAnimationFrame(() => {
+      wasExpanded.current = false;
+      expandButton.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [expanded, selectedId]);
   const toggleLabel = expanded ? "Exit full screen" : "Full screen";
   const pending = useRef<Record<string, Point>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -203,6 +254,9 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
   const folded = useMedia("(max-width: 799px)");
   const columns = useMemo(() => departments ? departmentLayout(agents, departments, folded) : null, [agents, departments, folded]);
   const layout = useMemo(() => columns ?? autoLayout(agents, narrow ? 2 : 4), [agents, narrow, columns]);
+  const portrait = folded || narrow;
+  const scene = useMemo(() => dimension === "3D" ? spatialLayout(agents, layout.edges, orbit.angle, portrait) : null,
+    [agents, layout, dimension, orbit.angle, portrait]);
   const reports = useMemo(() => {
     const counts = new Map<string, number>();
     for (const edge of layout.edges) counts.set(edge.source, (counts.get(edge.source) ?? 0) + 1);
@@ -217,7 +271,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
   }, [agents, layout]);
   const placed = useMemo(() => ({ ...base, ...dragged }), [base, dragged]);
   // Tidy is offered whenever a card sits somewhere other than its automatic spot.
-  const customised = agents.some((a) => {
+  const customised = scene ? agents.some((a) => offsets[a.id]) : agents.some((a) => {
     const p = placed[a.id];
     const q = layout.positions[a.id];
     return !p || !q || Math.abs(p.x - q.x) > 1 || Math.abs(p.y - q.y) > 1;
@@ -243,7 +297,12 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
     }
   }, [flush]);
 
-  const tidy = useCallback(async () => {
+  const tidy = async () => {
+    if (scene) {
+      setOffsets({});
+      requestAnimationFrame(() => fitRef.current?.());
+      return;
+    }
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     pending.current = {};
@@ -259,26 +318,36 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
     } finally {
       setTidying(false);
     }
-  }, [save, toast]);
+  };
 
+  // A 3D drag is a temporary offset from the projected site. Only the 2D
+  // editor owns saved positions, so trying an angle or a layout cannot clear them.
   const rootId = agents.find((a) => a.is_orchestrator)?.id ?? null;
   const nodes = useMemo<AgentNode[]>(
     () => agents.map((agent) => {
-      const size = columns?.sizes.get(agent.id) ?? nodeSize(agent);
+      const site = scene?.sites.get(agent.id);
+      const offset = offsets[agent.id];
+      const { width, height } = site ?? columns?.sizes.get(agent.id) ?? nodeSize(agent);
+      const size = { width, height };
       const department = columns ? departments?.get(agent.id) : undefined;
       const specialist = !!columns && !department && !agent.is_orchestrator;
-      const inlet = specialist ? 30 : size.width / 2;
-      const outlet = department ? 6 : size.width / 2;
+      const inlet = !site && specialist ? 30 : width / 2;
+      const outlet = !site && department ? 6 : width / 2;
+      const anchor = site && site.diameter / 2;
       // Ports have fixed geometry, including before the browser measures a newly mounted card.
       const handles: AgentNode["handles"] = [
-        { type: "target", position: Position.Top, x: inlet - 4, y: -4, width: 8, height: 8 },
-        { type: "source", position: Position.Bottom, x: outlet - 4, y: size.height - 4, width: 8, height: 8 },
+        { type: "target", position: Position.Top, x: inlet - 4, y: (anchor ?? 0) - 4, width: 8, height: 8 },
+        { type: "source", position: Position.Bottom, x: outlet - 4, y: (anchor ?? height) - 4, width: 8, height: 8 },
       ];
       return {
         id: agent.id,
         type: "agent",
-        position: placed[agent.id],
-        data: { agent, department, specialist, inlet, outlet, handoff: work.get(agent.id)?.title, reports: reports.get(agent.id) ?? 0, onOpen },
+        position: site ? { x: site.x + (offset?.x ?? 0), y: site.y + (offset?.y ?? 0) } : placed[agent.id],
+        zIndex: site ? Math.round(site.depth) + 10000 : undefined,
+        data: {
+          agent, department, specialist, inlet, outlet, diameter: site?.diameter, handoff: work.get(agent.id)?.title,
+          reports: reports.get(agent.id) ?? 0, onOpen, inspect: site ? setInspected : undefined,
+        },
         ...size,
         handles,
         measured: size,
@@ -286,11 +355,19 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
         focusable: false,
       };
     }),
-    [agents, placed, selectedId, onOpen, work, reports, columns, departments],
+    [agents, placed, selectedId, onOpen, work, reports, columns, departments, scene, offsets],
   );
 
   const edges = useMemo<ReportingEdge[]>(() => {
     const byId = new Map(agents.map((a) => [a.id, a]));
+    const obstacles = scene ? nodes.flatMap((n) => {
+      const x = n.position.x + n.width! / 2;
+      const radius = n.data.diameter! / 2;
+      return [
+        { id: n.id, x, y: n.position.y + radius, radius: radius + 12 },
+        { id: null, x, y: n.position.y + n.height! - 22, radius: 42 },
+      ];
+    }) : [];
     const near = (a: Point | undefined, b: Point | undefined) => !!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
     return layout.edges
       .map((edge): ReportingEdge => {
@@ -299,54 +376,78 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
         const t = placed[edge.target];
         const onLayout = near(s, layout.positions[edge.source]) && near(t, layout.positions[edge.target]);
         const drop = edgeDrop(edge, s.y + nodeSize(source).height, t.y, onLayout);
-        return { id: edge.id, source: edge.source, target: edge.target, type: "reporting", data: { active: work.has(edge.target), drop }, focusable: false };
+        const beam = scene ? {
+          from: scene.sites.get(edge.source)!.diameter / 2,
+          to: scene.sites.get(edge.target)!.diameter / 2,
+          tone: agentToneStyle(source.is_orchestrator ? byId.get(edge.target)! : source),
+          obstacles: obstacles.filter((p) => p.id !== edge.target && p.id !== edge.source),
+          highlighted: inspected ? edge.source === inspected || edge.target === inspected : undefined,
+        } : undefined;
+        return { id: edge.id, source: edge.source, target: edge.target, type: "reporting", data: { active: work.has(edge.target), drop, beam }, focusable: false };
       })
       // Live lines draw last so they sit on top of a shared trunk.
       .sort((a, b) => Number(a.data!.active) - Number(b.data!.active));
-  }, [agents, layout, placed, work]);
+  }, [agents, layout, placed, work, scene, nodes, inspected]);
 
   const onNodesChange = useCallback<OnNodesChange<AgentNode>>((changes) => {
     for (const c of changes.getByType("position")) {
-      if (c.position) setDragged((d) => ({ ...d, [c.id]: c.position as Point }));
+      const position = c.position;
+      if (!position) continue;
+      const site = scene?.sites.get(c.id);
+      if (site) {
+        const offset = { x: position.x - site.x, y: position.y - site.y };
+        setOffsets((d) => ({ ...d, [c.id]: offset }));
+      } else setDragged((d) => ({ ...d, [c.id]: position }));
     }
-  }, []);
+  }, [scene]);
 
   const onNodeDragStop = useCallback(
     (_: unknown, node: AgentNode) => {
-      if (!save) return;
-      pending.current[node.id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
+      if (!save || scene) return;
+      const p = node.position;
+      pending.current[node.id] = { x: Math.round(p.x), y: Math.round(p.y) };
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
     },
-    [flush, save],
+    [flush, save, scene],
   );
 
+  const focused = scene && agents.find((a) => a.id === inspected);
+  const manager = focused && agents.find((a) => a.id === focused.reports_to);
+  const hint = focused
+    ? [focused.name, work.get(focused.id)?.title || focused.title, manager && `Reports to ${manager.name}`].filter(Boolean).join(" · ")
+    : scene && customised && save ? "3D moves are temporary · Switch to 2D to save a layout"
+    : scene ? "Drag to rotate · Shift + drag to pan · Scroll to zoom" : "Drag to arrange · Scroll or pinch to zoom";
   const diagram = (
-    <section className="map-frame" aria-label="Agent reporting lines" data-expanded={expanded || undefined} data-columns={!!columns || undefined}>
+    <section className="map-frame" aria-label="Agent reporting lines" data-expanded={expanded || undefined} data-columns={!!columns || undefined} data-spatial={!!scene || undefined} data-portrait={(!!scene && portrait) || undefined}>
       <div className="map-toolbar">
         <div className="map-legend" aria-label="Line legend">
           <span><i />Reports to</span>
           {work.size > 0 && <span><i className="map-legend-active" />Work in flight</span>}
         </div>
-        <div className="glass-panel map-actions">
-          {customised && (
-            <Button variant="ghost" size="sm" onClick={() => void tidy()} pending={tidying}
-              title="Clear your arrangement and lay the map out again">
-              <LayoutGrid size={15} aria-hidden="true" /> Tidy layout
-            </Button>
-          )}
-          <Tooltip content={toggleLabel}>
-            <Button ref={expandButton} variant="ghost" size="sm" aria-label={toggleLabel}
-              aria-pressed={expanded} onClick={toggleFullscreen}>
-              {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-              <span>{expanded ? <>Exit<span className="hidden sm:inline"> full screen</span></> : "Full screen"}</span>
-            </Button>
-          </Tooltip>
+        <div className="map-tools">
+          <SegmentedControl<"2D" | "3D"> aria-label="Map dimension" size="sm" variant="tray"
+            value={dimension} onChange={(next) => { setInspected(null); setDimension(next); }} options={[{ value: "3D", label: "3D" }, { value: "2D", label: "2D" }]} />
+          <div className="glass-panel map-actions">
+            {customised && (
+              <Button variant="ghost" size="sm" onClick={() => void tidy()} pending={tidying}
+                title={scene ? "Reset the temporary 3D arrangement" : "Clear your arrangement and lay the map out again"} aria-label="Tidy layout">
+                <LayoutGrid size={15} aria-hidden="true" /><span>Tidy layout</span>
+              </Button>
+            )}
+            <Tooltip content={toggleLabel}>
+              <Button ref={expandButton} variant="ghost" size="sm" aria-label={toggleLabel}
+                aria-pressed={expanded} onClick={toggleFullscreen}>
+                {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                <span>{expanded ? <>Exit<span className="hidden sm:inline"> full screen</span></> : "Full screen"}</span>
+              </Button>
+            </Tooltip>
+          </div>
         </div>
       </div>
-      <div className="map-canvas">
+      <div className="map-canvas" {...(scene && orbit.events)}>
         <ReactFlow<AgentNode, ReportingEdge>
-          key={agents.length + ((columns ? folded : narrow) ? "-narrow" : "")}
+          key={dimension + agents.length + ((scene ? portrait : columns ? folded : narrow) ? "-narrow" : "")}
           className="agent-map-flow"
           nodes={nodes}
           edges={edges}
@@ -355,6 +456,7 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
           onNodesChange={onNodesChange}
           onNodeDragStop={onNodeDragStop}
           nodesDraggable={!tidying}
+          selectionKeyCode={scene ? null : "Shift"}
           nodesConnectable={false}
           nodesFocusable={false}
           edgesFocusable={false}
@@ -364,8 +466,8 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
           aria-label="Agent map"
           proOptions={{ hideAttribution: false }}
         >
-          <MapCamera nodes={nodes} rootId={rootId} fitRef={fitRef} />
-          <Background color="var(--map-dot)" gap={26} size={1.35} />
+          <MapCamera nodes={nodes} rootId={rootId} fitRef={fitRef} restingAngle={scene ? orbit.restingAngle : undefined} />
+          {scene ? <OrbitFloor tracks={scene.tracks} /> : <Background color="var(--map-dot)" gap={26} size={1.35} />}
           <Controls showInteractive={false} showFitView={false} position="bottom-left">
             <ControlButton title="Fit view" aria-label="Fit view" className="react-flow__controls-fitview"
               onClick={() => fitRef.current?.()}>
@@ -374,7 +476,8 @@ export function AgentDiagram({ agents, selectedId, onOpen, work, save, departmen
           </Controls>
         </ReactFlow>
       </div>
-      <p className="map-hint">Drag to arrange · Scroll or pinch to zoom</p>
+      {scene && <OrbitControls {...orbit} />}
+      <p className="map-hint">{hint}</p>
     </section>
   );
 
