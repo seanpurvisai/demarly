@@ -160,7 +160,11 @@ useEffect(() => { if (!c["--accent"]) return; draw(ctx, c); }, [c]);   // redraw
 
 ## Page patterns
 
-- The agent map uses `features/agents/map-model.ts` for layout and `agent-map.tsx` for React Flow.
+- The agent map uses the same reporting edges in both views. In 3D, `features/agents/spatial-map.ts`
+  assigns sectors to teams and uses gl-matrix to project marks on tilted orbits. React Flow keeps
+  the controls, button hit areas and lines in the same coordinates. Drag the background to turn,
+  Shift-drag to pan, or use the rotate buttons. Moving an agent adds a temporary offset in this view.
+- The 2D editor uses `features/agents/map-model.ts` for layout and `agent-map.tsx` for React Flow.
   Automatic rows hold up to four reports. Adjacent subteams and narrow displays wrap at two.
   Saved positions win. A new unsaved card takes its automatic spot where free and otherwise seeks
   space beneath its manager. Drag saves are batched. Tidy clears stored positions and refits the tree.
@@ -180,8 +184,12 @@ useEffect(() => { if (!c["--accent"]) return; draw(ctx, c); }, [c]);   // redraw
   in `ShimmerText`. The composer is one rounded box (textarea, attach, Send); the routing hint sits above it.
 - **Needs you.** `NeedsYouSync` is mounted once in `(app)/layout.tsx`, so the top-bar count and the Desk
   lists stay live on every page. Do not call `useNeedsYouCount` for it elsewhere.
-- **Knowledge graph** colours come from `useThemeColors(GRAPH_COLOR_VARS)` and are handed to
-  `GraphViewport.setColors`; the viewport no longer watches `data-theme` itself.
+- **Knowledge graph.** The d3-force layout has a separate depth pass. `graph-camera.ts` projects
+  notes with gl-matrix. `graph-scene.ts` paints from back to front and picks in reverse order. Both
+  views receive colours from `useThemeColors(GRAPH_COLOR_VARS)` through `GraphViewport.setColors`.
+  Drag to turn or Shift-drag to pan in 3D. Arrow keys do the same, plus and minus zoom, and zero
+  restores the opening angle. Full screen keeps the canvas mounted. The workspace retains the chosen
+  view, filters and selection when opening a note and coming back.
 - **Settings, links.** The link sheet lists the link's OAuth grants ("Signed-in apps",
   `GET /oauth/links/{id}/grants`, revoke with `DELETE /oauth/grants/{id}`).
 

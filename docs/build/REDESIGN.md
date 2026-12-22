@@ -24,10 +24,12 @@ waiting for the owner easy to identify. [DEV-web.md](DEV-web.md) covers implemen
 
 ## Interaction
 
-- The map uses a projected grid under a top-down reporting tree. A quiet line means a reporting
-  relationship. Active work adds a dashed path and moving marker. Reduced motion replaces the marker
-  with a static label. Keep card faces upright, with the drag target and connector ports aligned.
-- Preserve saved positions. Wrap branches sooner on phones. At smaller scales keep the name, logo and
+- The agent map opens in 3D. Place the orchestrator in the centre and keep each team together in
+  its own sector. The glass rim and landing ring give each agent depth. The mark and text stay upright.
+  Hover or focus an agent to emphasise its direct reporting lines. Active work adds a dashed path
+  and moving marker. With reduced motion the marker stays still.
+- Keep the 2D tree and its saved positions available. Turning the 3D view, moving its agents and
+  tidying it leave the 2D layout untouched. At smaller scales keep the name, logo and
   status visible. Opening details, switching to List and fitting the map must work with the keyboard.
   Check the department layout and Product team on `/dev/map` and a populated signed-in workspace.
   Full screen must keep the map interactive and return focus to the same control on exit.
@@ -41,6 +43,10 @@ waiting for the owner easy to identify. [DEV-web.md](DEV-web.md) covers implemen
   order. Use the section colour consistently across the explorer, tabs, notes and graph. Keep the
   outline and both link directions available on phones. Keep page titles, controls and help in
   sentence case. Show status with words and glyphs.
+- In the 3D Knowledge graph, pages are spheres, sources are blocks and indexes are gems. A ring
+  identifies a section. Give direct links priority on hover and selection. Allow exploring the graph
+  in full screen, choosing a note by name and returning to 2D with the same filters and selection.
+  Both scenes wait for user input to rotate. Offer buttons as well as gestures.
 - Check `/dev/ui` in both themes. Text should reach 4.5:1 and essential controls and focus rings 3:1.
   Check keyboard focus after closing dialogs, reduced motion, reduced transparency and forced colors.
   Keep all critical information available without animation, transparency or color cues.
