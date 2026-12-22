@@ -6,7 +6,7 @@ and give each agent access to the notes and apps it needs. You review proposed c
 Demarly is free to self-host. Your workspace lives in your own PostgreSQL database.
 Connected services and optional managed computers may have their own costs.
 
-[Quick start](#quick-start) ? [Workspace tour](docs/guides/WORKSPACE.md) ? [Supported agents](#supported-agents) ? [Connect an agent](#connect-your-first-agent)
+[Quick start](#quick-start) | [Workspace tour](docs/guides/WORKSPACE.md) | [Supported agents](#supported-agents) | [Connect an agent](#connect-your-first-agent)
 
 <p>
   <a href="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml/badge.svg"></a>
