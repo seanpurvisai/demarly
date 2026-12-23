@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 const demo = (data?: ConnectorsDemoData) => render(<ToastProvider><ConnectorsDemo data={data} /></ToastProvider>);
-const expectBlocked = async (count: number) => waitFor(() => expect(screen.getAllByText("This is a demo")).toHaveLength(count));
+const expectBlocked = async (count: number) => waitFor(() => expect(screen.getAllByText("Nothing was changed")).toHaveLength(count));
 
 it("shows connected apps with bundled marks, and loads nothing from outside", async () => {
   const { container } = demo();
@@ -40,7 +40,7 @@ it("shows connected apps with bundled marks, and loads nothing from outside", as
     expect(app.querySelector("svg[viewBox='0 0 24 24'] path[d^='M']")).not.toBeNull();
   }
   expect(container.querySelector("img")).toBeNull();
-  expect(screen.getByText(/Sample data/)).toBeTruthy();
+  expect(container.textContent).not.toMatch(/\b(demo|sample)\b/i);
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(streamSpy).not.toHaveBeenCalled();
 });

@@ -153,7 +153,7 @@ async def test_write_with_approval_then_approve(
     assert needs_you["public_id"] == pending["request_id"]
     assert needs_you["link_label"] == "Claude at work"
     assert needs_you["payload"]["arguments"] == SEND and needs_you["payload"]["tool"] == "MAIL_SEND_EMAIL"
-    assert needs_you["summary"].startswith("Send email via Mail (demo)")
+    assert needs_you["summary"].startswith("Send email via Mail (built-in)")
 
     async with subscription(tenant, ["tenant"]) as sub:
         decided = await approvals.decide_approval(
@@ -310,7 +310,7 @@ async def test_connector_request(make_link, ctx_for, principal, tenant, connect)
     dup = await connectors_request(ctx, RequestArgs(toolkit="crm", reason="Again"))
     assert dup == {"status": "pending", "request_id": created["request_id"], "duplicate": True}
     [row] = await approvals.list_pending(tenant)
-    assert row["kind"] == "connector_request" and row["title"] == "Connect CRM (demo)"
+    assert row["kind"] == "connector_request" and row["title"] == "Connect CRM (built-in)"
     assert row["payload"] == {"toolkit": "crm", "description": None, "reason": "To log the call with Dana."}
 
     with pytest.raises(McpToolError):

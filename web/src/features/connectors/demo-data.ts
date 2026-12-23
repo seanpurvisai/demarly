@@ -148,8 +148,8 @@ export function sampleConnectorsData(now = Date.now()): ConnectorsDemoData {
     ],
     approvals: [
       approval("APP-12", {
-        summary: "Move the sample renewal deal to Proposal sent", link_id: "demo-hermes", link_label: "Hermes",
-        payload: { toolkit: "HubSpot", tool: "HUBSPOT_UPDATE", arguments: { deal: "Sample renewal", stage: "Proposal sent" } },
+        summary: "Move the Northside renewal deal to Proposal sent", link_id: "demo-hermes", link_label: "Hermes",
+        payload: { toolkit: "HubSpot", tool: "HUBSPOT_UPDATE", arguments: { deal: "Northside renewal", stage: "Proposal sent" } },
       }),
       approval("APP-11", {
         kind: "connector_request", title: "Asana", link_id: "demo-claude", link_label: "Claude Duet", created_at: ago(4),

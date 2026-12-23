@@ -78,7 +78,7 @@ One 28-minute call. Everything we send, film and publish this week starts here.
 The full text is in [[call-transcript|the transcript]].
 `),
   note("call-transcript", "discovery-call", "Discovery call transcript", "Hermes", 29, `
-Sample transcript, shortened. Speakers are shown by role.
+Transcript, shortened. Speakers are shown by role.
 
 ## Opening
 

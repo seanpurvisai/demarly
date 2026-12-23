@@ -64,7 +64,7 @@ export function ManagedRuntime({
   const editable = canEditManaged(managed.state);
   const boundProvider = managed.provider ?? "fake";
   const runtimeAvailable = options?.provider === boundProvider;
-  const providerName = boundProvider === "boat" ? "Boat" : "the demo provider";
+  const providerName = boundProvider === "boat" ? "Boat" : "the simulator";
   const actions = managedActions(managed.state).filter((action) => action !== "retry" || failedOperation?.retryable);
   const models = runtimeAvailable ? options?.models ?? [] : [];
   const modelUnavailable = models.length > 0 && !models.some((model) => model.id === modelId);

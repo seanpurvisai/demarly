@@ -220,7 +220,7 @@ describe("ManagedCreateSheet", () => {
           modelId="demo-grok" colorId="lime" onModelChange={vi.fn()} onColorChange={vi.fn()} />
       </ToastProvider>
     </SWRConfig>);
-    expect(await screen.findByText(/Enable the demo provider/)).toBeTruthy();
+    expect(await screen.findByText(/Enable the simulator/)).toBeTruthy();
     const model = screen.getByRole("combobox", { name: /Model/ });
     expect(model.textContent).toContain("demo-grok");
     expect(model.hasAttribute("disabled") || model.getAttribute("aria-disabled") === "true").toBe(true);
@@ -249,7 +249,7 @@ describe("ManagedCreateSheet", () => {
       "Each agent gets its own dedicated small computer that stays on. About $13.14 a month for the computer, billed by your compute account.",
     );
     expect(computeSentence({ provider: null, size: null, estimate_monthly_usd: null })).toBe("Each agent gets its own dedicated computer that stays on.");
-    expect(computeSentence({ provider: "fake", size: "small", estimate_monthly_usd: 13.14 })).toMatch(/Demo mode/);
+    expect(computeSentence({ provider: "fake", size: "small", estimate_monthly_usd: 13.14 })).toMatch(/Simulator/);
   });
 });
 

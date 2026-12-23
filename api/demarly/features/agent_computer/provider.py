@@ -219,7 +219,7 @@ def render_fake_screen(state: dict[str, Any], *, clock: float) -> str:
         f'<text x="{SCREEN_WIDTH - 24}" y="{SCREEN_HEIGHT - 14}" fill="#f2efe4" font-family="monospace" '
         f'font-size="18" text-anchor="end">{stamp} UTC</text>'
         f'<text x="24" y="{SCREEN_HEIGHT - 14}" fill="#f2efe4" font-family="monospace" font-size="18">'
-        "Demo computer (simulated)</text>"
+        "Simulated computer</text>"
         '<rect x="64" y="64" width="760" height="520" fill="#f2efe4" stroke="#1a1a17" stroke-width="2"/>'
         '<rect x="64" y="64" width="760" height="40" fill="#d9f26b" stroke="#1a1a17" stroke-width="2"/>'
         '<text x="84" y="92" fill="#1a1a17" font-family="sans-serif" font-size="20">notes.txt</text>'

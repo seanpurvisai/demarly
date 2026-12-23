@@ -107,7 +107,6 @@ export function ConnectorsView() {
             </TabsList>
           }
         />
-        {demo && <p className="mb-4 text-small text-muted-foreground">Sample data. Nothing here is connected to a real account.</p>}
         {outcome ? (
           <Notice
             className="mb-4"
