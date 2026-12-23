@@ -50,8 +50,8 @@ export function ThreadPane({ threadId, actions }: { threadId: string; actions?: 
         <div className="flex justify-end">{actions}</div>
         {sample && thread.error.status === 404 ? (
           <>
-            <h1 className="text-section">This thread is no longer in the demo</h1>
-            <p className="text-small text-muted-foreground">Reloading the demo resets conversations you create.</p>
+            <h1 className="text-section">This thread is no longer here</h1>
+            <p className="text-small text-muted-foreground">Reloading the page resets conversations you create here.</p>
             <Link href="/desk" className="text-small text-accent underline underline-offset-4">
               Back to group chat
             </Link>

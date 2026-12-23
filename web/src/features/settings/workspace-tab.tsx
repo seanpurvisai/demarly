@@ -72,7 +72,7 @@ function WorkspaceBody({ me }: { me: MeInfo }) {
         <PanelBody>
           <p className="mb-2 text-small text-muted-foreground">These switch on when their settings are present in the API&rsquo;s environment. Everything works without them.</p>
           <dl>
-            <Feature label="Connectors" on={me.features.composio} onNote="Real apps through Composio." offNote="Sample apps only, so nothing leaves this machine." />
+            <Feature label="Connectors" on={me.features.composio} onNote="Real apps through Composio." offNote="Built-in apps only, so nothing leaves this machine." />
             <Feature label="Routing model" on={me.features.router_model} onNote={`${ORCHESTRATOR_NAME} asks a model to choose the agent.`} offNote={`${ORCHESTRATOR_NAME} routes with rules and shows a choice card.`} />
             <Feature label="Semantic search" on={me.features.embeddings} onNote="Knowledge search matches by meaning as well as words." offNote="Knowledge search matches words only." />
             <Feature label="Local agent addresses" on={me.features.local_agent_urls} onNote="Agents may sit at localhost addresses." offNote="Agent addresses must be public https." />

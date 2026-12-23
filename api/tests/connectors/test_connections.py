@@ -69,7 +69,7 @@ async def test_connect_fake_app_is_instant(client, event_hub, tenant):
     assert body["redirect_url"] is None
     conn = body["connection"]
     assert set(conn) == CONNECTION_KEYS
-    assert conn["status"] == "connected" and conn["toolkit"] == "mail" and conn["name"] == "Mail (demo)"
+    assert conn["status"] == "connected" and conn["toolkit"] == "mail" and conn["name"] == "Mail (built-in)"
     assert conn["tool_mode"] == "read_write" and conn["tools"] is None and conn["connected_at"]
     assert event.payload["connection"]["id"] == conn["id"]
 

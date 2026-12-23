@@ -1,5 +1,14 @@
 # Demarly
 
+**Copy and paste this line to your agent to set up Demarly on your computer:**
+
+```text
+Set up Demarly on this computer for me. Read https://raw.githubusercontent.com/seanpurvisai/demarly/main/docs/guides/AGENT-SETUP.md and follow it step by step.
+```
+
+Use an agent that can run commands on your computer. It will ask you to choose a password in your own
+terminal. Prefer to do it yourself? Follow the [quick start](#quick-start).
+
 **Give your agents a shared workspace.** Assign work in a group chat, follow handoffs on a 3D map,
 and give each agent access to the notes and apps it needs. You review proposed changes before they go out.
 
@@ -19,13 +28,13 @@ Connected services and optional managed computers may have their own costs.
 
 After starting Docker Compose, [open the sample team](http://localhost:8080/dev/map).
 Rotate the map, replay a conversation, or follow a reply to its source note.
-The demo uses fictional data and resets on reload. No provider credentials are required for the tour.
+The sample team uses fictional data and resets on reload. No provider credentials are required for the tour.
 
 | Group chat | Knowledge |
 |---|---|
-| [![Four agents replying in one thread](docs/images/desk.png)](docs/images/desk.png) | [![Linked notes clustered by section in 3D](docs/images/knowledge-graph.png)](docs/images/knowledge-graph.png) |
+| [![Four agents replying in one thread, dark theme](docs/images/desk.png)](docs/images/desk.png) | [![Linked notes clustered by section in 3D](docs/images/knowledge-graph.png)](docs/images/knowledge-graph.png) |
 | **Connections** | **Approvals** |
-| [![Connected sample apps and their agent counts](docs/images/connectors.png)](docs/images/connectors.png) | [![Two sample actions awaiting review](docs/images/approvals.png)](docs/images/approvals.png) |
+| [![A library of connected apps, dark theme](docs/images/connectors.png)](docs/images/connectors.png) | [![Two actions awaiting review](docs/images/approvals.png)](docs/images/approvals.png) |
 
 ## What it does
 
@@ -74,32 +83,16 @@ You can run the whole stack in Docker, or run the API and web app on your machin
 
 ### Option 1: Docker only
 
-Requires Docker with Compose v2.23 or newer, and `uv` to generate the owner password hash.
+Requires Git, Docker with Compose v2.23 or newer, and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 git clone https://github.com/seanpurvisai/demarly.git
 cd demarly
-cp .env.example .env
+uv run --project api python -m demarly.scripts.init_env
 ```
 
-Fill in three values in `.env`:
-
-```sh
-# Owner sign-in: prompts for a password and prints a hash. Paste it in single quotes.
-uv run --project api python -m demarly.scripts.hash_password
-# Key that encrypts stored credentials. Back it up with the database.
-uv run --project api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# Database password.
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-```dotenv
-OWNER_PASSWORD_HASH='$scrypt$...'
-SECRETS_KEY=...
-POSTGRES_PASSWORD=...
-```
-
-Then start it:
+This creates `.env`, asks you to choose an owner password, and generates the encryption key and database
+password. Then start it:
 
 ```sh
 docker compose --profile full up -d --build --wait
@@ -130,7 +123,7 @@ configuration and no sign-in: requests from this machine act as the owner. Stop 
 ## Try it with sample data
 
 For a quick tour, open `/dev/map` on your running instance. The [workspace guide](docs/guides/WORKSPACE.md)
-covers the built-in demo, keyboard controls, and a first connection check.
+covers the built-in sample team, keyboard controls, and a first connection check.
 
 ### Seed a separate development database
 
@@ -174,7 +167,7 @@ Everything is set through environment variables. `.env.example` lists them all w
 | `SECRETS_KEY` | Encrypts stored credentials. Required for `password` mode. Back it up. |
 | `DEMARLY_PUBLIC_URL` | Your public HTTPS origin when running the Docker stack behind a proxy or tunnel. |
 | `MCP_ORIGINS` | Browser MCP client origins you allow, for example `https://claude.ai,https://chatgpt.com`. |
-| `COMPOSIO_API_KEY` | Enables the full Composio catalogue and real app connections. Without it, connectors run as a small offline demo. |
+| `COMPOSIO_API_KEY` | Enables the full Composio catalogue and real app connections. Without it, a few built-in offline apps are available. |
 | `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_API_KEY`, `EMBEDDINGS_MODEL` | Any OpenAI-compatible embeddings endpoint. Adds semantic search; without it, search is keyword only. |
 | `ROUTER_MODEL_BASE_URL`, `ROUTER_MODEL_API_KEY`, `ROUTER_MODEL` | An optional small OpenAI-compatible model for routing. Without it, Demarly routes by rules and asks you when unsure. |
 | `DEMARLY_MANAGED_AGENTS_PROVIDER` | `boat` for real managed agents (with `OPENROUTER_API_KEY` and the `DEMARLY_BOAT_*` settings), `fake` for a local simulator. Unset turns managed agents off. |

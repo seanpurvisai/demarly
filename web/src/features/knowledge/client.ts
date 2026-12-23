@@ -23,7 +23,7 @@ export function useSourceUpload() {
   const refresh = useRefreshKnowledge();
   const importText = useCallback<typeof uploadSourceFile>(async (file, opts) => {
     if (!sample || !/\.(txt|md|markdown|csv)$/i.test(file.name) || file.size > 256 * 1024) {
-      throw new ApiError(422, "sample_file", "Choose a Markdown, text or CSV file up to 256 KB for the demo.");
+      throw new ApiError(422, "sample_file", "Choose a Markdown, text or CSV file up to 256 KB.");
     }
     const text = await file.text();
     if (opts?.signal?.aborted) throw new ApiError(0, "aborted", "Import cancelled.");

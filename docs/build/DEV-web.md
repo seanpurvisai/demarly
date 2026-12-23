@@ -17,7 +17,7 @@ NEXT_DIST_DIR=.next-<you> npm run build
 - API base: `NEXT_PUBLIC_API_URL` (default `http://localhost:8100/api`). The shell works without the API and shows a quiet banner.
 - Delete your `.next-<you>` folder when you finish.
 
-## Interactive demo
+## Sample workspace
 
 Open `/dev/map` from the sign-in screen without credentials or a running API. The default Studio
 team uses department columns. `/dev/map?team=product` shows the smaller general reporting tree.
@@ -29,6 +29,9 @@ The demo layout scopes an in-memory workspace and SWR cache to its own navigatio
 the scoped client hooks and keep live streams disabled in the sample. Never put real workspace data,
 account names, callback URLs or remote marks in the fixtures. The signed-in app uses its normal
 clients and authentication. Check both paths when editing shared components.
+
+Never label these pages as a demo in the interface, page titles or screenshots. When an action does
+nothing here, say so after the person tries it.
 
 - `/dev/desk?thread=studio` shows prepared replies with links to notes. Replay reveals those replies
   again. Messages typed in the demo stay in the tab and do not start a handoff.

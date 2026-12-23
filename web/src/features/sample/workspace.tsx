@@ -43,14 +43,8 @@ export function DemoWorkspace({ children }: { children: ReactNode }) {
       <SWRConfig value={workspace.swr}>
         <div className="flex h-dvh flex-col overflow-hidden">
           <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-rule bg-surface px-3 py-2 sm:px-5 lg:px-7 lg:py-3">
-            <div className="inline-flex items-center gap-2 font-brand text-xl">
-              <BrandMark size={26} />
-              <span className="hidden sm:inline">{PRODUCT_NAME}</span>
-              <span className="rounded-full bg-selected px-2.5 py-1 font-sans text-caption font-medium text-muted-foreground">
-                Demo
-              </span>
-            </div>
-            <nav aria-label="Demo workspace" className="order-last grid w-full grid-cols-4 gap-0.5 rounded-xl bg-sunken p-1 lg:order-none lg:flex lg:w-auto">
+            <div className="lg:flex-1"><BrandMark size={26} title={PRODUCT_NAME} /></div>
+            <nav aria-label="Workspace" className="order-last grid w-full grid-cols-4 gap-0.5 rounded-xl bg-sunken p-1 lg:order-none lg:flex lg:w-auto">
               {views.map(({ href, icon: Icon, label }) => (
                 <Link key={href} href={href} aria-current={path === href || path.startsWith(href + "/") ? "page" : undefined}
                   className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-0.5 text-caption font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:bg-surface aria-[current=page]:text-foreground aria-[current=page]:shadow-[var(--elev-sm)] max-sm:flex-col max-sm:gap-0.5 max-sm:py-1 max-[380px]:text-[11px] sm:px-3 sm:text-small">
@@ -58,7 +52,7 @@ export function DemoWorkspace({ children }: { children: ReactNode }) {
                 </Link>
               ))}
             </nav>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-end gap-2 lg:flex-1">
               <div className="hidden w-36 xl:block"><ThemeSwitch /></div>
               <div className="xl:hidden"><ThemeSwitch compact side="bottom" /></div>
               <Link href="/agents" prefetch={false} className={buttonVariants({ variant: "secondary", size: "sm" })}>

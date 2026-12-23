@@ -63,7 +63,7 @@ export function PageView({ pageId }: { pageId: string }) {
             className="px-0"
             title="This page is not here"
             description={sample
-              ? "Reloading the demo resets pages you create. Choose a page from the explorer."
+              ? "Reloading resets pages you create here. Choose a page from the explorer."
               : "It may have been deleted, or the link is wrong. Pick a page from the list."}
             action={
               <Button render={<Link href="/knowledge" />} nativeButton={false}>

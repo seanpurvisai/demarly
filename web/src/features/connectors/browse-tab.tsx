@@ -17,7 +17,7 @@ import { filterToolkits, groupToolkits, normalizeCategories } from "./logic";
 import { ToolsDialog } from "./tools-dialog";
 import type { Connection, Toolkit } from "./types";
 
-const samples = "Sample apps";
+const samples = "Built-in apps";
 const all = "";
 const sectionId = (name: string) => `connector-section-${name}`;
 
@@ -131,8 +131,8 @@ export function BrowseTab({ initialQuery = "" }: { initialQuery?: string }) {
       {sampleMode && (
         <div className="mt-3 flex items-baseline gap-2 text-small text-muted-foreground">
           <FlaskConical aria-hidden="true" className="relative top-0.5 size-4 shrink-0" />
-          <p><strong className="font-semibold text-foreground">Sample mode.</strong> Try four local apps, or add a Composio key for real accounts.{" "}
-            <button className="rounded-[4px] font-semibold text-accent hover:underline" onClick={() => { setQuery(""); setCategory(samples); }}>View samples</button>
+          <p><strong className="font-semibold text-foreground">Built-in apps.</strong> Four local apps with made-up data. Add a Composio key for real accounts.{" "}
+            <button className="rounded-[4px] font-semibold text-accent hover:underline" onClick={() => { setQuery(""); setCategory(samples); }}>View apps</button>
           </p>
         </div>
       )}

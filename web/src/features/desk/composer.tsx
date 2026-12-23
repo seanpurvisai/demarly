@@ -136,7 +136,7 @@ export function Composer({
   };
 
   const hint = (() => {
-    if (sample) return "Demo messages stay in this tab. No agents will be contacted.";
+    if (sample) return text.trim() ? "Messages here stay in this tab. No agents will be contacted." : null;
     if (broadcast) return "Sends a separate handoff to every connected, unpaused agent.";
     if (target && /\s@\S/.test(text)) return "Sends a separate handoff to each agent you mention.";
     if (target) return `Starts a new handoff to ${target.name}.`;
@@ -273,7 +273,7 @@ export function Composer({
             aria-autocomplete="list"
             aria-controls={picking ? listId : undefined}
             aria-activedescendant={picking ? `${listId}-${index}` : undefined}
-            placeholder={sample ? "Add a demo message, or @ an agent" : `Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
+            placeholder={`Tell ${ORCHESTRATOR_NAME} what needs doing, or @ an agent`}
             onChange={(e) => {
               setText(e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -344,7 +344,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            <Tooltip content={sample ? "Add Markdown, text or CSV to this demo" : "Attach files to Knowledge"}>
+            <Tooltip content={sample ? "Attach Markdown, text or CSV files to Knowledge" : "Attach files to Knowledge"}>
               <Button variant="ghost" size="icon-sm" aria-label="Attach files to Knowledge" onClick={() => file.current?.click()}>
                 <Paperclip aria-hidden="true" />
               </Button>

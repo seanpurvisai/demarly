@@ -48,8 +48,8 @@ export default function ExampleMap() {
       <Sheet open={!!selected} onOpenChange={(visible) => { if (!visible) open(null); }}>
         <SheetContent side="right">
           <SheetHeader>
-            <SheetTitle>Sample agent</SheetTitle>
-            <SheetDescription>These examples have no live connections.</SheetDescription>
+            <SheetTitle>Agent details</SheetTitle>
+            <SheetDescription>Role and reporting lines</SheetDescription>
           </SheetHeader>
           {selected && (
             <SheetBody>

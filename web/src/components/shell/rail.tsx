@@ -92,7 +92,6 @@ export function Rail({
           aria-label={`${PRODUCT_NAME}, go to Desk`}
         >
           <BrandMark size={collapsed ? 24 : 26} />
-          {!collapsed && <span className="ml-2 font-brand text-xl text-foreground">{PRODUCT_NAME}</span>}
         </Link>
       </div>
 

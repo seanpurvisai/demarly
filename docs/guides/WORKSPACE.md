@@ -2,8 +2,8 @@
 
 Start with the [Docker quick start](../../README.md#quick-start), then open
 [the sample map](http://localhost:8080/dev/map). If you use a different host, append
-`/dev/map` to its address. Look for the **Demo** badge. The screenshots here use the built-in
-sample workspace. You can explore it without connecting an account or starting a VM.
+`/dev/map` to its address. The screenshots here use this built-in sample team, and its data is
+fictional. You can explore it without connecting an account or starting a VM.
 
 ## 1. Find the team
 
@@ -21,12 +21,12 @@ Open [Group chat](http://localhost:8080/dev/desk?thread=studio) and choose **Fro
 Use **Replay** to see how four agents build on each other's answers. Choose **Show all** to skip ahead.
 The replies are recorded examples. Typing into this chat does not send messages to a provider.
 
-![The Studio group chat with links to notes under the agent replies](../images/desk-dark.png)
+![The Studio group chat with links to notes under the agent replies](../images/desk.png)
 
 ## 3. Check the source
 
 Follow the discovery call link in the first reply. The local graph shows notes linked to this page.
-Open another note in a tab, then return to the call. Edits in the demo are temporary, so use only
+Open another note in a tab, then return to the call. Edits here are temporary, so use only
 sample text and files. Reloading the page resets your changes.
 
 ![Discovery call notes with a file tree, outline and local graph](../images/knowledge-page.png)
@@ -43,7 +43,7 @@ The sample controls do not authorize accounts or send real requests.
 
 ## 5. Verify a real connection
 
-Leave the demo through **Your agents** and [connect one agent](../../README.md#connect-your-first-agent).
+Leave the sample team through **Your agents** and [connect one agent](../../README.md#connect-your-first-agent).
 Check these steps separately for each client.
 
 1. Complete the connection wizard. For OAuth, sign in as the workspace owner. Keep setup tokens

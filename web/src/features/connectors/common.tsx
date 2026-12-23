@@ -20,7 +20,7 @@ export function ConnectorLogo({ name, logoUrl, toolkit, className }: {
 }) {
   const demo = useConnectorsDemo();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const words = name.replace(/\s*\(demo\)$/, "").trim().split(/\s+/);
+  const words = name.replace(/\s*\(built-in\)$/, "").trim().split(/\s+/);
   const initial = words.slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "?";
   const plate = "flex size-11 shrink-0 items-center justify-center rounded-[11px] border border-rule bg-surface-muted";
   const mark = toolkit ? demo?.mark(toolkit) : null;

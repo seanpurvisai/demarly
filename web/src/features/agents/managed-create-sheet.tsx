@@ -33,7 +33,7 @@ export const NAME_MAX = 120;
 /** The sentence under the title: dedicated always-on compute, then what it costs when the server says. */
 export function computeSentence(options: Pick<ManagedOptions, "provider" | "size" | "estimate_monthly_usd">): string {
   if (options.provider === "fake") {
-    return "Demo mode: no real computer is created, so there is no charge.";
+    return "Simulator: no real computer is created, so there is no charge.";
   }
   const size = options.size ? ` ${options.size}` : "";
   if (options.provider === "boat") {

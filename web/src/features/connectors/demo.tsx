@@ -57,7 +57,7 @@ export function demoFetcher(data: ConnectorsDemoData) {
     ...connections.map((c) => [paths.tools(c.id), data.tools[c.toolkit] ?? []] as const),
   ]);
   return async (path: string) => {
-    if (!reads.has(path)) throw new ApiError(404, "demo_only", "This is not part of the demo.");
+    if (!reads.has(path)) throw new ApiError(404, "demo_only", "This is not available here.");
     return reads.get(path);
   };
 }
@@ -69,7 +69,7 @@ export function ConnectorsDemoProvider({ data, children }: { data?: ConnectorsDe
   const swr = useMemo(() => ({ fetcher: demoFetcher(source), provider: () => new Map(), revalidateOnFocus: false }), [source]);
   const demo = useMemo<Demo>(() => ({
     mark,
-    blocked: () => void toast({ title: "This is a demo", description: "Nothing was changed. Actions work in your own workspace." }),
+    blocked: () => void toast({ title: "Nothing was changed", description: "Sign in to your own workspace to do this for real." }),
   }), [toast]);
   return (
     <ConnectorsDemoContext.Provider value={demo}>

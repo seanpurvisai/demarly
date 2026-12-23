@@ -6,7 +6,15 @@ Demarly is beta software. Keep backups of the database volume and of `SECRETS_KE
 
 ## 1. Create `.env`
 
-Copy `.env.example` to `.env` at the repo root. Docker Compose reads it automatically. Set at least:
+From the repo root, run:
+
+```sh
+uv run --project api python -m demarly.scripts.init_env
+```
+
+It copies `.env.example` to `.env`, asks you to choose an owner password, and generates the other required values. Values you already set are kept. Docker Compose reads the file automatically.
+
+To set the values by hand instead:
 
 ```sh
 # Owner sign-in. Prompts for the password and prints a hash.

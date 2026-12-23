@@ -1,4 +1,4 @@
-"""Offline connector provider: four demo apps (mail, calendar, tasks, a small CRM).
+"""Offline connector provider: four built-in apps (mail, calendar, tasks, a small CRM).
 
 Used whenever `COMPOSIO_API_KEY` is unset, so the whole product works without a Composio account.
 Each app has read tools, write tools and one destructive tool. State lives in
@@ -449,10 +449,10 @@ def _tool(
 _LIMIT = {"limit": ("integer", "Most results to return (default 20).")}
 
 FAKE_TOOLKITS: tuple[ToolkitInfo, ...] = (
-    ToolkitInfo("mail", "Mail (demo)", "A demo mailbox: read, search, draft and send email.", "Email and calendar"),
-    ToolkitInfo("calendar", "Calendar (demo)", "A demo calendar: events and free time.", "Email and calendar"),
-    ToolkitInfo("tasks", "Tasks (demo)", "A demo to-do list with projects of one.", "Project management"),
-    ToolkitInfo("crm", "CRM (demo)", "A demo CRM with contacts and deals.", "CRM and sales"),
+    ToolkitInfo("mail", "Mail (built-in)", "Made-up messages: read, search, draft and send.", "Email and calendar"),
+    ToolkitInfo("calendar", "Calendar (built-in)", "Made-up events and free time.", "Email and calendar"),
+    ToolkitInfo("tasks", "Tasks (built-in)", "A to-do list with projects of one.", "Project management"),
+    ToolkitInfo("crm", "CRM (built-in)", "Made-up contacts and deals.", "CRM and sales"),
 )
 
 FAKE_TOOLS: tuple[FakeTool, ...] = (
@@ -849,7 +849,7 @@ class FakeProvider(ConnectorProvider):
     @property
     def note(self) -> str | None:
         return (
-            "Composio is not configured, so demo apps with made-up data are shown. "
+            "Composio is not configured, so built-in apps with made-up data are shown. "
             "Set COMPOSIO_API_KEY to use real apps."
         )
 
