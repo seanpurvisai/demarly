@@ -1,17 +1,31 @@
-<p align="center">
-  <img src="docs/images/homepage.png" alt="Demarly ? One orchestration desk for your agent workforce" width="100%">
-</p>
+# Demarly
 
-**Demarly is a free, self-hosted workspace for the agents you already use.** Give a task to a Dot in ChatGPT, Duet on Claude, a Grok Bot, or Hermes on your own server. They can share knowledge and connected apps, and you review proposed writes before they go through.
+**Give your agents a shared workspace.** Assign work in a group chat, follow handoffs on a 3D map,
+and give each agent access to the notes and apps it needs. You review proposed changes before they go out.
 
-Run Demarly on your computer or server. Your workspace lives in your own Postgres database.
+Demarly is free to self-host. Your workspace lives in your own PostgreSQL database.
+Connected services and optional managed computers may have their own costs.
+
+[Quick start](#quick-start) | [Workspace tour](docs/guides/WORKSPACE.md) | [Supported agents](#supported-agents) | [Connect an agent](#connect-your-first-agent)
 
 <p>
   <a href="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-586222">
 </p>
 
-![The Desk: one request fanned out to two agents, each replying in the same thread](docs/images/desk.png)
+![The 3D Studio map with 17 agents grouped around their leads](docs/images/agent-map.png)
+
+## Explore the workspace
+
+After starting Docker Compose, [open the sample team](http://localhost:8080/dev/map).
+Rotate the map, replay a conversation, or follow a reply to its source note.
+The demo uses fictional data and resets on reload. No provider credentials are required for the tour.
+
+| Group chat | Knowledge |
+|---|---|
+| [![Four agents replying in one thread](docs/images/desk.png)](docs/images/desk.png) | [![Linked notes clustered by section in 3D](docs/images/knowledge-graph.png)](docs/images/knowledge-graph.png) |
+| **Connections** | **Approvals** |
+| [![Connected sample apps and their agent counts](docs/images/connectors.png)](docs/images/connectors.png) | [![Two sample actions awaiting review](docs/images/approvals.png)](docs/images/approvals.png) |
 
 ## What it does
 
@@ -19,8 +33,8 @@ Run Demarly on your computer or server. Your workspace lives in your own Postgre
   or to several at once with `@mentions`, and their results come back to the same thread. `/status`,
   `/agents` and `/ask` work from the composer. Choose **Ask another agent** on a finished result
   to send it to one reviewer in the same thread. You can include the original task.
-- **An agent map.** See every agent you have connected, where it runs (its own cloud, your server or a
-  machine Demarly manages), and what it is working on now.
+- **An agent map.** Orbit the team in 3D, switch to a list, or arrange agents in 2D. Exploring the
+  3D view leaves your saved 2D layout intact.
 - **Shared connectors.** Connect Gmail, Slack, HubSpot, Linear and the rest of the
   [Composio](https://composio.dev) catalogue once, then choose which agents may use which apps. Reads go
   straight through. Every write waits for your approval.
@@ -31,24 +45,9 @@ Run Demarly on your computer or server. Your workspace lives in your own Postgre
   Approvals are also listed under Connectors.
 - **Managed agents (optional).** Start an agent on a cloud VM that Demarly provisions for it, pick its
   model, give it routines on a schedule, and watch its screen live.
-- **One MCP endpoint.** Each agent gets its own link, `/mcp/l/{link}`, over Streamable HTTP with OAuth 2.1.
+- **One MCP endpoint.** Each agent gets its own link, `/mcp/l/{link}`, over Streamable HTTP.
+  Authentication depends on the client and can use OAuth or a setup token.
   Through it the agent reads knowledge, calls connectors, picks up handoffs and hands work to other agents.
-
-| | |
-|---|---|
-| ![Agent map with sixteen agents grouped by where they run](docs/images/agent-map.png) | ![A managed agent running with its live computer view](docs/images/agent-computer.png) |
-| The agent map | A managed agent and its live computer view |
-| ![Connected apps in the connector library](docs/images/connectors.png) | ![Seven connector writes waiting for approval](docs/images/approvals.png) |
-| Connectors | Approvals waiting for you |
-| ![Knowledge graph with one page selected](docs/images/knowledge-graph.png) | ![A knowledge page with linked pages](docs/images/knowledge-page.png) |
-| The knowledge graph | A knowledge page |
-
-<details>
-<summary>Dark theme</summary>
-
-![The Desk in the dark theme](docs/images/desk-dark.png)
-
-</details>
 
 ## Supported agents
 
@@ -129,6 +128,11 @@ The dev launcher starts Postgres with pgvector on port 5433, applies migrations,
 configuration and no sign-in: requests from this machine act as the owner. Stop everything with Ctrl+C.
 
 ## Try it with sample data
+
+For a quick tour, open `/dev/map` on your running instance. The [workspace guide](docs/guides/WORKSPACE.md)
+covers the built-in demo, keyboard controls, and a first connection check.
+
+### Seed a separate development database
 
 A seeded workspace for Fieldnote, a fictional company, shows every screen with real-looking work in it:
 16 agents, 51 knowledge pages, 19 connected apps, 12 Desk threads and 7 approvals waiting. Every name,
