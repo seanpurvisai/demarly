@@ -616,28 +616,33 @@ async def test_renewal_is_refused_once_the_screen_is_not_running(
     assert await service.user_holds_control(tenant, agent) is False
 
 
-async def test_a_late_desktop_start_never_overwrites_a_newer_screen(client, db, tenant, monkeypatch, drain_jobs):
+@pytest.mark.parametrize("action", ["stop", "restart"])
+@pytest.mark.parametrize("reconnect", [False, True])
+async def test_a_late_desktop_start_never_overwrites_a_newer_screen(
+    client, db, tenant, monkeypatch, drain_jobs, action, reconnect
+):
     from demarly.features.agent_computer.provider import FakeComputerProvider
 
     agent = await make_agent(client, drain_jobs, monkeypatch)
     path = f"{BASE}/{agent}/computer"
-    await client.post(path + "/start")
+    if reconnect:
+        await client.post(path + "/start")
+    else:
+        await client.get(path)
+    before = await _computer(db, tenant, agent)
+    assert before["state"] == ("running" if reconnect else "stopped")
     real_ensure = FakeComputerProvider.ensure_desktop
 
     async def slow_start(self, sandbox_id):
         result = await real_ensure(self, sandbox_id)
-        # While the provider call was out, the screen was stopped (its VM went away).
-        await db.execute(
-            "UPDATE agent_computers SET state='stopped', screen_generation=screen_generation+1"
-            " WHERE tenant_id=$1 AND agent_id=$2",
-            tenant,
-            agent,
-        )
+        # Finish the VM operation before the old desktop response arrives.
+        assert (await client.post(f"{BASE}/{agent}/{action}")).status_code == 202
+        await drain_jobs()
         return result
 
     monkeypatch.setattr(FakeComputerProvider, "ensure_desktop", slow_start)
-    before = await _computer(db, tenant, agent)
-    await client.post(path + "/start", json={"reconnect": True})
+    response = await client.post(path + "/start", json={"reconnect": reconnect})
+    assert response.status_code == 200
     after = await _computer(db, tenant, agent)
     assert after["state"] == "stopped" and after["screen_generation"] == before["screen_generation"] + 1
 
