@@ -218,6 +218,14 @@ def test_multiline_exclusions_after_a_colon():
     assert result.agent_ids == ["forge", "scout"] and result.brief == "Report one fact"
 
 
+@pytest.mark.parametrize("names", ["@Research /@Design", "@Research/@Design", "@Research / @Design"])
+def test_slash_between_named_recipients(names):
+    cards = [card(name, link="active") for name in ("Research", "Design", "Forge")]
+    result = decide(f"{names} please summarize", ThreadContext(), cards)
+    assert result.agent_ids == ["research", "design"] and result.brief == "please summarize"
+    assert [c.name for c in mentions(names, cards).targets] == ["Research", "Design"]
+
+
 def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
     cards = [card(name, link="active") for name in ("Grok", "Hermes", "Research")]
     result = decide("@Grok or @Hermes, research the market", ThreadContext(), cards)

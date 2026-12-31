@@ -176,7 +176,12 @@ def _scan(text: str, cards: list[Card]) -> list[_Mention]:
         everyone = match[0].lstrip("@").casefold() in _BROADCAST_NAMES
         # "Research/@Design" and "@Research /@Design/brief.md" can contain paths.
         # A path-like token can narrow an exclusion list but must never add a recipient.
-        path = joined and text[match.start() - 1] == "/" and found[-1].end < match.start() - 1
+        path = (
+            joined
+            and text[match.start() - 1] == "/"
+            and found[-1].end < match.start() - 1
+            and text.startswith("/", match.end())
+        )
         bare = not match[0].startswith("@") or path or (joined and found[-1].bare)
         card = cards[int(match.lastgroup[1:])] if match.lastgroup not in (None, "at") and not everyone else None
         if not bare or (card and not _POSSESSIVE.match(text, match.end())):
