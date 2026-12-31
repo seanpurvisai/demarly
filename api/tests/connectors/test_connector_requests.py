@@ -249,3 +249,14 @@ async def test_card_failure_rolls_back_activation(connect, make_link, ctx_for, d
     current = await service.get_connection_by_toolkit(tenant, "crm")
     assert current["status"] == "pending" and current["connected_at"] is None
     assert await _statuses(db) == {setup["request_id"]: "pending"}
+
+
+async def test_confirm_legacy_alias_for_existing_connection(connect, make_link, principal, tenant):
+    set_provider(DemoProvider())
+    await connect("googledrive")
+    link = await make_link()
+    legacy = await approvals.create_approval(
+        tenant, kind="connector_request", title="Drive access", payload={"toolkit": "google_drive"}, link_id=link["id"]
+    )
+    outcome = await approvals.decide_approval(tenant, UUID(legacy["id"]), approve=True, decided_by=principal.user_id)
+    assert outcome["result"]["connected"] is True

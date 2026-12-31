@@ -219,7 +219,8 @@ async def _run_connector_write(tenant_id: UUID, row: dict[str, Any], decided_by:
 
 async def _connector_request_outcome(tenant_id: UUID, row: dict[str, Any]) -> tuple[str, Any, str | None]:
     toolkit = (row.get("payload") or {}).get("toolkit")
-    conn = await service.get_connection_by_toolkit(tenant_id, toolkit) if toolkit else None
+    canonical = catalog.ALIASES.get(toolkit, toolkit)
+    conn = await service.get_connection_by_toolkit(tenant_id, canonical) if canonical else None
     return (
         "executed",
         {"acknowledged": True, "toolkit": toolkit, "connected": bool(conn and conn["status"] == "active")},
