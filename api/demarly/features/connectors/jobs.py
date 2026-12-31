@@ -1,4 +1,4 @@
-"""Recurring sweep: pending approvals past their expiry become `expired`."""
+"""Recurring sweep: expire overdue approvals and close requests for apps already connected."""
 
 from __future__ import annotations
 
@@ -10,3 +10,4 @@ from . import approvals
 @recurring("connectors.expire_approvals", every=300)
 async def expire_approvals() -> None:
     await approvals.expire_overdue(None)
+    await approvals.resolve_connected_requests(None)

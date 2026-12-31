@@ -6,7 +6,7 @@ from uuid import UUID
 from demarly import db
 from demarly.errors import ApiError, NotFound
 from demarly.events import publish
-from demarly.ids import new_public_id, next_number
+from demarly.ids import new_public_id
 from demarly.jobs import enqueue
 from demarly.storage import BlobNotFound, BlobRef, get_blob_store, new_blob_key
 
@@ -128,7 +128,7 @@ async def create_many(
                     """,
                     tenant_id,
                     new_public_id("src"),
-                    await next_number(tenant_id, "kb.source"),
+                    await pages.new_document_number(tenant_id, "source"),
                     original.title,
                     "file" if original.filename is not None else "text",
                     original.filename,
