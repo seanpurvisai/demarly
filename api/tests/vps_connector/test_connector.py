@@ -205,7 +205,8 @@ async def test_mailbox_nudge_does_not_accept(client, principal):
     assert (await handoff_accept(ctx, IdArgs(id=handoff["public_id"])))["state"] == "accepted"
 
 
-async def test_mailbox_wakes_once_for_the_outcome_of_an_approved_write(principal, monkeypatch):
+@pytest.mark.parametrize("unread_follow_up", [False, True])
+async def test_mailbox_wakes_once_for_the_outcome_of_an_approved_write(principal, monkeypatch, unread_follow_up):
     _, _, device, ctx, agent = await pair(principal, harness="mailbox")
     handoff = await sent_handoff(device, agent)
     await handoff_accept(ctx, IdArgs(id=handoff["public_id"]))
@@ -222,16 +223,26 @@ async def test_mailbox_wakes_once_for_the_outcome_of_an_approved_write(principal
     async def poll():
         return await mailbox.poll(device, agent["agent_id"], agent["agent_public_id"], agent["public_id"])
 
+    async def acknowledge_one_wake():
+        [message] = await poll()
+        ack = NudgeAck(schema=SCHEMA, type="nudge_ack", handoff_id=handoff["id"], revision=message["revision"])
+        await mailbox.acknowledge(device, agent["agent_id"], ack)
+        assert await poll() == []
+
+    if unread_follow_up:
+        await handoffs.add_follow_up(device.tenant_id, handoff["id"], text="Use the short version")
+        await acknowledge_one_wake()
+
     async def run_write(tenant_id, row, decided_by):
         assert row["status"] == "approved"
         assert await poll() == []
+        if unread_follow_up:
+            await handoffs.add_follow_up(device.tenant_id, handoff["id"], text="Check the dates too")
+            await acknowledge_one_wake()
         return "executed", {"saved": True}, None
 
     monkeypatch.setattr(approvals, "_run_connector_write", run_write)
     await approvals.decide_approval(device.tenant_id, UUID(approval["id"]), approve=True, decided_by=principal.user_id)
-    [message] = await poll()
-    ack = NudgeAck(schema=SCHEMA, type="nudge_ack", handoff_id=handoff["id"], revision=message["revision"])
-    await mailbox.acknowledge(device, agent["agent_id"], ack)
-    assert await poll() == []
+    await acknowledge_one_wake()
     [latest] = await handoffs.read_approvals(device.tenant_id, handoff["id"])
     assert latest["data"]["status"] == "executed" and "note" not in latest["data"]
