@@ -139,19 +139,29 @@ event on the tenant stream. An explicit Desk mention can then delegate. All HTTP
 
 Submission sends `Idempotency-Key: demarly:{handoff public id}:{attempt}`. The stable
 `input` includes the handoff title and brief, thread summary and available citation IDs and
-labels. Those fields are wrapped as untrusted data. The adapter follows SSE and polls status
+labels. Those fields are wrapped as untrusted data. The full accepted brief (up to 40,000
+characters) is preserved, including text after escaped delimiters. The separate thread summary
+is capped at 16,000 characters. The adapter follows SSE and polls status
 concurrently, reconnecting with `Last-Event-ID`. It can finish from status if the stream is
 unavailable, or combine the terminal frame with a status read to retain the session and result
-details. Terminal status `unknown` ends the Demarly attempt as failed with
+details. Status `unknown` or `execution_unknown` ends the Demarly attempt as failed with
 `remote_outcome_unknown` so the operator can resolve the remote outcome before retrying.
+`timed_out` ends it as failed with `remote_timed_out`. Demarly neither retries these runs nor
+sends them a stop.
 
 The adapter coalesces text deltas, preserves tool names and result previews, and maps Hermes
 prompts to the dispatch engine's `question` and `state: needs_input` events. The engine waits
 for a Desk reply using its existing `answer_question` callback. Stop, timeout and remote
 settlement interrupt the wait. A missing callback or malformed local reply stops the run and
-fails the handoff. A user stop is acknowledged separately from confirming a cancelled remote
-status, which the adapter polls for up to five seconds. A timeout attempts remote stop and ends
-the local attempt as failed. The adapter retries only errors known to precede submission, such
+fails the handoff. Before any stop, including on shutdown, the adapter reads the run status and
+sends nothing to a run that has ended. It still sends the stop when the status cannot be read,
+because the run may be live. An accepted stop is not a confirmation: the adapter polls for up to
+five seconds, and only a cancelled remote status confirms the stop. An interrupted run is a
+failure. For both HTTP and VPS, other terminal outcomes release the run slot immediately and
+leave the handoff `stop_requested` with the reason in `status_note` and `error`. The local stop
+sweep preserves that reason. Without a terminal response, the existing stop and lease deadlines
+bound the wait. A timeout attempts remote stop and ends the local attempt as failed.
+The adapter retries only errors known to precede submission, such
 as connection refused, DNS failure or connect timeout.
 
 For existing compatible agents the adapter still accepts legacy capability maps or lists,

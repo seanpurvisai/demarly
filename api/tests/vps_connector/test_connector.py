@@ -1,4 +1,5 @@
 import asyncio
+import json
 from uuid import UUID, uuid4
 
 import pytest
@@ -106,6 +107,19 @@ async def test_repair_fences_socket_and_preserves_agent(client, principal, other
 async def sent_handoff(device, agent):
     row = await handoffs.create_handoff(device.tenant_id, agent_id=agent["agent_id"], title="Job", brief="Hello")
     return await handoffs.advance(device.tenant_id, row["id"], "sent")
+
+
+async def test_job_carries_the_whole_brief(principal):
+    _, _, device, _, agent = await pair(principal)
+    brief = "\U0001f600" * 39_980 + " Final instruction."
+    row = await handoffs.create_handoff(device.tenant_id, agent_id=agent["agent_id"], title="Long", brief=brief)
+    await handoffs.advance(device.tenant_id, row["id"], "sent")
+    async with db.transaction():
+        await service.current(device)
+        (job,) = await runs.poll(device, uuid4(), agent["agent_id"])
+    assert brief in job["job"]["input"]
+    # The connector stops reading at 256 KiB. JSON is sent as UTF-8, not ASCII escapes.
+    assert len(json.dumps({"schema": SCHEMA, **job}, ensure_ascii=False).encode()) < 256 * 1024
 
 
 async def test_run_replay_duplicate_and_tenant_fences(client, principal, other_tenant):

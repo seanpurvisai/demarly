@@ -50,6 +50,7 @@ PROBE_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 POLL_SECONDS = 0.4
 RECONNECT_SECONDS = 0.3
 STOP_WAIT_SECONDS = 5.0
+STOP_CHECK_SECONDS = 2.0
 SSE_DRAIN_SECONDS = 1.0
 COALESCE_CHARS = 160
 COALESCE_SECONDS = 0.5
@@ -57,11 +58,12 @@ RUN_TIMEOUT = httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0)
 STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
 
 TERMINAL_OK = frozenset({"completed"})
-TERMINAL_FAILED = frozenset({"failed", "error"})
-TERMINAL_CANCELLED = frozenset({"cancelled", "canceled", "stopped", "interrupted"})
+TERMINAL_FAILED = frozenset({"failed", "error", "timed_out", "interrupted"})
+TERMINAL_CANCELLED = frozenset({"cancelled", "canceled", "stopped"})
 # Hermes holds an unknown execution for explicit operator resolution. End the local
 # attempt without stopping, resolving, or retrying the uncertain remote execution.
-TERMINAL = TERMINAL_OK | TERMINAL_FAILED | TERMINAL_CANCELLED | {"unknown"}
+TERMINAL_UNKNOWN = frozenset({"unknown", "execution_unknown"})
+TERMINAL = TERMINAL_OK | TERMINAL_FAILED | TERMINAL_CANCELLED | TERMINAL_UNKNOWN
 
 REQUIRED_CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("run submission", ("run_submission",)),
@@ -219,7 +221,9 @@ def build_input(handoff: Mapping[str, Any]) -> str:
         wrap_untrusted(str(handoff.get("title") or ""), tag="handoff_title"),
         "",
         "Brief:",
-        wrap_untrusted(str(handoff.get("brief") or ""), tag="handoff_brief", max_length=16000),
+        # A handoff accepts up to 40,000 characters and all of them must arrive. Neutralising a copied
+        # delimiter adds characters, so the cap has to be above what was accepted.
+        wrap_untrusted(str(handoff.get("brief") or ""), tag="handoff_brief", max_length=80_000),
         "",
         "Thread summary:",
         wrap_untrusted(str(summary), tag="thread_summary", max_length=16000),
@@ -386,6 +390,34 @@ def _error_text(payload: object, fallback: str) -> str:
     return found or fallback
 
 
+def _outcome_error(status: str | None, payload: Mapping[str, Any]) -> str | None:
+    """The reason for an outcome that needs its own words. The VPS connector uses the same text."""
+    if status in TERMINAL_UNKNOWN:
+        return (
+            "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
+        )
+    if status in {"timed_out", "interrupted"}:
+        detail = payload.get("error")
+        ending = "timed out" if status == "timed_out" else "was interrupted"
+        reason = f"Hermes reported that the run {ending}."
+        return f"{reason} {detail.strip()}".strip() if isinstance(detail, str) else reason
+    return None
+
+
+def _stop_outcome(payload: Mapping[str, Any] | None) -> StopResult:
+    """What the run's last status says about a requested stop. Only a cancelled run confirms it."""
+    status = _norm_status(payload.get("status")) if payload else None
+    if status in TERMINAL_CANCELLED:
+        return StopResult(True, "The agent confirmed that the run was cancelled.")
+    if payload and (reason := _outcome_error(status, payload)):
+        return StopResult(False, reason)
+    if status in TERMINAL_OK:
+        return StopResult(False, "The run completed, so the stop did not cancel it.")
+    if status in TERMINAL_FAILED:
+        return StopResult(False, "The run failed, so the stop did not cancel it.")
+    return StopResult(False, "Stop was requested. The agent had not reached cancelled before the wait ended.")
+
+
 def _question_from(name: str, payload: Mapping[str, Any]) -> _Question | None:
     if name in {"clarify.request", "clarify.requested", "clarification.requested"}:
         gate = "clarify"
@@ -486,6 +518,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="Could not reach the agent: the connection was refused. Nothing was submitted.",
             error_code="connection_refused",
+            delivered=False,
             retryable=True,
         )
     if kind == "tls":
@@ -493,6 +526,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error=f"The connection failed during TLS. Nothing was submitted. {detail}",
             error_code="tls",
+            delivered=False,
             retryable=False,
         )
     if kind == "dns":
@@ -500,6 +534,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="Could not resolve the agent host. Nothing was submitted.",
             error_code="dns",
+            delivered=False,
             retryable=True,
         )
     if kind == "timeout":
@@ -507,12 +542,14 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="The connection to the agent timed out before the request was accepted. Nothing was submitted.",
             error_code="connection_timeout",
+            delivered=False,
             retryable=True,
         )
     return DispatchResult(
         "failed",
         error=f"Could not connect to the agent. Nothing was submitted. {detail}",
         error_code="connect_failed",
+        delivered=False,
         retryable=True,
     )
 
@@ -765,17 +802,21 @@ class RunsHttpAdapter:
 
     async def dispatch(self, ctx: DispatchContext) -> DispatchResult:
         if ctx.cancel.is_set():
-            return DispatchResult("cancelled", error="Stopped before the run was submitted.")
+            return DispatchResult("cancelled", error="Stopped before the run was submitted.", delivered=False)
         base = _base_url(ctx.config)
         key = _api_key(ctx.config, ctx.secrets)
         if not base:
-            return DispatchResult("failed", error="This agent has no base URL.", error_code="base_url_missing")
+            return DispatchResult(
+                "failed", error="This agent has no base URL.", error_code="base_url_missing", delivered=False
+            )
         if not key:
-            return DispatchResult("failed", error="This agent has no API key.", error_code="api_key_missing")
+            return DispatchResult(
+                "failed", error="This agent has no API key.", error_code="api_key_missing", delivered=False
+            )
         try:
             check_url(base)
         except UnsafeUrlError as exc:
-            return DispatchResult("failed", error=exc.message, error_code="unsafe_url")
+            return DispatchResult("failed", error=exc.message, error_code="unsafe_url", delivered=False)
 
         strategy = _strategy(ctx.config.get("session_strategy"))
         requested_session = _session_for_request(strategy, ctx)
@@ -795,6 +836,8 @@ class RunsHttpAdapter:
                         json=body,
                         headers=_headers(key, accept="application/json", idempotency=idempotency),
                     )
+                except UnsafeUrlError as exc:
+                    return DispatchResult("failed", error=exc.message, error_code="unsafe_url", delivered=False)
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                     return _connect_result(exc, key)
                 except httpx.TimeoutException as exc:
@@ -806,6 +849,7 @@ class RunsHttpAdapter:
                             f"The agent did not answer the submission in time. It was not submitted again. {detail}"
                         ),
                         error_code="timeout",
+                        delivered=False if isinstance(exc, httpx.PoolTimeout) else None,
                         retryable=False,
                     )
                 except httpx.HTTPError as exc:
@@ -823,6 +867,7 @@ class RunsHttpAdapter:
                     return created
                 run_id, follow_session = created
                 logger.info("runs_http run %s accepted", run_id)
+                follow = _Follow(deadline=time.monotonic() + timeout, remote_session=follow_session)
                 try:
                     await ctx.on_event("state", {"state": "sent", "remote_id": run_id})
                     return await self._follow(
@@ -831,13 +876,13 @@ class RunsHttpAdapter:
                         base,
                         key,
                         run_id,
-                        time.monotonic() + timeout,
+                        follow,
                         strategy,
                         requested_session,
-                        follow_session,
                     )
                 except asyncio.CancelledError:
-                    await self._stop_quiet(client, base, key, run_id)
+                    if follow.terminal is None:  # A run that already ended must not receive a stop.
+                        await self._stop_quiet(client, base, key, run_id)
                     raise
         except UnsafeUrlError as exc:
             return DispatchResult("failed", error=exc.message, error_code="unsafe_url")
@@ -848,6 +893,7 @@ class RunsHttpAdapter:
                 "failed",
                 error=f"The API key was rejected (HTTP {response.status_code}).",
                 error_code="unauthorized",
+                delivered=False,
                 retryable=False,
             )
         payload = await _read_json(response)
@@ -857,14 +903,20 @@ class RunsHttpAdapter:
                 "failed",
                 error="The idempotency key was already used with a different request. The run was not submitted again.",
                 error_code="idempotency_conflict",
+                delivered=False,
                 retryable=False,
             )
         if not response.is_success:
-            # A response means the request reached the server. Not a connection refusal.
+            # A gateway error or a timeout can hide an accepted run. Only a definitive
+            # rejection lets a concurrent cancellation withdraw this handoff.
+            rejected = (
+                response.is_client_error and response.status_code != 408 and error.get("code") != "unknown_execution"
+            )
             return DispatchResult(
                 "failed",
                 error=f"The agent rejected the run ({_http_error(response, key)}).",
                 error_code="rejected",
+                delivered=False if rejected else None,
                 retryable=False,
             )
         run_id = ""
@@ -895,12 +947,11 @@ class RunsHttpAdapter:
         base: str,
         key: str,
         run_id: str,
-        deadline: float,
+        follow: _Follow,
         strategy: str,
         requested_session: str | None,
-        remote_session: str | None,
     ) -> DispatchResult:
-        follow = _Follow(deadline=deadline, remote_session=remote_session)
+        deadline = follow.deadline
         stop = asyncio.Event()
 
         async def watch_cancel() -> None:
@@ -1419,40 +1470,62 @@ class RunsHttpAdapter:
                 "The API key was rejected while the run was in progress. It is not submitted again.",
                 "unauthorized",
             )
-        if follow.cancel_requested and (follow.terminal is None or follow.terminal.status not in TERMINAL_OK):
-            await self._stop_quiet(client, base, key, run_id)
-            final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
-            if final is not None:
-                _take_session(follow, final)
-                status = _norm_status(final.get("status"))
-                if status in TERMINAL_CANCELLED or status in TERMINAL_OK:
-                    follow.terminal = _Terminal(status, final)
+        if follow.cancel_requested:
+            if follow.terminal is None:
+                # The cancel endpoint sends the stop when it has the remote ID. A cancellation
+                # during submission can beat that write, leaving only this dispatch able to stop.
+                owned = await ctx.stop_in_progress() if ctx.stop_in_progress else False
+                send_stop = owned is False
+                final = None
+                if ctx.stop_in_progress and owned:
+                    final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+                    status = _norm_status(final.get("status")) if final else None
+                    if status not in TERMINAL and status != "stopping" and follow.terminal is None:
+                        # The endpoint can settle a stop (e.g. unknown_execution) even
+                        # when polling still says running. Otherwise try once ourselves.
+                        send_stop = await ctx.stop_in_progress() is not None
+                if send_stop and follow.terminal is None:
+                    final = await self._stop_quiet(client, base, key, run_id)
+                    if final is None and follow.terminal is None:
+                        final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+                if final is not None:
+                    _take_session(follow, final)
+                    status = _norm_status(final.get("status"))
+                    if status in TERMINAL:
+                        follow.terminal = _Terminal(status, final)
             usage = parse_usage(follow.terminal.payload if follow.terminal else None)
             await self._report_usage(ctx, usage)
             text = _output_text(follow.terminal.payload if follow.terminal else {}, follow.chunks)
-            confirmed = follow.terminal is not None and follow.terminal.status in TERMINAL_CANCELLED
+            # The event payload can lack the status that its name carries.
+            stopped = _stop_outcome(
+                {**follow.terminal.payload, "status": follow.terminal.status} if follow.terminal else None
+            )
             return DispatchResult(
                 "cancelled",
                 output={"text": text} if text else None,
-                error=None
-                if confirmed
-                else "Stop was requested. The agent had not reached cancelled before the wait ended.",
-                error_code=None if confirmed else "stop_unconfirmed",
+                error=None if stopped.confirmed else _redact(stopped.message, key),
+                error_code=None if stopped.confirmed else "stop_unconfirmed",
+                remote_ended=follow.terminal is not None,
                 retryable=False,
                 remote_id=run_id,
                 session_id=_session_to_return(strategy, requested_session, follow.remote_session),
                 usage=usage,
             )
         if follow.timed_out and (follow.terminal is None or follow.terminal.status not in TERMINAL):
-            await self._stop_quiet(client, base, key, run_id)
-            final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+            final = await self._stop_quiet(client, base, key, run_id)
+            if final is None:
+                final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
             if final is not None:
                 _take_session(follow, final)
             usage = parse_usage(final)
             await self._report_usage(ctx, usage)
             seconds = _timeout_seconds(ctx.config)
-            cancelled = final is not None and _norm_status(final.get("status")) in TERMINAL_CANCELLED
-            stop_detail = "The agent confirmed cancellation." if cancelled else "Remote stop was not confirmed."
+            status = _norm_status(final.get("status")) if final else None
+            if status in TERMINAL_CANCELLED:
+                stop_detail = "The agent confirmed cancellation."
+            else:
+                reason = _outcome_error(status, final) if final else None
+                stop_detail = _redact(reason, key) if reason else "Remote stop was not confirmed."
             return self._failed(
                 follow,
                 strategy,
@@ -1485,6 +1558,7 @@ class RunsHttpAdapter:
         if terminal.status in TERMINAL_OK:
             return DispatchResult(
                 "done",
+                remote_ended=True,
                 output={"text": text},
                 remote_id=run_id,
                 session_id=session_id,
@@ -1496,16 +1570,17 @@ class RunsHttpAdapter:
                 output={"text": text} if text else None,
                 error=_redact(_error_text(terminal.payload, "The agent cancelled the run."), key),
                 error_code="cancelled",
+                remote_ended=True,
                 retryable=False,
                 remote_id=run_id,
                 session_id=session_id,
                 usage=usage,
             )
-        if terminal.status == "unknown":
+        if reason := _outcome_error(terminal.status, terminal.payload):
             return self._failed(
-                follow, strategy, requested_session, run_id,
-                "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying.",
-                "remote_outcome_unknown", usage=usage,
+                follow, strategy, requested_session, run_id, _redact(reason, key),
+                "remote_outcome_unknown" if terminal.status in TERMINAL_UNKNOWN else f"remote_{terminal.status}",
+                usage=usage,
             )
         return self._failed(
             follow,
@@ -1531,6 +1606,7 @@ class RunsHttpAdapter:
             "failed",
             error=error,
             error_code=error_code,
+            remote_ended=follow.terminal is not None,
             retryable=False,
             remote_id=run_id,
             session_id=_session_to_return(strategy, requested_session, follow.remote_session),
@@ -1569,16 +1645,48 @@ class RunsHttpAdapter:
             except TimeoutError:
                 pass
 
-    async def _stop_quiet(self, client: httpx.AsyncClient, base: str, key: str, run_id: str) -> bool:
+    async def _request_stop(
+        self, client: httpx.AsyncClient, base: str, key: str, run_id: str
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Stop a run unless it already ended. Returns `(final status, refusal)`.
+
+        Both are None when the agent accepted the stop and the run has yet to end. A run whose status
+        cannot be read may still be live, so it gets the stop.
+        """
+        headers = _headers(key, accept="application/json")
+        try:
+            async with asyncio.timeout(STOP_CHECK_SECONDS):
+                response = await client.get(_join_url(base, f"/v1/runs/{run_id}"), headers=headers)
+        except (TimeoutError, httpx.HTTPError):
+            pass
+        else:
+            payload = await _read_json(response) if response.is_success else None
+            if payload is not None:
+                status = _norm_status(payload.get("status"))
+                if status in TERMINAL:
+                    return payload, None
+                if status == "stopping":
+                    return None, None
+        response = await client.post(_join_url(base, f"/v1/runs/{run_id}/stop"), headers=headers)
+        payload = await _read_json(response) or {}
+        if not response.is_success:
+            error = _as_dict(payload.get("error")) or {}
+            if response.status_code == 409 and error.get("code") == "unknown_execution":
+                return {"status": "execution_unknown"}, None  # It became uncertain after the check.
+            return None, _http_error(response, key)
+        # The run can end between the check and the stop. Hermes then answers with its final status.
+        return (payload if _norm_status(payload.get("status")) in TERMINAL else None), None
+
+    async def _stop_quiet(
+        self, client: httpx.AsyncClient, base: str, key: str, run_id: str
+    ) -> dict[str, Any] | None:
+        """Best-effort stop. Returns the final status when the run is already known to have ended."""
         try:
             async with asyncio.timeout(STOP_WAIT_SECONDS):
-                response = await client.post(
-                    _join_url(base, f"/v1/runs/{run_id}/stop"),
-                    headers=_headers(key, accept="application/json"),
-                )
+                final, _ = await self._request_stop(client, base, key, run_id)
         except (TimeoutError, httpx.HTTPError):
-            return False
-        return response.is_success
+            return None
+        return final
 
     async def stop(self, ctx: StopContext) -> StopResult:
         remote_id = ctx.remote_id or (ctx.handoff or {}).get("remote_id")
@@ -1596,10 +1704,10 @@ class RunsHttpAdapter:
             return StopResult(confirmed=False, message=exc.message)
         try:
             async with safe_client(timeout=PROBE_TIMEOUT) as client:
-                response = await client.post(
-                    _join_url(base, f"/v1/runs/{remote_id.strip()}/stop"),
-                    headers=_headers(key, accept="application/json"),
-                )
+                run_id = remote_id.strip()
+                final, refusal = await self._request_stop(client, base, key, run_id)
+                if final is None and refusal is None:
+                    final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
         except httpx.HTTPError as exc:
             kind = _connect_kind(exc)
             if kind == "tls":
@@ -1609,9 +1717,11 @@ class RunsHttpAdapter:
             else:
                 message = f"Stop was not confirmed ({type(exc).__name__})."
             return StopResult(confirmed=False, message=message)
-        if not response.is_success:
-            return StopResult(confirmed=False, message=f"Stop was not acknowledged ({_http_error(response, key)}).")
-        return StopResult(confirmed=True, message="The remote run acknowledged the stop.")
+        if refusal is not None:
+            return StopResult(confirmed=False, message=f"Stop was not acknowledged ({refusal}).")
+        outcome = _stop_outcome(final)
+        ended = final is not None and _norm_status(final.get("status")) in TERMINAL
+        return StopResult(outcome.confirmed, _redact(outcome.message, key), remote_ended=ended)
 
 
 def _tool_call(payload: Mapping[str, Any]) -> dict[str, Any]:

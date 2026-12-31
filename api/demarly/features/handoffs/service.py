@@ -570,7 +570,8 @@ async def _on_enter(previous: dict[str, Any], row: dict[str, Any]) -> None:
             entity_id=row["id"],
             details={"public_id": row["public_id"], "agent_id": str(row["agent_id"]) if row["agent_id"] else None},
         )
-    if (previous["state"] in ACTIVE_STATES or previous["dispatching_since"]) and state not in ACTIVE_STATES:
+    held_slot = previous["state"] in (*ACTIVE_STATES, STOP_REQUESTED) or previous["dispatching_since"]
+    if held_slot and state not in ACTIVE_STATES:
         # A slot came free: send the next one in this agent's queue.
         await kick_agent_queue(row["tenant_id"], row["agent_id"])
 
@@ -991,8 +992,9 @@ async def cancel_handoff(tenant_id: UUID, handoff_id: UUID, *, requested_by: UUI
     if row["state"] == CANCELLED:
         return to_public(row)
 
-    confirmed, message = await dispatch.stop_remote(tenant_id, row)
-    if confirmed:
+    stopped = await dispatch.stop_remote(tenant_id, row)
+    message = stopped.message
+    if stopped.confirmed:
         row, _ = await finalize(
             tenant_id,
             handoff_id,
@@ -1001,24 +1003,37 @@ async def cancel_handoff(tenant_id: UUID, handoff_id: UUID, *, requested_by: UUI
             status_note=message or "Stopped.",
         )
         return to_public(row)
-    note = message or STOP_NOTE
-    async with db.transaction():
-        # Locked, so a confirmation arriving right now (a running dispatch that saw the stop) is
-        # not overwritten by this weaker statement.
-        current = await db.fetchrow(
-            "SELECT state FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE", tenant_id, handoff_id
-        )
-        if current is not None and current["state"] == STOP_REQUESTED:
-            await append_event(
-                tenant_id,
-                handoff_id,
-                "system",
-                {"text": note, "stop_confirmed": False},
-                fields={"status_note": note},
-                announce=True,
-            )
-            await enqueue(NUDGE_JOB, {"handoff_id": str(handoff_id), "reason": "stop"}, tenant_id=tenant_id)
+    await record_unconfirmed_stop(
+        tenant_id, handoff_id, message or STOP_NOTE, remote_ended=stopped.remote_ended, nudge=True
+    )
     return to_public(await _require(tenant_id, handoff_id))
+
+
+async def record_unconfirmed_stop(
+    tenant_id: UUID, handoff_id: UUID, note: str, *, remote_ended: bool, nudge: bool = False
+) -> None:
+    """Only a terminal response records a stop error. A pending request has just a status note.
+    Lock against the endpoint, dispatch and connector racing to report the same stop.
+    """
+    async with db.transaction():
+        row = await _require(tenant_id, handoff_id, lock=True)
+        if row["state"] != STOP_REQUESTED or row["error"] is not None:
+            return
+        fields = {"status_note": note}
+        if remote_ended:
+            fields["error"] = note
+        await append_event(
+            tenant_id,
+            handoff_id,
+            "system",
+            {"text": note, "stop_confirmed": False},
+            fields=fields,
+            announce=True,
+        )
+        if remote_ended:
+            await kick_agent_queue(tenant_id, row["agent_id"])
+        elif nudge:
+            await enqueue(NUDGE_JOB, {"handoff_id": str(handoff_id), "reason": "stop"}, tenant_id=tenant_id)
 
 
 async def acknowledge_stop(tenant_id: UUID, handoff_id: UUID, *, now: datetime | None = None) -> dict[str, Any]:
@@ -1488,13 +1503,13 @@ async def _expire_locked(row: dict[str, Any], now: datetime) -> str | None:
         )
         return "expired"
     if state == STOP_REQUESTED:
-        note = "Stopped. The agent did not acknowledge, so it may still be working in its own app."
+        note = row["error"] or "Stopped. The agent did not acknowledge, so it may still be working in its own app."
         await transition(
             tenant_id,
             handoff_id,
             CANCELLED,
             expected_version=version,
-            reason="The agent did not acknowledge the stop.",
+            reason=row["error"] or "The agent did not acknowledge the stop.",
             fields={"status_note": note},
             now=now,
         )

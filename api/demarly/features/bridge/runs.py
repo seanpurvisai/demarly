@@ -33,7 +33,7 @@ INSTRUCTIONS = (
 )
 
 _RUN_ROWS = """
-    SELECT r.*, h.state, h.state_version, r.created_at + interval '24 hours' AS bridge_cap_at,
+    SELECT r.*, h.state, h.state_version, h.error, r.created_at + interval '24 hours' AS bridge_cap_at,
            h.answer, h.question_id AS handoff_question_id,
            h.agent_id, h.lease_expires_at AS handoff_deadline
     FROM bridge_runs r JOIN handoffs h ON h.tenant_id = r.tenant_id AND h.id = r.handoff_id
@@ -52,7 +52,7 @@ def text_value(value: object, limit: int = 20_000) -> str:
 async def poll(device: Device, hello: Hello) -> list[dict]:
     tenant_id, link_id = device.tenant_id, device.link_id
     current = await db.fetch(
-        _RUN_ROWS + " AND h.state = ANY($3::text[])",
+        _RUN_ROWS + " AND h.state = ANY($3::text[]) AND (h.state <> 'stop_requested' OR h.error IS NULL)",
         tenant_id,
         link_id,
         [*ACTIVE, STOP_REQUESTED],
@@ -193,7 +193,7 @@ async def unavailable_runs(device: Device, instance_id: UUID, active: list[UUID]
     live = {
         row["handoff_id"]
         for row in rows
-        if row["state"] == STOP_REQUESTED
+        if (row["state"] == STOP_REQUESTED and row["error"] is None)
         or (row["state"] in ACTIVE and min(row["lease_expires_at"], row["handoff_deadline"]) > now)
     }
     return [frame("discard", run_id=str(run_id)) for run_id in active if run_id not in live]
@@ -214,6 +214,8 @@ async def handle_event(device: Device, instance_id: UUID, event: Event) -> dict:
     ack = frame("ack", run_id=str(run_id), seq=event.seq)
     if event.seq <= row["last_seq"]:
         return {**ack, "seq": row["last_seq"]}
+    if row["state"] == STOP_REQUESTED and row["error"] is not None:
+        return discard  # A different terminal outcome already won the race with cancellation.
     if event.seq != row["last_seq"] + 1:
         raise ValueError("Sequence gap.")
     now = service.utcnow()
@@ -241,9 +243,22 @@ async def handle_event(device: Device, instance_id: UUID, event: Event) -> dict:
 async def apply_event(tenant_id: UUID, row: dict, event: Event) -> None:
     run_id, kind, data = event.run_id, event.event, event.data
     if row["state"] == STOP_REQUESTED:
-        if kind in TERMINAL_EVENTS:
+        if kind not in TERMINAL_EVENTS:
+            return
+        if (usage := parse_usage(data)) is not None:
+            await service.record_usage(tenant_id, run_id, usage)
+        if kind == "run.cancelled":
             await service.acknowledge_stop(tenant_id, run_id)
-            await release_token(row)
+        else:
+            if kind == "run.completed":
+                note = "The local run completed, so the stop did not cancel it."
+                report = {"summary": text_value(data.get("output"))}
+            else:
+                note = "The local run failed, so the stop did not cancel it."
+                report = {"error": text_value(data.get("error"))}
+            await service.record_late_result(tenant_id, run_id, STOP_REQUESTED, report)
+            await service.record_unconfirmed_stop(tenant_id, run_id, note, remote_ended=True)
+        await release_token(row)
         return
     if kind == "run.started":
         if row["state"] == ACCEPTED:
