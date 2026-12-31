@@ -127,32 +127,84 @@ async function readOptional(file) {
   }
 }
 
-// Only an unfinished final JSON object can be discarded. Use byte offsets so a
-// crash in a UTF-8 character cannot move the truncation into a complete line.
+// The old daemon wrote this exact event even for an interrupted cancellation
+// tombstone. Preserve that outcome without accepting arbitrary tombstone failures.
+function restartFailure(text, seq) {
+  const event = JSON.parse(text);
+  const at = event?.at;
+  if (!Number.isSafeInteger(at) || at < 0 ||
+      text !== JSON.stringify({ seq, kind: "failed", at, text: "interrupted by a runtime restart" })) {
+    throw new Error("invalid restart failure");
+  }
+  return event;
+}
+
+const KINDS = ["assistant", "result", "failed", "cancelled"];
+
+function tornEvent(text, error, seq, tombstone) {
+  // V8 reports an incomplete token or the position where input ran out.
+  const incomplete = /^(Unexpected end|Unterminated)/.test(error.message) ||
+    error.message.includes(`at position ${text.length} (`);
+  if (!incomplete || !text.startsWith("{")) return false;
+  // Even a partial header must agree with the next event the writer could emit.
+  const kinds = tombstone ? ["cancelled", "failed"] : KINDS;
+  return kinds.some((kind) => {
+    const header = `{"seq":${seq},"kind":"${kind}",`;
+    if (header.startsWith(text)) return true;
+    if (!text.startsWith(header)) return false;
+    const rest = text.slice(header.length);
+    if ('"at":'.startsWith(rest) || /^"at":\d+$/.test(rest)) return true;
+    const field = rest.replace(/^"at":\d+,/, "");
+    return '"text":"'.startsWith(field) || field.startsWith('"text":"');
+  });
+}
+
+// Before 0.3.1 a restart appended its failure directly to a torn line. Each
+// further restart stopped at that same line and wrote the same sequence again.
+// Validate the entire suffix before atomically replacing it with the first failure.
+async function recoverJoinedFailure(file, bytes, offset, split, events) {
+  const seq = events.length + 1;
+  const lines = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+    .decode(bytes.subarray(offset + split)).split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const failure = restartFailure(lines[0], seq);
+  for (const line of lines.slice(1)) restartFailure(line, seq);
+  const repaired = Buffer.concat([bytes.subarray(0, offset), Buffer.from(lines[0] + "\n")]);
+  if ((await fs.stat(file)).size !== bytes.length) throw new Error("journal size changed");
+  await writeFileDurable(file, repaired);
+  events.push(failure);
+  return repaired.length;
+}
+
+// Use byte offsets so a crash in a UTF-8 character cannot move the truncation
+// into a complete line.
 async function replay(file, bytes, events, tombstone) {
   let offset = 0;
   while (offset < bytes.length) {
     const end = bytes.indexOf(10, offset);
     const tail = end === -1;
     const line = bytes.subarray(offset, tail ? bytes.length : end);
-    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-    const text = decoder.decode(line, { stream: tail });
     if (events.length && events.at(-1).kind !== "assistant") throw new Error("event after terminal");
+    const seq = events.length + 1;
+    const split = line.lastIndexOf('{"seq":');
+    const joined = split > 0;
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const text = decoder.decode(joined ? line.subarray(0, split) : line, { stream: tail || joined });
     let event;
     try {
       event = JSON.parse(text);
     } catch (error) {
-      // V8 reports an incomplete token or the position where input ran out.
-      const incomplete = /^(Unexpected end|Unterminated)/.test(error.message) ||
-        error.message.includes(`at position ${text.length} (`);
-      if (!tail || !text.startsWith("{") || !incomplete) throw error;
+      if (!tornEvent(text, error, seq, tombstone)) throw error;
+      if (joined) return recoverJoinedFailure(file, bytes, offset, split, events);
+      if (!tail) throw error;
       return repair(file, bytes.length, offset);
     }
     decoder.decode(); // reject trailing partial UTF-8 after a complete object
-    if (event?.seq !== events.length + 1 || !["assistant", "result", "failed", "cancelled"].includes(event.kind) ||
-        (tombstone && event.kind !== "cancelled") || (event.text !== undefined && typeof event.text !== "string")) {
+    if (joined || event?.seq !== seq || !KINDS.includes(event.kind) ||
+        (event.text !== undefined && typeof event.text !== "string")) {
       throw new Error("invalid journal event");
     }
+    if (tombstone && event.kind !== "cancelled") restartFailure(text, seq);
     events.push(event);
     if (tail) return repair(file, bytes.length, bytes.length);
     offset = end + 1;

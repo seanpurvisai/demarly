@@ -43,7 +43,8 @@ Request `{"v":1,"op":"<op>","payload":{...}}`; reply `{"v":1,"ok":true,"result":
 - `models` is the enabled allowlist (`[]` for the simulator).
 - When `ready` is false, `reason` is one of `config_invalid` (bad `DEMARLY_AGENT_ID`, model list or
   numeric setting, or an allowlisted model missing from the Pi OpenRouter catalog),
-  `credential_missing`, `engine_starting` or `engine_unavailable` (Pi packages missing).
+  `credential_missing`, `engine_starting`, `engine_unavailable` (Pi packages missing) or
+  `journal_unavailable` (storage error or corrupt run journal).
   Draining also reports `ready:false`.
 
 `start_run` errors added by the Pi engine:
@@ -62,6 +63,13 @@ with codes `model_auth_failed`, `model_credits_exhausted`, `model_rate_limited`,
 
 Durability: the receipt is fsynced before `start_run` is acknowledged, and every event is an fsynced
 JSONL line. Finished runs replay unchanged. One active run per VM by default.
+
+On restart the daemon repairs a torn final event before recording the interruption. It preserves
+a restart failure already written by an older runtime, including one on a cancellation tombstone.
+A tombstone always prevents a late start. If a journal read, repair or write fails, the daemon
+refuses new work and reports `ready:false` with `journal_unavailable`. After two seconds it exits
+with status 1. The installed systemd unit waits two seconds and starts it again. Persistent
+corruption requires operator repair. Preserve the journal to avoid repeating accepted work.
 
 ## Models
 
@@ -113,12 +121,12 @@ request time. The simulator accepts any non-empty `model_id`.
 ```sh
 # Build machine (this repo):
 npm ci                     # dev install, for tests
-npm run pack:release       # dist/demarly-agent-0.3.0.tar.gz + .sha256 (vendors prod node_modules
+npm run pack:release       # dist/demarly-agent-0.3.1.tar.gz + .sha256 (vendors prod node_modules
                            # via `npm ci --omit=dev --ignore-scripts`, repo-local .npm-cache)
 npm run verify:release     # unpack and run the artifact's own daemon (Pi engine, fixture key)
 
 # On the VM (Demarly's prepare step, through Boat, with the tarball uploaded and unpacked):
-sh deploy/install.sh --from <unpacked dir> --version 0.3.0 --sha256 <digest> \
+sh deploy/install.sh --from <unpacked dir> --version 0.3.1 --sha256 <digest> \
    [--operator-user <user>] [--env-file <staged agent.env>]
 ```
 

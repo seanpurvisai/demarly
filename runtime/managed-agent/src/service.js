@@ -16,7 +16,7 @@ class Mutex {
 }
 
 export class RuntimeService {
-  constructor({ stateDir, engine, maxActive = 1, agentId = null, configErrors = [], now = () => Date.now() }) {
+  constructor({ stateDir, engine, maxActive = 1, agentId = null, configErrors = [], now = () => Date.now(), onStorageError }) {
     this.journal = new Journal(stateDir);
     this.engine = engine;
     this.maxActive = maxActive;
@@ -26,6 +26,7 @@ export class RuntimeService {
     this.runs = new Map(); // run_id -> {receipt, events, controller, done}
     this.draining = false;
     this.storageError = null;
+    this.onStorageError = onStorageError;
     this.lock = new Mutex();
   }
 
@@ -62,6 +63,7 @@ export class RuntimeService {
       for (const run of this.runs.values()) {
         if (!this.#terminal(run)) run.controller?.abort();
       }
+      this.onStorageError?.();
       throw this.storageError;
     }
   }

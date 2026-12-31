@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { createEngine, simulatedReply } from "../src/engines.js";
 import { RuntimeError, inputDigest, validateRequest } from "../src/protocol.js";
-import { listen } from "../src/server.js";
+import { listen, request } from "../src/server.js";
 import { RuntimeService } from "../src/service.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -151,7 +152,7 @@ test("health reports agent_id and refuses work when configuration is invalid", a
   const ok = await new RuntimeService({ stateDir: tempDir(), engine: createEngine("simulated"), agentId: id }).open();
   const health = await ok.handle("health", {});
   assert.equal(health.agent_id, id);
-  assert.equal(health.runtime_version, "0.3.0");
+  assert.equal(health.runtime_version, "0.3.1");
   assert.deepEqual(health.models, []);
   assert.equal((await service(tempDir())).health().agent_id, null);
 
@@ -240,11 +241,82 @@ test("restart repairs a partial UTF-8 tail or missing delimiter exactly once", a
   }
 });
 
+test("a complete result without a newline retains its text and usage on restart", async () => {
+  const dir = tempDir();
+  const file = await interruptedJournal(dir);
+  const result = { seq: 1, kind: "result", text: "[Incomplete] partial answer", usage: { input: 2, output: 4, total_tokens: 6 } };
+  writeFileSync(file, JSON.stringify(result));
+  const svc = await service(dir);
+  assert.deepEqual(await read(svc), { found: true, state: "done", events: [result] });
+  assert.equal(readFileSync(file, "utf8"), JSON.stringify(result) + "\n");
+  await svc.close();
+});
+
+const restartLine = (seq, at = 123) =>
+  JSON.stringify({ seq, kind: "failed", at, text: "interrupted by a runtime restart" }) + "\n";
+
+test("legacy restart failures joined to torn events recover exactly once", async () => {
+  const first = '{"seq":1,"kind":"assistant","at":100,"text":"hello"}\n';
+  const torn = Buffer.from('{"seq":2,"kind":"result","at":110,"text":"界').subarray(0, -1);
+  for (const suffix of [restartLine(2), restartLine(2) + restartLine(2, 124)]) {
+    const dir = tempDir();
+    const file = await interruptedJournal(dir);
+    writeFileSync(file, Buffer.concat([Buffer.from(first), torn, Buffer.from(suffix)]));
+    for (let i = 0; i < 2; i++) {
+      const svc = await service(dir);
+      assert.equal(svc.health().ready, true);
+      await svc.handle("start_run", START);
+      const page = await read(svc);
+      assert.equal(page.state, "failed");
+      assert.deepEqual(page.events.map((e) => [e.seq, e.kind]), [[1, "assistant"], [2, "failed"]]);
+      assert.equal(readFileSync(file, "utf8"), first + restartLine(2));
+      await svc.close();
+    }
+  }
+});
+
+test("only the exact legacy restart failure can end a cancellation tombstone as failed", async () => {
+  const dir = tempDir();
+  const svc = await service(dir);
+  await svc.handle("cancel_run", START);
+  await svc.close();
+  const file = path.join(svc.journal.dir(START.run_id), "events.jsonl");
+  for (const bytes of [
+    restartLine(1).replace("restart", "failure"),
+    restartLine(1).replace('"at":123,', ""),
+    restartLine(1).replace('"at":123', '"at":123,"extra":true'),
+    '{"seq":1,"kind":"result"}\n',
+  ]) {
+    writeFileSync(file, bytes);
+    const blocked = await service(dir);
+    assert.equal(blocked.health().reason, "journal_unavailable");
+    assert.equal(readFileSync(file, "utf8"), bytes);
+    await blocked.close();
+  }
+  writeFileSync(file, restartLine(1));
+  const recovered = await service(dir);
+  assert.equal(recovered.health().ready, true);
+  await recovered.handle("start_run", START);
+  assert.equal((await read(recovered)).state, "failed");
+  assert.deepEqual(await recovered.handle("cancel_run", START), { confirmed: false });
+  assert.equal(readFileSync(file, "utf8"), restartLine(1));
+  await recovered.close();
+});
+
 test("corruption blocks work without rewriting the journal", async () => {
   const dir = tempDir();
   const file = await interruptedJournal(dir);
   const first = '{"seq":1,"kind":"assistant"}\n';
+  const torn = first + '{"seq":2,"kind":"assistant","at":110,"text":"partial';
   for (const bytes of [
+    first + "{bad" + restartLine(2),
+    first + '{"seq":3,"kind":"assi' + restartLine(2),
+    first + '{"seq":2,"kind":"assistant","text":42' + restartLine(2),
+    first + '{"seq":2,"kind":"assistant","at":110,"bad":' + restartLine(2),
+    first + '{"seq":2,"kind":"result"}' + restartLine(2),
+    torn + restartLine(3),
+    torn + restartLine(2).replace("restart", "failure"),
+    torn + restartLine(2) + '{"seq":3,"kind":"result"}\n',
     first + '{bad}\n{"seq":2,"kind":"result"}\n',
     first + "{broken",
     first + first,
@@ -323,4 +395,56 @@ test("a failed tombstone append stays unconfirmed until durable recovery", async
   assert.equal((await read(again)).state, "cancelled");
   assert.equal(readFileSync(file, "utf8"), line + "\n");
   await again.close();
+});
+
+test("daemon reports storage loss, exits nonzero and replays after ENOSPC clears", { timeout: 15_000 }, async (t) => {
+  const journal = new URL("../src/journal.js", import.meta.url);
+  const inject = `
+    import { Journal } from ${JSON.stringify(journal.href)};
+    const append = Journal.prototype.appendEvent;
+    Journal.prototype.appendEvent = async () => {
+      Journal.prototype.appendEvent = append;
+      throw Object.assign(new Error(), { code: "ENOSPC" });
+    };
+  `;
+  for (const startup of [true, false]) {
+    const dir = tempDir();
+    if (startup) await interruptedJournal(dir);
+    const sock = socketPath();
+    const call = (op, payload = {}) => request(sock, { v: 1, op, payload });
+    async function launch(args) {
+      const child = spawn(process.execPath, [...args, path.join(ROOT, "bin", "demarly-agentd.js")], {
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          DEMARLY_AGENT_ENGINE: "simulated",
+          DEMARLY_AGENT_STATE_DIR: dir,
+          DEMARLY_AGENT_SOCKET: sock,
+        },
+      });
+      t.after(() => child.kill());
+      await once(child.stdout, "data"); // listening
+      return child;
+    }
+
+    const daemon = await launch(["--import", "data:text/javascript," + encodeURIComponent(inject)]);
+    const exited = once(daemon, "exit");
+    if (!startup) {
+      assert.equal((await call("health")).result.ready, true);
+      assert.equal((await call("cancel_run", START)).error.code, "journal_unavailable");
+    }
+    const health = (await call("health")).result;
+    assert.equal(health.ready, false);
+    assert.equal(health.reason, "journal_unavailable");
+    assert.equal((await call("start_run", START)).error.code, "journal_unavailable");
+    assert.deepEqual(await exited, [1, null]);
+
+    const restarted = await launch([]);
+    assert.equal((await call("health")).result.ready, true);
+    const page = (await call("read_run_events", START)).result;
+    assert.equal(page.state, startup ? "failed" : "cancelled");
+    assert.equal(page.events.length, 1);
+    restarted.kill();
+    await once(restarted, "exit");
+  }
 });
