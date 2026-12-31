@@ -4,7 +4,9 @@ from zipfile import ZipFile
 
 import pytest
 
+from demarly.errors import NotFound
 from demarly.events import subscription
+from demarly.features.knowledge import sources
 from demarly.jobs import run_recurring
 from demarly.storage import get_blob_store
 
@@ -103,11 +105,13 @@ async def test_upload_converts_all_formats_and_preserves_originals(client, drain
         ("SRC-01-P01", "Kitchen"),
         ("SRC-01-P02", "Kitchen / Stews"),
     ]
+    content_hash = (await client.get(f"{API}/pages/{source['page_id']}")).json()["content_hash"]
     retry_url = f"{API}/sources/{source['id']}/retry"
     assert (await client.post(retry_url)).json()["status"] == "pending"
     assert (await client.post(retry_url)).json()["status"] == "pending"
     assert await drain_jobs() == 1
     assert (await client.get(records_url)).json() == before
+    assert (await client.get(f"{API}/pages/{source['page_id']}")).json()["content_hash"] != content_hash
     row = await db.fetchrow(
         "SELECT blob_key FROM kb_sources WHERE tenant_id = $1 AND id = $2", tenant, UUID(source["id"])
     )
@@ -190,4 +194,93 @@ async def test_exhausted_worker_job_can_be_retried(client, tenant, db, drain_job
     assert (await client.get(url)).json()["status"] == "failed"
     assert (await client.post(f"{url}/retry")).json()["status"] == "pending"
     await drain_jobs()
+    assert (await client.get(url)).json()["status"] == "ready"
+
+
+@pytest.mark.parametrize("failed", [False, True], ids=["ready", "failed"])
+@pytest.mark.parametrize("approve_first", [False, True], ids=["queued-before-approval", "queued-after-approval"])
+async def test_retry_keeps_approved_edit(
+    client, drain_jobs, db, tenant, other_tenant, make_link, make_token, failed, approve_first
+):
+    created = await client.post(f"{API}/sources", json={"title": "Shipping", "text": "Ship on Tuesday."})
+    source_id = created.json()[0]["id"]
+    url = f"{API}/sources/{source_id}"
+    await drain_jobs()
+    page_url = f"{API}/pages/{(await client.get(url)).json()['page_id']}"
+    page = (await client.get(page_url)).json()
+
+    link = await make_link(label="Aster", scopes=["kb:read", "kb:write"])
+    _, token, _ = await make_token(link)
+    proposed = await client.post(
+        f"/mcp/l/{link['public_id']}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "kb_propose_edit",
+                "arguments": {
+                    "page": page["id"],
+                    "base_hash": page["content_hash"],
+                    "body_md": "Ship on Friday.",
+                    "summary": "Reschedule",
+                },
+            },
+        },
+    )
+    proposal_id = proposed.json()["result"]["structuredContent"]["id"]
+
+    if failed:
+        # A later import of a source that already has a page ran out of attempts.
+        assert (await client.post(f"{url}/retry")).json()["status"] == "pending"
+        await db.execute(
+            """
+            UPDATE jobs j SET status = 'failed', attempts = max_attempts, finished_at = now()
+            FROM kb_sources s WHERE j.tenant_id = $1 AND s.tenant_id = $1 AND j.id = s.ingest_job_id AND s.id = $2
+            """,
+            tenant,
+            UUID(source_id),
+        )
+        assert await run_recurring("kb.reconcile_ingest", force=True)
+        assert (await client.get(url)).json()["status"] == "failed"
+
+    async def approve():
+        assert (await client.post(f"{API}/proposals/{proposal_id}/accept")).status_code == 200
+
+    if approve_first:
+        await approve()
+    assert (await client.post(f"{url}/retry")).json()["status"] == "pending"
+    if not approve_first:
+        await approve()
+    approved = (await client.get(page_url)).json()
+    records = (await client.get(f"{page_url}/records")).json()
+
+    # The other workspace can neither retry this source nor touch its queued job.
+    with pytest.raises(NotFound):
+        await sources.retry(other_tenant, UUID(source_id))
+
+    await drain_jobs()
+    assert (await client.get(page_url)).json() == approved
+    assert approved["body_md"] == "Ship on Friday."
+    latest = (await client.get(f"{API}/log?limit=1")).json()[0]
+    assert latest["action"] == "source.ingested" and "Kept the reviewed page" in latest["note"]
+    assert (await client.get(f"{page_url}/records")).json() == records
+    source = (await client.get(url)).json()
+    assert (source["status"], source["error"]) == ("ready", None)
+    foreign_pages = "SELECT count(*) FROM kb_pages WHERE tenant_id = $1 AND kind <> 'index'"
+    assert await db.fetchval(foreign_pages, other_tenant) == 0
+
+
+async def test_retry_preserves_direct_owner_edit(client, drain_jobs):
+    source = (await client.post(f"{API}/sources", json={"title": "Pickup", "text": "Dock two."})).json()[0]
+    await drain_jobs()
+    url = f"{API}/sources/{source['id']}"
+    page_url = f"{API}/pages/{(await client.get(url)).json()['page_id']}"
+    original = (await client.get(page_url)).json()
+    assert (await client.post(f"{url}/retry")).json()["status"] == "pending"
+    edited = await client.put(page_url, json={"expected_hash": original["content_hash"], "body_md": "Dock five."})
+    assert edited.status_code == 200
+    await drain_jobs()
+    assert (await client.get(page_url)).json() == edited.json()
     assert (await client.get(url)).json()["status"] == "ready"

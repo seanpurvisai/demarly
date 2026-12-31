@@ -119,7 +119,7 @@ interface LogEntry { id: string; action: string; page_id: string | null; page_ti
 | `GET /knowledge/sources` | | `Source[]` (newest first) |
 | `POST /knowledge/sources` | multipart `files` (one or more), **or** JSON `{title, text}` | `Source[]` (201). Ingest runs as a job. |
 | `GET /knowledge/sources/{id}` | | `Source` |
-| `POST /knowledge/sources/{id}/retry` | | `Source` |
+| `POST /knowledge/sources/{id}/retry` | | `Source`. Reprocesses the original. If the owner edited the page or approved a proposal, the reviewed revision and its citations are kept. The Knowledge log records this decision. |
 | `DELETE /knowledge/sources/{id}` | | 204 (also removes its page, records and stored original) |
 | `GET /knowledge/sources/{id}/download` | | the original file |
 | `GET /knowledge/search?q=&limit=` | | `{hits: Hit[], mode: "keyword" | "hybrid"}` |
