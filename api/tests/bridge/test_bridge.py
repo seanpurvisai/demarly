@@ -1,11 +1,12 @@
 import asyncio
+import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
 from demarly.auth import current_principal
 from demarly.core import links
 from demarly.features.bridge import jobs, runs, service
-from demarly.features.bridge.schemas import SCHEMA, Event, Hello
+from demarly.features.bridge.schemas import MAX_FRAME, SCHEMA, Event, Hello
 
 
 async def create(client, label="Workstation"):
@@ -54,7 +55,7 @@ async def connect(client, label, handshake):
     return device
 
 
-async def dispatch(client, db, device, handshake, drain_jobs):
+async def dispatch(client, db, device, handshake, drain_jobs, brief="Run local test"):
     (view,) = await service.list_links(device.tenant_id, device.link_id)
     agent = await client.get(f"/api/agents/{view['harnesses'][0]['agent_id']}")
     assert agent.json()["product"] == "claude_code"
@@ -64,7 +65,7 @@ async def dispatch(client, db, device, handshake, drain_jobs):
         json={
             "agent_id": agent.json()["id"],
             "title": "Bridge test",
-            "brief": "Run local test",
+            "brief": brief,
         },
     )
     assert handoff.status_code == 201
@@ -110,6 +111,16 @@ async def test_enrollment_is_atomic_and_revocable(client, db, tenant):
         UUID(expired["link"]["id"]),
     )
     assert (await client.post("/api/bridge/enroll", json={"code": expired["code"]})).status_code == 401
+
+
+async def test_job_carries_the_whole_brief(client, db, drain_jobs):
+    handshake = hello()
+    device = await connect(client, "Long brief", handshake)
+    brief = "\U0001f600" * 39_980 + " Final instruction."
+    job = await dispatch(client, db, device, handshake, drain_jobs, brief)
+    assert brief in job["job"]["input"]
+    # The bridge closes the socket on a larger frame. JSON is sent as UTF-8, not ASCII escapes.
+    assert len(json.dumps({"schema": SCHEMA, **job}, ensure_ascii=False).encode()) < MAX_FRAME
 
 
 async def test_tenant_link_and_run_isolation(app, client, db, principal, other_tenant, drain_jobs):

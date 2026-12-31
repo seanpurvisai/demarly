@@ -139,7 +139,9 @@ event on the tenant stream. An explicit Desk mention can then delegate. All HTTP
 
 Submission sends `Idempotency-Key: demarly:{handoff public id}:{attempt}`. The stable
 `input` includes the handoff title and brief, thread summary and available citation IDs and
-labels. Those fields are wrapped as untrusted data. The adapter follows SSE and polls status
+labels. Those fields are wrapped as untrusted data. The full accepted brief (up to 40,000
+characters) is preserved, including text after escaped delimiters. The separate thread summary
+is capped at 16,000 characters. The adapter follows SSE and polls status
 concurrently, reconnecting with `Last-Event-ID`. It can finish from status if the stream is
 unavailable, or combine the terminal frame with a status read to retain the session and result
 details. Terminal status `unknown` ends the Demarly attempt as failed with

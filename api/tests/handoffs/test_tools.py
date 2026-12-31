@@ -6,6 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from pydantic import ValidationError
 
 from demarly import jobs
 from demarly.features.desk import service as desk
@@ -502,6 +503,13 @@ async def org(tenant, link, make_link):
     agents = {a["name"]: a for a in (relay, chief, writer, researcher, intern, stranger)}
 
     return {"agents": agents, "worker_link": worker_link}
+
+
+def test_delegate_rejects_an_overlong_brief_instead_of_cutting_it():
+    brief = "a" * service.MAX_BRIEF
+    assert DelegateArgs(agent="Writer", title="Draft", brief=brief).brief == brief
+    with pytest.raises(ValidationError, match="at most 40000 characters"):
+        DelegateArgs(agent="Writer", title="Draft", brief=brief + "!")
 
 
 async def test_delegate_tools_respect_reporting_lines(tenant, link, org):
