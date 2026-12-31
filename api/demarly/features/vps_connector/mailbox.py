@@ -17,9 +17,10 @@ _PENDING = """
       AND h.state IN ('sent', 'accepted', 'working', 'needs_input', 'stop_requested')
       AND (h.state IN ('sent', 'stop_requested') OR h.follow_ups_pending > 0
            OR (h.answer IS NOT NULL AND h.answer_delivered_at IS NULL)
-           OR h.last_approval_read_seq < coalesce(
+           OR greatest(h.last_approval_read_seq, coalesce(n.revision, 0)) < coalesce(
               (SELECT max(e.seq) FROM handoff_events e
-               WHERE e.tenant_id = h.tenant_id AND e.handoff_id = h.id AND e.kind = 'approval'), 0))
+               WHERE e.tenant_id = h.tenant_id AND e.handoff_id = h.id AND e.kind = 'approval'
+                 AND NOT (e.data @> '{"kind":"connector_write","status":"approved"}'::jsonb)), 0))
 """
 
 
