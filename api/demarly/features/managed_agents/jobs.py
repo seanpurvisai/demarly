@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from demarly import db
 from demarly.features.agents.service import lock_roster
-from demarly.jobs import Job, JobFailed, JobRetry, job_handler, recurring
+from demarly.jobs import Job, JobFailed, JobRetry, enqueue, job_handler, recurring
 
 from .boat import BoatProvider
 from .provider import (
@@ -114,12 +114,14 @@ async def check_health(provider: ManagedProvider, sandbox: str, agent_id: UUID) 
     release = provider.config.release if isinstance(provider, BoatProvider) else None
     expected_engine = "pi" if isinstance(provider, BoatProvider) else "simulated"
     if not (
-        health.get("ready") is True
-        and health.get("protocol") == RUNTIME_PROTOCOL
+        health.get("protocol") == RUNTIME_PROTOCOL
         and health.get("runtime_version") == (release.version if release else FAKE_RUNTIME_VERSION)
         and health.get("engine") == expected_engine
     ):
         raise ProviderError("runtime_health_failed", retryable=True)
+    if health.get("ready") is not True:
+        code = "engine_starting" if health.get("reason") == "engine_starting" else "runtime_health_failed"
+        raise ProviderError(code, retryable=True)
 
 
 async def finish(tenant: UUID, row: dict, state: str, error: ProviderError | None = None) -> None:
@@ -213,58 +215,143 @@ async def reconcile() -> None:
         await finish(row["tenant_id"], row, "failed", ProviderError("worker_interrupted", retryable=True))
 
 
+_RECHECK = "managed_agents.health_recheck"
+# A retryable lifecycle error (e.g. a stopped sandbox) need not be a transient
+# observation. Only retry interruptions that can resolve without a VM operation.
+_TRANSIENT_HEALTH = {
+    "command_timeout",
+    "engine_starting",
+    "network_error",
+    "provider_error",
+    "provider_unavailable",
+    "rate_limited",
+    "runtime_timeout",
+    "runtime_unreachable",
+    "sandbox_provisioning",
+    "sandbox_starting",
+    "sandbox_unreachable",
+}
+_READY = """
+    SELECT m.tenant_id, m.agent_id, m.operation_id, m.sandbox_id, m.provider, a.last_seen_at
+    FROM managed_agents m
+    JOIN agents a ON a.id=m.agent_id AND a.tenant_id=m.tenant_id
+    WHERE m.state='ready' AND m.provider=$1 AND m.sandbox_id IS NOT NULL
+"""
+_BOUND = _READY + """
+    AND m.tenant_id=$2 AND m.agent_id=$3 AND m.operation_id=$4 AND m.sandbox_id=$5
+    AND a.last_seen_at IS NOT DISTINCT FROM $6
+"""
+
+
 @recurring("managed_agents.health", every=30)
 async def check_ready_agents() -> None:
     name = configured_provider_name()
     if name is None:
         return
-    # Round-robin through the oldest observations, retaining busy/needs-input work status.
+    # Leave the retry window to its job, even across workers and slow sweeps.
     rows = await db.fetch(
-        """
-        SELECT m.* FROM managed_agents m JOIN agents a ON a.id=m.agent_id AND a.tenant_id=m.tenant_id
-        WHERE m.state='ready' AND m.provider=$1 ORDER BY a.last_seen_at NULLS FIRST, m.agent_id LIMIT 16
+        _READY + """
+        AND NOT EXISTS (
+            SELECT 1 FROM jobs j WHERE j.tenant_id=m.tenant_id AND j.kind=$2
+                AND j.dedupe_key=m.operation_id::text AND j.status IN ('queued','running')
+        )
+        ORDER BY a.last_seen_at NULLS FIRST, m.agent_id LIMIT 16
         """,
         name,
+        _RECHECK,
     )
-    for row in rows:
-        tenant, agent = row["tenant_id"], row["agent_id"]
-        provider = get_provider(tenant)
-        if provider is None:
-            return
-        error = None
-        try:
-            state = await provider.status(row["sandbox_id"])
+    await asyncio.gather(*(_observe(row) for row in rows))
+
+
+@job_handler(_RECHECK, max_attempts=2, timeout=60)
+async def recheck_health(job: Job) -> None:
+    # A restart can return to ready with the same sandbox but a different operation.
+    if configured_provider_name() != job.payload["provider"]:
+        return
+    seen = job.payload["last_seen_at"]
+    row = await db.fetchrow(
+        _BOUND,
+        job.payload["provider"],
+        job.tenant_id,
+        UUID(job.payload["agent_id"]),
+        UUID(job.payload["operation_id"]),
+        job.payload["sandbox_id"],
+        datetime.fromisoformat(seen) if seen else None,
+    )
+    if row:
+        await _observe(row, job)
+
+
+async def _observe(row: dict, job: Job | None = None) -> None:
+    tenant, agent, sandbox = row["tenant_id"], row["agent_id"], row["sandbox_id"]
+    provider = get_provider(tenant)
+    if provider is None or provider.name != row["provider"]:
+        return
+    error = None
+    try:
+        async with asyncio.timeout(40):
+            state = await provider.status(sandbox)
             if state != "ready":
                 raise ProviderError("sandbox_" + state, retryable=state in {"stopped", "provisioning"})
-            await check_health(provider, row["sandbox_id"], agent)
-        except ProviderError as exc:
-            error = exc
-        async with db.transaction():
-            await lock_roster(tenant)
-            current = await db.fetchval(
-                """
-                SELECT operation_id FROM managed_agents WHERE tenant_id=$1 AND agent_id=$2 AND state='ready' FOR UPDATE
+            await check_health(provider, sandbox, agent)
+    except TimeoutError:
+        error = ProviderError("command_timeout", retryable=True)
+    except ProviderError as exc:
+        error = exc
+
+    async with db.transaction():
+        await lock_roster(tenant)
+        current = await db.fetchrow(
+            _BOUND + " FOR UPDATE OF m",
+            row["provider"],
+            tenant,
+            agent,
+            row["operation_id"],
+            sandbox,
+            row["last_seen_at"],
+        )
+        if not current:
+            return
+        if error is None:
+            # Preserve working/needs_you and the original lifecycle operation.
+            await db.execute("UPDATE agents SET last_seen_at=now() WHERE tenant_id=$1 AND id=$2", tenant, agent)
+            return
+        # A direct 502 can have an ambiguous outcome. Both probes are read-only.
+        # Respect a provider backoff of up to five minutes before surfacing an outage.
+        retryable = error.retryable or (error.status == 502 and error.code == "sandbox_unreachable")
+        if retryable and error.code in _TRANSIENT_HEALTH and (error.retry_after or 0) <= 300:
+            delay = max(5 if job is None else 10, error.retry_after or 0)
+            if job is None:
+                key = str(row["operation_id"])
+                await enqueue(
+                    _RECHECK,
+                    {
+                        "agent_id": str(agent),
+                        "operation_id": key,
+                        "sandbox_id": sandbox,
+                        "provider": row["provider"],
+                        "last_seen_at": row["last_seen_at"].isoformat() if row["last_seen_at"] else None,
+                    },
+                    tenant_id=tenant,
+                    dedupe_key=key,
+                    delay=delay,
+                )
+                return
+            if job.attempts < job.max_attempts:
+                raise JobRetry(error.code, delay=delay)
+
+        # Preserve earlier operation outcomes when independent observations detect an outage.
+        op = uuid4()
+        await db.execute(
+            """
+            INSERT INTO managed_agent_operations(tenant_id,agent_id,id,action)
+            VALUES ($1,$2,$3,'start')
             """,
-                tenant,
-                agent,
-            )
-            if current != row["operation_id"]:
-                continue
-            if error is None:
-                await db.execute("UPDATE agents SET last_seen_at=now() WHERE tenant_id=$1 AND id=$2", tenant, agent)
-                continue
-            # Preserve earlier operation outcomes when independent observations detect an outage.
-            op = uuid4()
-            await db.execute(
-                """
-                INSERT INTO managed_agent_operations(tenant_id,agent_id,id,action)
-                VALUES ($1,$2,$3,'start')
-            """,
-                tenant,
-                agent,
-                op,
-            )
-            await db.execute(
-                "UPDATE managed_agents SET operation_id=$3 WHERE tenant_id=$1 AND agent_id=$2", tenant, agent, op
-            )
-            await finish(tenant, {**row, "operation_id": op}, "failed", error)
+            tenant,
+            agent,
+            op,
+        )
+        await db.execute(
+            "UPDATE managed_agents SET operation_id=$3 WHERE tenant_id=$1 AND agent_id=$2", tenant, agent, op
+        )
+        await finish(tenant, {**row, "operation_id": op}, "failed", error)

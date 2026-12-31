@@ -6,6 +6,9 @@ executes a write once. On approve Demarly runs the stored call synchronously thr
 the agent never retries. The outcome is stored, published as `approval` on the `tenant` topic, and
 posted to the handoff when the approval has one.
 
+A `connector_request` needs no decision once its app is connected: it moves straight from
+`pending` to `executed` (`resolve_connected_requests`). Nothing runs and nothing is granted.
+
 `approved` is a transient state while the call runs. If the process dies in between, the row stays
 `approved` and is never re-run automatically (a write that may have happened is not repeated).
 """
@@ -24,7 +27,7 @@ from demarly.errors import BadRequest, Conflict, NotFound
 from demarly.events import TOPIC_TENANT, publish
 from demarly.ids import new_public_id
 
-from . import service
+from . import catalog, service
 
 logger = logging.getLogger("demarly.connectors.approvals")
 
@@ -95,11 +98,13 @@ async def create_approval(
     if kind not in KINDS:
         raise BadRequest(f"Unknown approval kind: {kind}.", details={"allowed": list(KINDS)})
     title = (title or "").strip()[:200] or "Approval needed"
+    # A request can wait behind activation. now() predates the lock and would backdate the card.
     row = await db.fetchrow(
         """
         INSERT INTO approvals (tenant_id, public_id, kind, link_id, agent_id, handoff_id, title, summary, payload,
-                               status, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now() + $10::interval)
+                               status, created_at, updated_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending',
+                statement_timestamp(), statement_timestamp(), statement_timestamp() + $10::interval)
         RETURNING id
         """,
         tenant_id,
@@ -214,12 +219,81 @@ async def _run_connector_write(tenant_id: UUID, row: dict[str, Any], decided_by:
 
 async def _connector_request_outcome(tenant_id: UUID, row: dict[str, Any]) -> tuple[str, Any, str | None]:
     toolkit = (row.get("payload") or {}).get("toolkit")
-    conn = await service.get_connection_by_toolkit(tenant_id, toolkit) if toolkit else None
+    canonical = catalog.ALIASES.get(toolkit, toolkit)
+    conn = await service.get_connection_by_toolkit(tenant_id, canonical) if canonical else None
     return (
         "executed",
         {"acknowledged": True, "toolkit": toolkit, "connected": bool(conn and conn["status"] == "active")},
         None,
     )
+
+
+async def lock_requests(tenant_id: UUID) -> None:
+    """Serialise filing and resolving a tenant's connector requests (needs an open transaction)."""
+    await db.advisory_xact_lock(f"connector_request:{tenant_id}")
+
+
+async def resolve_connected_requests(
+    tenant_id: UUID | None = None,
+    toolkit: str | None = None,
+    *,
+    decided_by: UUID | None = None,
+) -> int:
+    """Close only requests filed before activation. Later capability requests stay pending."""
+    if tenant_id is None:
+        # Recheck each workspace under the same lock as activation and disconnect.
+        tenants = await db.fetch(
+            """
+            SELECT DISTINCT a.tenant_id FROM approvals a
+            JOIN tenant_connections c ON c.tenant_id = a.tenant_id AND c.status = 'active'
+              AND c.provider = coalesce($1::jsonb ->> (a.payload ->> 'toolkit'), a.payload ->> 'toolkit')
+            WHERE a.kind = 'connector_request' AND a.status = 'pending' AND a.created_at <= c.connected_at
+            """,
+            catalog.ALIASES,
+        )
+        count = 0
+        for tenant in tenants:
+            count += await resolve_connected_requests(tenant["tenant_id"], toolkit, decided_by=decided_by)
+        return count
+
+    async with db.transaction():
+        await lock_requests(tenant_id)
+        rows = await db.fetch(
+            """
+            UPDATE approvals a SET status = 'executed', decided_by = $3,
+                decided_at = statement_timestamp(), updated_at = statement_timestamp(),
+                result = jsonb_build_object('acknowledged', true, 'toolkit', c.provider, 'connected', true)
+            FROM tenant_connections c
+            WHERE a.kind = 'connector_request' AND a.status = 'pending'
+              AND (a.expires_at IS NULL OR a.expires_at > statement_timestamp())
+              AND c.tenant_id = a.tenant_id AND c.status = 'active'
+              AND c.provider = coalesce($4::jsonb ->> (a.payload ->> 'toolkit'), a.payload ->> 'toolkit')
+              AND a.tenant_id = $1 AND ($2::text IS NULL OR c.provider = $2)
+              AND a.created_at <= c.connected_at
+            RETURNING a.id
+            """,
+            tenant_id,
+            toolkit,
+            decided_by,
+            catalog.ALIASES,
+        )
+        resolved = []
+        for r in rows:
+            full = await _load(tenant_id, r["id"])
+            assert full is not None
+            await log_activity(
+                tenant_id,
+                actor_type="user" if decided_by else "system",
+                actor_id=decided_by,
+                action="approval.executed",
+                entity_type="approval",
+                entity_id=full["public_id"],
+                details={"kind": full["kind"], "toolkit": (full.get("result") or {}).get("toolkit")},
+            )
+            resolved.append(await _publish(tenant_id, full))
+    for out in resolved:
+        await _post_handoff_note(tenant_id, out)
+    return len(resolved)
 
 
 async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:
