@@ -207,7 +207,9 @@ func (h *hermes) stop(ctx context.Context, original snapshot) error {
 
 func (h *hermes) control(ctx context.Context, original snapshot, command wire) bool {
 	current, err := h.status(ctx, original.ID)
-	if err != nil || !sameExecution(original, current) || current.Generation != command.Generation {
+	// Hermes may identify the execution only on the pending prompt, which is matched exactly below.
+	if err != nil || !sameExecution(original, current) ||
+		(current.Generation != 0 && current.Generation != command.Generation) {
 		return false
 	}
 	for _, prompt := range current.controls() {

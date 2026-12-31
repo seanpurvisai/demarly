@@ -1,6 +1,7 @@
 import json
 import re
 from collections import defaultdict
+from typing import Literal
 from unicodedata import normalize
 from uuid import UUID
 
@@ -13,6 +14,8 @@ from demarly.jobs import enqueue
 from demarly.storage import safe_filename
 
 from .markdown import Chunk, digest, prepare
+
+CITATION = re.compile(r"(?:SRC|PG)-[0-9]+-P[0-9]+", re.IGNORECASE)
 
 _SUMMARY = """
     p.id, p.parent_id, p.slug, p.title, p.kind, p.position, p.updated_at,
@@ -140,6 +143,9 @@ async def _slug(tenant_id: UUID, title: str, page_id: UUID | None = None) -> str
     ascii_title = normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
     stem = re.sub(r"[^a-z0-9]+", "-", ascii_title).strip("-")[:100].rstrip("-") or "page"
     stem = safe_filename(stem, default="page")
+    # A citation copied into kb_read(page=...) must never be shadowed by a title.
+    if CITATION.fullmatch(stem):
+        stem = f"page-{stem}"
     existing = await db.fetch(
         """
         SELECT slug FROM kb_pages WHERE tenant_id = $1 AND id IS DISTINCT FROM $2
@@ -185,6 +191,17 @@ def _content_hash(row: dict, version: int) -> str:
     return digest(json.dumps([row[k] for k in ("title", "body", "parent_id", "position")] + [version], default=str))
 
 
+async def new_document_number(tenant_id: UUID, kind: Literal["page", "source"]) -> int:
+    number = await next_number(tenant_id, f"kb.{kind}")
+    # Reserve the citation namespace at creation. A source can outlive its generated page.
+    await db.execute(
+        "INSERT INTO tenant_counters (tenant_id, name) VALUES ($1, $2)",
+        tenant_id,
+        f"kb.{kind}.{number}.record",
+    )
+    return number
+
+
 async def _replace_records(
     tenant_id: UUID,
     row: dict,
@@ -193,32 +210,64 @@ async def _replace_records(
     embeddings: list[list[float]] | None,
     model: str | None,
 ) -> None:
-    prefix = f"SRC-{source_number:02d}" if source_number is not None else f"PG-{row['number']:02d}"
-    entries = [
-        (
-            tenant_id,
-            row["id"],
-            row["source_id"],
-            f"{prefix}-P{ordinal:02d}",
-            ordinal,
-            chunk.heading,
-            chunk.text,
-            digest(chunk.heading + "\0" + chunk.text),
-            chunk.start_line,
-            chunk.end_line,
-            embeddings[ordinal - 1] if embeddings is not None else None,
-            model,
-        )
-        for ordinal, chunk in enumerate(chunks, 1)
-    ]
-    await db.execute(
+    # Match identical passages in occurrence order, consuming each old record at most once.
+    previous = defaultdict(list)
+    for record in await db.fetch(
         """
-        DELETE FROM kb_records WHERE tenant_id = $1 AND page_id = $2
-        AND NOT (citation_id = ANY($3::text[]))
+        SELECT id, heading, text, ordinal, start_line, end_line FROM kb_records
+        WHERE tenant_id = $1 AND page_id = $2 ORDER BY ordinal DESC
         """,
         tenant_id,
         row["id"],
-        [entry[3] for entry in entries],
+    ):
+        previous[record["heading"], record["text"]].append(record)
+
+    moves = []
+    additions = []
+    for ordinal, chunk in enumerate(chunks, 1):
+        vector = embeddings[ordinal - 1] if embeddings is not None else None
+        matches = previous.get((chunk.heading, chunk.text))
+        if not matches:
+            additions.append((ordinal, chunk, vector))
+            continue
+        record = matches.pop()
+        position = (ordinal, chunk.start_line, chunk.end_line)
+        if vector is not None or position != (record["ordinal"], record["start_line"], record["end_line"]):
+            moves.append((tenant_id, row["id"], record["id"], *position, vector, model))
+
+    removed = [record["id"] for matches in previous.values() for record in matches]
+    if removed:
+        await db.execute(
+            "DELETE FROM kb_records WHERE tenant_id = $1 AND page_id = $2 AND id = ANY($3::uuid[])",
+            tenant_id,
+            row["id"],
+            removed,
+        )
+    if moves:
+        await db.executemany(
+            """
+            UPDATE kb_records SET ordinal = $4, start_line = $5, end_line = $6,
+                embedding = COALESCE($7, embedding), embedding_model = COALESCE($8, embedding_model)
+            WHERE tenant_id = $1 AND page_id = $2 AND id = $3
+            """,
+            moves,
+        )
+    if not additions:
+        return
+
+    kind, number = ("page", row["number"]) if source_number is None else ("source", source_number)
+    prefix = f"PG-{number:02d}" if kind == "page" else f"SRC-{number:02d}"
+    # Reserve a block in one write. Legacy documents have no counter or deletion history.
+    # Skip the entire old integer ordinal range for them, including already deleted records.
+    last = await db.fetchval(
+        """
+        INSERT INTO tenant_counters (tenant_id, name, value) VALUES ($1, $2, 2147483647 + $3::bigint)
+        ON CONFLICT (tenant_id, name) DO UPDATE SET value = tenant_counters.value + $3
+        RETURNING value
+        """,
+        tenant_id,
+        f"kb.{kind}.{number}.record",
+        len(additions),
     )
     await db.executemany(
         """
@@ -227,15 +276,24 @@ async def _replace_records(
             start_line, end_line, embedding, embedding_model
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        ON CONFLICT (tenant_id, citation_id) DO UPDATE SET
-            ordinal = EXCLUDED.ordinal, heading = EXCLUDED.heading, text = EXCLUDED.text,
-            content_hash = EXCLUDED.content_hash, start_line = EXCLUDED.start_line, end_line = EXCLUDED.end_line,
-            embedding = CASE WHEN EXCLUDED.embedding IS NULL AND kb_records.content_hash = EXCLUDED.content_hash
-                             THEN kb_records.embedding ELSE EXCLUDED.embedding END,
-            embedding_model = CASE WHEN EXCLUDED.embedding IS NULL AND kb_records.content_hash = EXCLUDED.content_hash
-                                   THEN kb_records.embedding_model ELSE EXCLUDED.embedding_model END
         """,
-        entries,
+        [
+            (
+                tenant_id,
+                row["id"],
+                row["source_id"],
+                f"{prefix}-P{suffix:02d}",
+                ordinal,
+                chunk.heading,
+                chunk.text,
+                digest(chunk.heading + "\0" + chunk.text),
+                chunk.start_line,
+                chunk.end_line,
+                vector,
+                model,
+            )
+            for suffix, (ordinal, chunk, vector) in enumerate(additions, last - len(additions) + 1)
+        ],
     )
 
 
@@ -280,7 +338,7 @@ async def save(
             row["source_id"],
         )
     if source is None and row.get("number") is None:
-        row["number"] = await next_number(tenant_id, "kb.page")
+        row["number"] = await new_document_number(tenant_id, "page")
     chunks, targets = prepared if prepared is not None else prepare(row["body"])
     version = (current["version"] + 1) if current else 1
     args = (
