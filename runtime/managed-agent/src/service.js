@@ -25,22 +25,45 @@ export class RuntimeService {
     this.now = now;
     this.runs = new Map(); // run_id -> {receipt, events, controller, done}
     this.draining = false;
+    this.storageError = null;
     this.lock = new Mutex();
   }
 
   async open() {
-    await this.journal.open();
     await this.engine.open?.();
-    for (const { receipt, events } of await this.journal.loadAll()) {
-      const run = { receipt, events, controller: null, done: null };
-      this.runs.set(receipt.run_id, run);
-      if (!this.#terminal(run)) {
-        // The previous process died mid-run. The engine cannot resume a half-streamed model
-        // turn, so end it in a recoverable terminal state the control plane can surface.
-        await this.#append(run, "failed", "interrupted by a runtime restart");
+    try {
+      await this.#storage(() => this.journal.open());
+      const runs = await this.#storage(() => this.journal.loadAll());
+      for (const { receipt, events } of runs) {
+        this.runs.set(receipt.run_id, { receipt, events, controller: null, done: null });
       }
+      for (const run of this.runs.values()) {
+        if (this.#terminal(run)) continue;
+        if (run.receipt.digest === null) {
+          await this.#append(run, "cancelled", "cancelled before start");
+        } else {
+          await this.#append(run, "failed", "interrupted by a runtime restart");
+        }
+      }
+    } catch (error) {
+      if (error !== this.storageError) throw error;
     }
     return this;
+  }
+
+  // A failed sync may already have committed a receipt or event. Only restart
+  // and replay can resolve that ambiguity. Keep health and known outcomes available.
+  async #storage(operation) {
+    if (this.storageError) throw this.storageError;
+    try {
+      return await operation();
+    } catch {
+      this.storageError = new RuntimeError("journal_unavailable", "run journal unavailable", { retryable: true });
+      for (const run of this.runs.values()) {
+        if (!this.#terminal(run)) run.controller?.abort();
+      }
+      throw this.storageError;
+    }
   }
 
   #terminal(run) {
@@ -53,6 +76,7 @@ export class RuntimeService {
   }
 
   #active() {
+    if (this.storageError) return 0; // all running engines have been signalled to stop
     let n = 0;
     for (const run of this.runs.values()) if (!this.#terminal(run)) n += 1;
     return n;
@@ -63,7 +87,7 @@ export class RuntimeService {
     const event = { seq: run.events.length + 1, kind, at: this.now() };
     if (text !== undefined && text !== null) event.text = String(text);
     if (kind === "result" && extra?.usage) event.usage = extra.usage;
-    await this.journal.appendEvent(run.receipt.run_id, event);
+    await this.#storage(() => this.journal.appendEvent(run.receipt.run_id, event));
     run.events.push(event);
     return true;
   }
@@ -88,6 +112,7 @@ export class RuntimeService {
   }
 
   #readiness() {
+    if (this.storageError) return { ok: false, code: this.storageError.code };
     if (this.configErrors.length > 0) return { ok: false, code: "config_invalid", message: "runtime configuration is invalid" };
     return this.engine.available();
   }
@@ -108,6 +133,7 @@ export class RuntimeService {
   }
 
   async startRun(p) {
+    if (this.storageError) throw this.storageError;
     const digest = inputDigest(p.session_id, p.model_id, p.input);
     const existing = this.runs.get(p.run_id);
     if (existing) {
@@ -132,7 +158,7 @@ export class RuntimeService {
       engine: this.engine.name,
       created_at: this.now(),
     };
-    await this.journal.writeReceipt(receipt, p.input); // durable before we acknowledge
+    await this.#storage(() => this.journal.writeReceipt(receipt, p.input)); // durable before we acknowledge
     const run = { receipt, events: [], controller: new AbortController(), done: null };
     this.runs.set(p.run_id, run);
     run.done = this.#execute(run, p.input);
@@ -141,19 +167,28 @@ export class RuntimeService {
 
   async #execute(run, input) {
     const { signal } = run.controller;
-    const emit = (kind, text, extra) => this.lock.run(() => (signal.aborted ? false : this.#append(run, kind, text, extra)));
+    const emit = (kind, text, extra) => this.lock.run(async () => {
+      if (signal.aborted) return false;
+      try {
+        return await this.#append(run, kind, text, extra);
+      } catch (error) {
+        if (error === this.storageError) return false;
+        throw error;
+      }
+    });
     try {
       await this.engine.run({ run: { ...run.receipt, input }, signal, emit });
-      if (!signal.aborted && !this.#terminal(run)) await this.lock.run(() => this.#append(run, "failed", "engine ended without a result"));
+      if (!signal.aborted && !this.#terminal(run)) await emit("failed", "engine ended without a result");
     } catch (error) {
       if (signal.aborted) return;
       const code = error instanceof RuntimeError ? error.code : "engine_error";
-      await this.lock.run(() => this.#append(run, "failed", code));
+      await emit("failed", code);
     }
   }
 
   readRunEvents(p) {
     const run = this.runs.get(p.run_id);
+    if (this.storageError && (!run || !this.#terminal(run))) throw this.storageError;
     if (!run) return { found: false, events: [], state: "unknown" };
     const events = run.events
       .filter((e) => e.seq > p.after_seq)
@@ -171,7 +206,7 @@ export class RuntimeService {
     let run = this.runs.get(p.run_id);
     if (!run) {
       const receipt = { run_id: p.run_id, session_id: null, model_id: null, digest: null, created_at: this.now() };
-      await this.journal.writeReceipt(receipt, null);
+      await this.#storage(() => this.journal.writeReceipt(receipt, null));
       run = { receipt, events: [], controller: null, done: null };
       this.runs.set(p.run_id, run);
       await this.#append(run, "cancelled", "cancelled before start");
