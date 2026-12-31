@@ -29,8 +29,8 @@ STATES: tuple[str, ...] = (
 )
 TERMINAL_STATES: frozenset[str] = frozenset({DONE, FAILED, CANCELLED, EXPIRED})
 OPEN_STATES: frozenset[str] = frozenset(STATES) - TERMINAL_STATES
-# States that occupy one of the agent's slots. A handoff whose stop was requested no longer does:
-# the user has moved on, even if the agent has not confirmed.
+# States that occupy one of the agent's slots. A remote run may also hold its transport
+# while a stop is pending (see dispatch._occupying and vps_connector.runs.poll).
 ACTIVE_STATES: frozenset[str] = frozenset({SENT, ACCEPTED, WORKING, NEEDS_INPUT})
 # States in which the agent is holding the work (for the agent's `working` status).
 HELD_STATES: frozenset[str] = frozenset({ACCEPTED, WORKING})

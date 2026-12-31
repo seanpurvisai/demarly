@@ -74,7 +74,9 @@ Clarification and approval carry the original request ID and Hermes execution ge
 Demarly shows the question in Desk and replies over the socket as `control`. Approval requires
 an explicit yes/once or no/deny. Other answers fail closed to deny. A stop targets the bound
 Hermes run, after checking its admission/generation where available. Hermes stop uses an empty
-POST body. Only a settled run confirms stop. The run input uses existing tagged handoff data and
+POST body. Only a settled run confirms stop. A run that ends as `unknown`, `execution_unknown`,
+`timed_out` or `interrupted` fails the handoff with `settled: false` and is never stopped or resubmitted.
+The run input uses existing tagged handoff data and
 the connector injects the versioned Hermes instructions.
 
 Mailbox receives an IDs-only `nudge` and acknowledges its delivery revision after the configured

@@ -673,6 +673,7 @@ class DelegateArgs(BaseModel):
     agent: str = Field(description="Name of the agent to hand the work to, as listed by agents_list.")
     title: str = Field(description="A short title for the work, at most a line.")
     brief: str = Field(
+        max_length=service.MAX_BRIEF,
         description="The full task: what to do, what the result should look like, and what the agent needs to know."
     )
     parent: str | None = Field(
