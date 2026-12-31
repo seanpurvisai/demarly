@@ -22,6 +22,8 @@ paced by the sweep.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from contextlib import nullcontext
 from datetime import datetime
@@ -30,6 +32,7 @@ from uuid import UUID
 
 from demarly import db, events
 from demarly import secrets as secret_store
+from demarly.adapters import runs_http
 from demarly.adapters.base import (
     AgentAdapter,
     DispatchContext,
@@ -44,6 +47,7 @@ from demarly.adapters.boat_managed import ADAPTER_TYPE as MANAGED_ADAPTER_TYPE
 from demarly.events import handoff_topic
 from demarly.features.agent_computer import service as computer
 from demarly.features.dots import service as dot_events
+from demarly.jobs import enqueue
 
 from . import managed_runs, service
 from .states import (
@@ -564,6 +568,7 @@ async def run_adapter(
     handoff_id = handoff["id"]
     cancel = asyncio.Event()
     question_id: str | None = None
+    submitted_id: str | None = None
     current = await service._require(tenant_id, handoff_id)
     if current["state"] != QUEUED:
         if adapter.type == "runs_http" and current["state"] == STOP_REQUESTED:
@@ -571,8 +576,10 @@ async def run_adapter(
         return True
 
     async def on_event(kind: str, data: dict[str, Any]) -> None:
-        nonlocal question_id
+        nonlocal question_id, submitted_id
         if kind == "state":
+            if isinstance(data, dict) and data.get("state") == SENT:
+                submitted_id = data.get("remote_id")
             opened = await _adapter_state(
                 tenant_id,
                 handoff_id,
@@ -596,10 +603,25 @@ async def run_adapter(
         return await _wait_for_answer(tenant_id, handoff_id, current, cancel)
 
     async def stop_in_progress() -> bool | None:
-        row = await service._require(tenant_id, handoff_id)
-        if row["state"] == CANCELLED or (row["state"] == STOP_REQUESTED and row["error"] is not None):
-            return None
-        return row["state"] == STOP_REQUESTED and row["remote_id"] is not None
+        async with db.transaction():
+            row = await service._require(tenant_id, handoff_id, lock=True)
+            if row["state"] != STOP_REQUESTED:
+                return None if row["state"] == CANCELLED else False
+            if row["error"] is not None or row["lease_expires_at"] <= service.utcnow():
+                return None
+            if row["remote_id"] is not None:
+                return True if row["remote_id"] == submitted_id else None
+            if submitted_id:
+                # Stop won the race with submission. Save the run and its follow-up before
+                # dispatch sends the stop, so a restart during its wait cannot strand the slot.
+                await db.execute(
+                    "UPDATE handoffs SET remote_id = $3 WHERE tenant_id = $1 AND id = $2",
+                    tenant_id,
+                    handoff_id,
+                    submitted_id,
+                )
+                await schedule_stop_check(tenant_id, handoff_id, submitted_id, agent)
+            return False
 
     ctx = DispatchContext(
         tenant_id=tenant_id,
@@ -729,6 +751,72 @@ async def _remote_context(tenant_id: UUID, handoff: dict[str, Any]) -> tuple[Age
         session_id=await _session_id(tenant_id, agent["id"], handoff["thread_id"]),
         remote_id=handoff["remote_id"],
     )
+
+
+STOP_CHECK_JOB = "handoffs.check_http_stop"
+
+
+async def _pending_http_stop(tenant_id: UUID, handoff_id: UUID, *, lock: bool = False) -> dict[str, Any] | None:
+    sql = """
+        SELECT h.remote_id, h.lease_expires_at, a.id, a.link_id, a.adapter_config
+        FROM handoffs h JOIN agents a ON a.tenant_id = h.tenant_id AND a.id = h.agent_id
+        LEFT JOIN agent_links l ON l.tenant_id = h.tenant_id AND l.id = h.link_id
+        WHERE h.tenant_id = $1 AND h.id = $2 AND h.state = 'stop_requested'
+          AND h.error IS NULL AND h.remote_id IS NOT NULL AND h.lease_expires_at > clock_timestamp()
+          AND a.adapter_type = 'runs_http' AND a.archived_at IS NULL AND a.link_id IS NOT DISTINCT FROM h.link_id
+          AND (h.link_id IS NULL OR l.status NOT IN ('disabled', 'revoked'))
+    """
+    return await db.fetchrow(sql + (" FOR UPDATE OF h, a" if lock else ""), tenant_id, handoff_id)
+
+
+def _stop_scope(remote_id: str, agent: dict[str, Any]) -> str:
+    # Bind the check to this run and gateway without copying connection details into the job.
+    config = agent["adapter_config"]
+    target = [str(agent["id"]), str(agent["link_id"]), remote_id, config.get("base_url") or config.get("url")]
+    return hashlib.sha256(json.dumps(target).encode()).hexdigest()
+
+
+async def schedule_stop_check(tenant_id: UUID, handoff_id: UUID, remote_id: str, agent: dict[str, Any] | None) -> None:
+    if not agent or agent["adapter_type"] != "runs_http":
+        return
+    await enqueue(
+        STOP_CHECK_JOB,
+        {"handoff_id": str(handoff_id), "scope": _stop_scope(remote_id, agent)},
+        tenant_id=tenant_id,
+        dedupe_key=str(handoff_id),
+        delay=runs_http.STOP_WAIT_SECONDS + 2,
+    )
+
+
+async def check_http_stop(tenant_id: UUID, handoff_id: UUID, scope: str) -> bool:
+    """Return False only while the same stop still needs another status check."""
+    row = await _pending_http_stop(tenant_id, handoff_id)
+    if not row or _stop_scope(row["remote_id"], row) != scope:
+        return True
+    secrets = await secret_store.get_secrets(tenant_id, f"agent/{row['id']}/")
+    remaining = (row["lease_expires_at"] - service.utcnow()).total_seconds()
+    if remaining <= 0:
+        return True
+    try:
+        async with asyncio.timeout(remaining):
+            result = await runs_http.read_stop_status(row["adapter_config"], secrets, row["remote_id"])
+    except TimeoutError:
+        return True
+    if not result.remote_ended:
+        return False
+
+    # No lock during HTTP. A sweep, dispatch, or a change of gateway can supersede this result.
+    async with db.transaction():
+        current = await _pending_http_stop(tenant_id, handoff_id, lock=True)
+        if not current or _stop_scope(current["remote_id"], current) != scope:
+            return True
+        if current["lease_expires_at"] <= service.utcnow():
+            return True
+        if result.confirmed:
+            await service.finalize(tenant_id, handoff_id, CANCELLED, reason=result.message, status_note=result.message)
+        else:
+            await service.record_unconfirmed_stop(tenant_id, handoff_id, result.message, remote_ended=True)
+    return True
 
 
 async def stop_remote(tenant_id: UUID, handoff: dict[str, Any]) -> StopResult:
