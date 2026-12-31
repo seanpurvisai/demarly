@@ -219,12 +219,14 @@ async def _clarify(tenant_id: UUID, thread_id: UUID, message: dict, decision: De
                 "reason": _reason(card, terms.get(card.agent_id, ())),
             }
         )
-    offer_all = bool(decision.brief) and any(card.broadcast_eligible for card in cards)
+    offer_all = (
+        bool(decision.brief) and not decision.has_exclusions and any(card.broadcast_eligible for card in cards)
+    )
     if len(candidates) == 1 and not by_id[candidates[0]["agent_id"]].routable:
         body = candidates[0]["reason"]
     elif not decision.brief:
         body = "Add the task after the agent mention."
-    elif decision.reason == "mention":
+    elif decision.reason == "mention" and not decision.has_exclusions:
         body = "That agent mention did not match a connected agent."
     elif candidates or offer_all:
         body = "Which agent should take this?"

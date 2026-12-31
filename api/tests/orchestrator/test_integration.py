@@ -8,7 +8,7 @@ from demarly.errors import NotFound
 from demarly.events import subscription, thread_topic
 from demarly.features.desk import fallback
 from demarly.features.desk import service as desk
-from demarly.features.handoffs.tools import AskArgs, handoff_ask
+from demarly.features.handoffs.tools import AskArgs, InboxArgs, handoff_ask, handoff_inbox
 from demarly.features.orchestrator.service import route_message
 from demarly.testing import make_mcp_context
 
@@ -227,6 +227,69 @@ async def test_broadcast_mentions_and_choice_target_only_connected_workers(
     brief = "Report one fact" if address else "Say what you know about Alex Example in one sentence"
     assert {row["brief"] for row in rows} == {brief}
     assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", other_tenant) == 0
+
+
+async def _inbox(tenant, agent):
+    ctx = make_mcp_context(tenant, link_id=UUID(agent["link_id"]), scopes=["handoffs:work"])
+    return (await handoff_inbox(ctx, InboxArgs()))["items"]
+
+
+@pytest.mark.parametrize(
+    ("text", "recipients", "brief"),
+    [
+        ("Ask @Research, not @Design, to check the timetable", {"Research"}, "check the timetable"),
+        ("@all except @Design: report one fact", {"Research", "Ops"}, "report one fact"),
+        ("@Research @Ops @research do not publish the draft", {"Research", "Ops"}, "do not publish the draft"),
+    ],
+)
+async def test_exclusions_match_the_preview_and_never_reach_the_inbox(
+    client, db, tenant, create_agent, drain_jobs, text, recipients, brief
+):
+    agents = {name: await create_agent(name, "") for name in ("Research", "Design", "Ops")}
+    expected = {agents[name]["id"] for name in recipients}
+    preview = (await client.post(f"{API}/test", json={"message": text})).json()["decision"]
+    assert preview["action"] == "delegate" and preview["brief"] == brief
+    assert set(preview["agent_ids"] or [preview["agent_id"]]) == expected
+    assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 0
+
+    thread = await desk.create_thread(tenant, title="Exclusions")
+    response = await client.post(f"/api/desk/threads/{thread['id']}/messages", json={"text": text})
+    assert response.status_code == 201, response.text
+    await drain_jobs()
+    rows = await db.fetch("SELECT agent_id, brief FROM handoffs WHERE tenant_id = $1", tenant)
+    assert len(rows) == len(expected) and {str(row["agent_id"]) for row in rows} == expected
+    assert {row["brief"] for row in rows} == {brief}
+    for name, agent in agents.items():
+        assert len(await _inbox(tenant, agent)) == (name in recipients), name
+
+
+@pytest.mark.parametrize("pause_target", [False, True])
+async def test_choice_after_an_exclusion_cannot_reach_the_excluded_agent(
+    client, db, tenant, create_agent, pause_target
+):
+    research = await create_agent("Research", "")
+    design = await create_agent("Design", "")
+    text = "Do not ask @Design to check the timetable"
+    if pause_target:
+        await client.post(f"/api/agents/{research['id']}/pause")
+        text = "Ask @Research, not @Design, to check the timetable"
+    thread = await desk.create_thread(tenant, title="Ask first")
+    message = await desk.append_message(tenant, thread["id"], kind="user", body=text)
+    await route_message(tenant, thread["id"], message)
+    assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 0
+    choice = (await desk.list_messages(tenant, thread["id"]))[-1]
+    assert choice["kind"] == "choice"
+    assert [item["agent_id"] for item in choice["data"]["candidates"]] == [research["id"]]
+    assert choice["data"]["offer_all_agents"] is False and choice["data"]["suggest_all_agents"] is False
+    if not pause_target:
+        assert choice["body"] == "Which agent should take this?"
+    route = f"{API}/choices/{choice['id']}"
+    for refused in ("all", design["id"]):
+        assert (await client.post(route, json={"agent_id": refused})).status_code == 400
+    assert (await client.post(route, json={"agent_id": research["id"]})).status_code == 200
+    rows = await db.fetch("SELECT agent_id FROM handoffs WHERE tenant_id = $1", tenant)
+    assert [str(row["agent_id"]) for row in rows] == [research["id"]]
+    assert await _inbox(tenant, design) == []
 
 
 @pytest.mark.parametrize("status", ["paused", "offline"])

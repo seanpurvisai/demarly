@@ -12,6 +12,7 @@ AnswerKind = Literal["status", "agents", "kb"]
 
 _SLASH = re.compile(r"^/(status|agents|ask|kb)(?=\s|$)", re.I)
 _AT = re.compile(r"(?<![\w@./+%\-])@")
+_UNKNOWN_NAME = re.compile(r"[\w-]+")
 _LEADING_UNKNOWN = re.compile(r"^@[\w-]+")
 _BROADCAST_MENTION = re.compile(r"(?:everyone|all)(?![\w@]|-\w|\.\w)", re.I)
 _BROADCAST_TARGET = r"(?:each agent|every agent|all (?:my )?agents)"
@@ -19,6 +20,43 @@ _BROADCAST_REQUEST = re.compile(rf"\b{_BROADCAST_TARGET}\b", re.I)
 _BROADCAST_ASK = re.compile(rf"^(?:please )?ask {_BROADCAST_TARGET} to\s+", re.I)
 _BROADCAST_MESSAGE = re.compile(
     rf"^(?:please )?send (?:a )?message to {_BROADCAST_TARGET} asking them\s+what they know\b", re.I
+)
+_EXCEPT = (
+    r"(?:except(?:ing)?|excluding|exclude|skip|leave out|without|instead of|rather than|other than"
+    r"|apart from|aside from)(?:[ \t]+(?:for|to))?"
+)
+_EXCLUSION = re.compile(
+    r"[ \t]*+(?:[,;][ \t]*+)?(?:\b(?:but|and|or)[ \t]+)?"
+    r"(?:(?P<audience>\b(?:every(?:one|body)|any(?:one|body)|(?:all|any|each|every)(?:[ \t]+(?:my|the|our))?"
+    r"[ \t]+agents?))[ \t]*,?[ \t]*)?"
+    r"\b(?:(?P<not>not(?:[ \t]+(?:to|for|with|from|by|via|about))?)"
+    rf"|(?P<except>{_EXCEPT})|(?P<but>but))[ \t]+$",
+    re.I,
+)
+_NOT_AN_EXCLUSION = re.compile(r"\b(?:why|if|whether or)[ \t]+$", re.I)
+_NEGATED_CLAUSE = re.compile(r"(?:\b(?:not|never|nobody|no one|none|cannot)\b|n['\u2019]t\b)[^.,;:!?\r\n]*$", re.I)
+# "Do not ask @X" and "don't send the draft to @X" name who must not get the work.
+_NEGATED_DELIVERY = re.compile(
+    r"\b(?:(?:do|does|should|must|can|will)[ \t]+not|cannot|(?:do|does|should|must|ca|wo)n['\u2019]?t|never)[ \t]+"
+    r"(?:(?:ask|tell|send|message|notify|include|involve|contact|ping|cc|copy|assign|give|share|forward|route"
+    r"|delegate|hand|use|email|mention|bother)[ \t]+"
+    r"(?:(?:(?!(?:and|but|or|then|just|only|instead|without)\b)[\w'\u2019-]+[ \t]+){0,5}(?:to|with)[ \t]+)?)?$",
+    re.I,
+)
+_BARE_EXCLUSION = re.compile(
+    rf"[ \t]*+(?:[,(][ \t]*+)?(?:(?:but|and)[ \t]+)?(?:not|but|(?P<except>{_EXCEPT}))[ \t]+(?=\w)", re.I
+)
+_BARE_JOIN = re.compile(r"[ \t]*+(?:,[ \t]*+(?:(?:and|or)[ \t]+)?|(?:and|or|nor|&)[ \t]+)(?=\w)", re.I)
+_JOIN = re.compile(r"[ \t]*+(?:,[ \t]*+)?(?:(?:and|or|nor|&|/)[ \t]*+)?", re.I)
+_POSSESSIVE = re.compile(r"['\u2019]s\b", re.I)
+_MENTION_TAIL = re.compile(r"[ \t]*[:,;]?[ \t]*")
+_CLOSING = re.compile(r"[ \t]*\)")
+_EXCLUSION_TAIL = re.compile(r"[ \t]*+(?:[:,;][ \t]*+)?(?:(?:but|and|just|only)[ \t]+(?=@))?", re.I)
+_ADDRESS_LEAD = re.compile(r"\s*+(?:please[ \t]+)?(?:(?:ask|tell|have|get)\b)?[ \t]*+(?:\([ \t]*+)?", re.I)
+_ADDRESS_VERB = re.compile(
+    r"^(?:please\b[ \t]*)?(?:ask|tell|have|get)\b(?!\s+(?:about|for|if|whether|what|when|where|which|who|why|how)\b)"
+    r"(?:\s+to\b)?\s*",
+    re.I,
 )
 _NAME_SEPARATOR = re.compile(r"[\s_-]+")
 _TOKEN = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
@@ -78,6 +116,31 @@ class Match:
         return Candidate(agent_id=self.card.agent_id, name=self.card.name, score=round(self.score, 3))
 
 
+@dataclass(frozen=True)
+class Recipients:
+    targets: list[Card]
+    broadcast: bool
+    brief: str
+    excluded: frozenset[str] = frozenset()
+    has_exclusions: bool = False
+    # An exclusion names nobody on the roster, so a broadcast could reach the agent it meant.
+    unresolved: bool = False
+
+
+@dataclass(frozen=True)
+class _Mention:
+    start: int
+    end: int
+    card: Card | None = None
+    broadcast: bool = False
+
+
+@dataclass(frozen=True)
+class _Exclusion:
+    start: int | None  # Where to cut the brief, or None to keep the owner's wording.
+    negated_delivery: bool = False
+
+
 @lru_cache(maxsize=512)
 def _mention_pattern(name: str) -> re.Pattern[str]:
     parts = _NAME_SEPARATOR.split(name.strip())
@@ -85,34 +148,144 @@ def _mention_pattern(name: str) -> re.Pattern[str]:
     return re.compile(rf"{spelling}(?![\w@]|[-_]\w|\.\w)", re.I)
 
 
-def mentions(text: str, cards: list[Card]) -> tuple[list[Card], bool, str]:
+def _mention_at(text: str, start: int, offset: int, cards: list[Card]) -> _Mention | None:
+    matches = [(match.end(), card) for card in cards if (match := _mention_pattern(card.name).match(text, offset))]
+    end, card = max(matches, key=lambda item: item[0], default=(offset, None))
+    broadcast = _BROADCAST_MENTION.match(text, offset)
+    if broadcast and broadcast.end() >= end:
+        return _Mention(start, broadcast.end(), broadcast=True)
+    if card is None:
+        unknown = _UNKNOWN_NAME.match(text, offset)
+        return _Mention(start, unknown.end()) if unknown else None
+    return _Mention(start, end, card)
+
+
+def _scan(text: str, cards: list[Card]) -> list[_Mention]:
+    found: list[_Mention] = []
+    for marker in _AT.finditer(text):
+        if found and marker.start() < found[-1].end:
+            continue
+        if mention := _mention_at(text, marker.start(), marker.end(), cards):
+            found.append(mention)
+    # Owners also write "@all except Research", without a second @.
+    anchors = [(item.end, True) for item in found if item.broadcast]
+    anchors += [(match.end(), False) for match in _BROADCAST_REQUEST.finditer(text)]
+    for offset, mentioned in anchors:
+        cue = _BARE_EXCLUSION.match(text, offset)
+        while cue:
+            offset = cue.end()
+            name = _mention_at(text, offset, offset, cards)
+            if name is None or name.card is None:
+                # "@all except the new one" names nobody we know. "@all not urgent" is just a task.
+                if name and mentioned and cue.re is _BARE_EXCLUSION and cue["except"]:
+                    found.append(_Mention(name.start, name.end))
+                break
+            found.append(name)
+            offset = name.end
+            cue = _BARE_JOIN.match(text, offset)
+    return sorted(found, key=lambda item: item.start)
+
+
+def _exclusion(text: str, mention: _Mention, previous: _Mention | None, previous_excluded: bool) -> _Exclusion | None:
+    """Read the words before a mention. Only an exclusion in the address itself is cut from the brief."""
+    base = previous.end if previous else 0
+    window = max(base, mention.start - 200)
+    head = text[window : mention.start]
+    if _NEGATED_DELIVERY.search(head):
+        return _Exclusion(None, negated_delivery=True)
+    match = _EXCLUSION.search(head)
+    if match is None:
+        return None
+    before = text[base : window + match.start()]
+    adjacent = previous is not None and not before.strip(" \t(")
+    if match["not"]:
+        if _NOT_AN_EXCLUSION.search(head[: match.start("not")]):
+            return None
+    else:
+        if match["but"] and not match["audience"] and not (adjacent and previous.broadcast):
+            return None
+        # "Do not ask anyone except @X" and "do not ask @all except @X" both select X.
+        if previous_excluded if adjacent else _NEGATED_CLAUSE.search(head[: match.start()]):
+            return None
+    in_address = adjacent or (previous is None and _ADDRESS_LEAD.fullmatch(before))
+    return _Exclusion(window + match.start() if in_address else None)
+
+
+def mentions(text: str, cards: list[Card]) -> Recipients:
     targets: dict[str, Card] = {}
-    broadcast = False
+    excluded: set[str] = set()
+    broadcast = broadcast_excluded = unresolved = has_exclusions = False
+    cuts: list[tuple[int, int, bool]] = []
+    previous: _Mention | None = None
+    group: _Exclusion | None = None
+    for mention in _scan(text, cards):
+        joined = (
+            group is not None
+            and previous is not None
+            and not previous.broadcast
+            and not mention.broadcast
+            and _JOIN.fullmatch(text, previous.end, mention.start)
+        )
+        if not joined:
+            group = _exclusion(text, mention, previous, group is not None)
+        previous = mention
+        if group is None:
+            if mention.broadcast:
+                broadcast = True
+            elif mention.card:
+                targets.setdefault(mention.card.agent_id, mention.card)
+            else:
+                continue
+            cuts.append((mention.start, mention.end, False))
+            continue
+        known = mention.broadcast or mention.card is not None
+        if mention.broadcast:
+            broadcast_excluded = True
+        elif mention.card:
+            excluded.add(mention.card.agent_id)
+        elif group.negated_delivery:
+            continue  # "do not mention @competitor" is part of the task.
+        else:
+            unresolved = True
+        has_exclusions = True
+        if group.start is not None:
+            if joined and cuts and cuts[-1][2]:
+                cuts.pop()
+            if known and not _POSSESSIVE.match(text, mention.end):
+                cuts.append((group.start, mention.end, True))
+            else:
+                group = _Exclusion(None)
+    return Recipients(
+        targets=[card for card in targets.values() if card.agent_id not in excluded],
+        broadcast=broadcast and not broadcast_excluded,
+        brief=_brief(text, cuts),
+        excluded=frozenset(excluded),
+        has_exclusions=has_exclusions,
+        unresolved=unresolved,
+    )
+
+
+def _brief(text: str, cuts: list[tuple[int, int, bool]]) -> str:
     parts = []
     cursor = 0
-    for marker in _AT.finditer(text):
-        if marker.start() < cursor:
-            continue
-        offset = marker.end()
-        matches = [(match.end(), card) for card in cards if (match := _mention_pattern(card.name).match(text, offset))]
-        end, card = max(matches, key=lambda item: item[0], default=(offset, None))
-        broadcast_match = _BROADCAST_MENTION.match(text, offset)
-        if broadcast_match and broadcast_match.end() >= end:
-            broadcast = True
-            end = broadcast_match.end()
-        elif card is not None:
-            targets.setdefault(card.agent_id, card)
-        else:
-            continue
+    for start, end, exclusion in cuts:
+        kept = text[cursor : max(cursor, start)].rstrip(" \t")
+        if exclusion and kept.endswith("(") and (closing := _CLOSING.match(text, end)):
+            kept = kept[:-1].rstrip(" \t")
+            end = closing.end()
         # Eat an adjacent address separator while retaining the original task's line breaks.
-        parts.append(text[cursor : marker.start()].rstrip(" \t"))
-        tail = re.match(r"[ \t]*[:,;]?[ \t]*", text[end:])
+        parts.append(kept)
+        tail = (_EXCLUSION_TAIL if exclusion else _MENTION_TAIL).match(text, end)
         assert tail is not None
-        cursor = end + tail.end()
+        cursor = tail.end()
         if parts[-1] and cursor < len(text) and text[cursor] not in " \t\r\n.,!?)]}":
             parts.append(" ")
     parts.append(text[cursor:])
-    return list(targets.values()), broadcast, "".join(parts).strip(" \t\r\n,:;-")
+    brief = "".join(parts).strip(" \t\r\n,:;-")
+    if any(exclusion for _, _, exclusion in cuts) and _ADDRESS_LEAD.fullmatch(text, 0, cuts[0][0]):
+        # "Ask @X, not @Y, to check this" addresses the Desk. The agent only needs "check this".
+        brief = _ADDRESS_VERB.sub("", brief, count=1)
+    return brief
 
 
 def broadcast_brief(text: str) -> str:
@@ -201,27 +374,39 @@ def _target(card: Card, brief: str, reason: Reason, confidence: float) -> Decisi
     )
 
 
+def _mention_decision(to: Recipients, cards: list[Card]) -> Decision:
+    clarify = Decision(
+        action="clarify", brief=to.brief, confidence=0.99, reason="mention", has_exclusions=to.has_exclusions
+    )
+    if not to.brief:
+        return clarify
+    allowed = [card for card in cards if card.agent_id not in to.excluded]
+    targets = to.targets
+    if to.broadcast:
+        targets = [] if to.unresolved else [card for card in allowed if card.broadcast_eligible]
+    elif len(targets) == 1:
+        decision = _target(targets[0], to.brief, "mention", 0.99)
+        return decision.model_copy(update={"has_exclusions": to.has_exclusions})
+    if not targets:
+        candidates = [item.candidate() for item in rank(to.brief, allowed)[:3]] if to.has_exclusions else []
+        return clarify.model_copy(update={"candidates": candidates})
+    return Decision(
+        action="delegate",
+        agent_ids=[card.agent_id for card in targets],
+        brief=to.brief,
+        confidence=0.99,
+        reason="mention",
+        has_exclusions=to.has_exclusions,
+    )
+
+
 def fixed_decision(
     text: str, thread: ThreadContext, cards: list[Card], *, suggest_broadcast: bool = True
 ) -> Decision | None:
     text = text.strip()
-    targets, broadcast, brief = mentions(text, cards)
-    if targets or broadcast:
-        if not brief:
-            return Decision(action="clarify", brief="", confidence=0.99, reason="mention")
-        if broadcast:
-            targets = [card for card in cards if card.broadcast_eligible]
-        elif len(targets) == 1:
-            return _target(targets[0], brief, "mention", 0.99)
-        if not targets:
-            return Decision(action="clarify", brief=brief, confidence=0.99, reason="mention")
-        return Decision(
-            action="delegate",
-            agent_ids=[card.agent_id for card in targets],
-            brief=brief,
-            confidence=0.99,
-            reason="mention",
-        )
+    to = mentions(text, cards)
+    if to.targets or to.broadcast or to.has_exclusions:
+        return _mention_decision(to, cards)
     intent = answer_intent(text)
     if intent and _SLASH.match(text):
         return Decision(action="answer", brief=text, confidence=1.0, reason="command")

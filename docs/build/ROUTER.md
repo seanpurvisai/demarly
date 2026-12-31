@@ -5,8 +5,10 @@ selects one action and uses the existing Desk and handoff services to record it.
 
 ## Decision order
 
-1. The first known `@name` wins, including inline mentions. Names match case-insensitively with
-   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins.
+1. Known `@name` mentions win, including inline mentions. Each mentioned agent gets one handoff, and
+   `@all` or `@everyone` addresses every connected, unpaused agent. Names match case-insensitively with
+   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins. Agents the
+   message rules out are removed first (see [Exclusions](#exclusions)).
 2. `/status` shows in-flight handoffs and the Needs you list. `/agents` shows the worker roster and its
    statuses. `/ask <question>` and `/kb <question>` search the workspace knowledge base.
 3. A reply continues the open handoff for the selected agent. An unanswered question takes priority
@@ -21,6 +23,20 @@ selects one action and uses the existing Desk and handoff services to record it.
    top five routable cards from the keyword ranking. The system prompt identifies wrapped user
    text, thread summary, and agent data as untrusted. Invalid JSON, an ineligible target, a timeout,
    or confidence below the threshold falls back to the same keyword decision.
+
+### Exclusions
+
+- `not @X`, `@all except @X` (or `but`, `excluding`, `other than`), `@dot instead of @X`, and
+  `do not ask @X` or `do not send this to @X` rule X out, even if X is also mentioned as a recipient.
+  A list such as `not @X, @Y or @Z` rules out every name in it. After `@all`, the second `@` is optional.
+- An exclusion with no recipient (`Do not ask @X to check this`) asks the owner. It never goes to the
+  open handoff, the only remaining agent, or the model. `@all except` a name that is not on the roster
+  also asks.
+- A choice card for a message with an exclusion leaves out the excluded agents and does not offer
+  "All agents". Decisions carry `has_exclusions`.
+- Exclusions next to the recipients are removed from the brief. Elsewhere they stay, because they can be
+  part of the task: `@dot invite the team except @X` reaches only dot, with its wording intact.
+- Other negations are ordinary task text: `do not publish it`, `not only @X`, `don't forget to ask @X`.
 
 Handoffs use the user's brief with a leading routing mention removed, the preceding thread summary,
 and knowledge citation IDs with a map of IDs to page titles. Knowledge answers show excerpted
