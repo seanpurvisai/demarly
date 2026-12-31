@@ -58,7 +58,10 @@ async def test_agent_tools_and_proposal_decisions(client, tenant, make_link, db)
     current = (await client.get(f"{API}/pages/{page['id']}")).json()
     assert current["updated_by"] == {"type": "link", "label": "Archivist"}
     record = (await client.get(f"{API}/pages/{page['id']}/records")).json()[0]
-    assert record["citation_id"] == citation and record["text"] == edit.body_md
+    assert record["citation_id"] != citation and record["text"] == edit.body_md
+    with pytest.raises(McpToolError) as retired:
+        await tools.kb_read(ctx, tools.KbReadArgs(citation=citation))
+    assert retired.value.code == "not_found"
     conflict = await client.post(f"{API}/proposals/{stale['id']}/accept")
     assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "stale_proposal"
     assert (await client.get(f"{API}/proposals?status=stale")).json()[0]["id"] == stale["id"]
@@ -103,6 +106,70 @@ async def test_agent_tools_and_proposal_decisions(client, tenant, make_link, db)
     ):
         with pytest.raises(McpToolError, match="knowledge grant"):
             await handler(ctx, payload)
+
+
+@pytest.mark.parametrize("prefix", ["PG-01", "SRC-01"])
+async def test_citations_follow_passages_across_revisions(prefix, client, tenant, db, make_link, drain_jobs):
+    body = "Morning collection.\n\nViolets need shade.\n\nMorning collection."
+    if prefix == "SRC-01":
+        upload = await client.post(f"{API}/sources", files={"files": ("Plants.md", body.encode())})
+        await drain_jobs()
+        page_id = (await client.get(f"{API}/sources/{upload.json()[0]['id']}")).json()["page_id"]
+    else:
+        page_id = (await client.post(f"{API}/pages", json={"title": "Plants", "body_md": body})).json()["id"]
+    url = f"{API}/pages/{page_id}"
+    link = await make_link(scopes=["kb:read", "kb:write"])
+    ctx = make_mcp_context(tenant, link_id=link["id"], scopes=link["scopes"])
+    before = await tools.kb_read(ctx, tools.KbReadArgs(page=page_id))
+    first, violets, second = before["records"]
+    citation = violets["citation_id"]
+    assert citation == f"{prefix}-P02"
+    await db.execute(
+        "UPDATE kb_records SET embedding = $3, embedding_model = 'test' WHERE tenant_id = $1 AND id = $2",
+        tenant,
+        UUID(violets["id"]),
+        [1, 0, 0],
+    )
+    proposal = await tools.kb_propose_edit(
+        ctx,
+        tools.KbProposeEditArgs(
+            page=page_id,
+            base_hash=before["page"]["content_hash"],
+            summary="Add a reminder",
+            body_md="Water.\n\n" + body,
+        ),
+    )
+    accepted = await client.post(f"{API}/proposals/{proposal['id']}/accept")
+    assert accepted.status_code == 200, accepted.text
+    read = await tools.kb_read(ctx, tools.KbReadArgs(citation=citation))
+    assert read["records"][0] == {**violets, "ordinal": 3}
+    assert (await tools.kb_search(ctx, tools.KbSearchArgs(query="violets")))["hits"][0]["citation_id"] == citation
+    match = (await tools.kb_grep(ctx, tools.KbGrepArgs(pattern="violets")))["matches"][0]
+    assert match["line_number"] == 5 and match["citation_ids"] == [citation]
+    added, *rest = (await client.get(f"{url}/records")).json()
+    assert added["citation_id"] == f"{prefix}-P04"
+    assert [r["id"] for r in rest] == [first["id"], violets["id"], second["id"]]
+
+    async def revise(markdown):
+        page = (await client.get(url)).json()
+        result = await client.put(url, json={"expected_hash": page["content_hash"], "body_md": markdown})
+        assert result.status_code == 200, result.text
+        return (await client.get(f"{url}/records")).json()
+
+    reordered = await revise("Violets need shade.\n\nMorning collection.\n\nMorning collection.")
+    assert reordered == [{**violets, "ordinal": 1}, {**first, "ordinal": 2}, second]
+    assert await db.fetchrow(
+        "SELECT embedding, embedding_model FROM kb_records WHERE tenant_id = $1 AND id = $2",
+        tenant,
+        UUID(violets["id"]),
+    ) == {"embedding": [1, 0, 0], "embedding_model": "test"}
+    assert await revise("") == []
+    fresh = await revise("Evening collection.\n\nWater.")
+    assert [r["citation_id"] for r in fresh] == [f"{prefix}-P05", f"{prefix}-P06"]
+    for old in (added, violets):
+        with pytest.raises(McpToolError) as retired:
+            await tools.kb_read(ctx, tools.KbReadArgs(citation=old["citation_id"]))
+        assert retired.value.code == "not_found"
 
 
 async def test_proposal_against_deleted_page_becomes_stale(client, tenant, make_link):
@@ -228,6 +295,10 @@ async def test_tenant_isolation_on_every_knowledge_surface(
         await client.post(f"{API}/pages", json={"title": "Place", "parent_id": str(private["id"])})
     ).status_code == 404
     local = (await client.post(f"{API}/pages", json={"title": "Local entry", "body_md": "[[Zinc operation]]"})).json()
+    # The same display id in two workspaces must resolve independently.
+    args = tools.KbReadArgs(citation="PG-01-P01")
+    assert (await tools.kb_read(ctx, args))["page"]["id"] == local["id"]
+    assert (await tools.kb_read(foreign_ctx, args))["page"]["id"] == str(private["id"])
     expected_hash = local["content_hash"]
     response = await client.put(
         f"{API}/pages/{local['id']}",
@@ -301,3 +372,25 @@ async def test_tenant_isolation_on_every_knowledge_surface(
         )
         == "zincvermilion"
     )
+
+
+async def test_citation_is_never_redirected_to_a_namesake_page(client, db, tenant, other_tenant, make_link):
+    original = (await client.post(f"{API}/pages", json={"title": "Plants", "body_md": "Water weekly."})).json()
+    name = "PG-01-P01"
+    namesake = (await client.post(f"{API}/pages", json={"title": name, "body_md": "Other text."})).json()
+    assert namesake["slug"] != name.lower()
+    # Reproduce a page created before the citation namespace was reserved.
+    await db.execute(
+        "UPDATE kb_pages SET slug = $3 WHERE tenant_id = $1 AND id = $2", tenant, UUID(namesake["id"]), name.lower()
+    )
+    for workspace in (tenant, other_tenant):
+        link = await make_link(tenant_id=workspace, scopes=["kb:read"])
+        ctx = make_mcp_context(workspace, link_id=link["id"], scopes=link["scopes"])
+        if workspace == tenant:
+            found = await tools.kb_read(ctx, tools.KbReadArgs(page=name))
+            assert found["page"]["id"] == original["id"]
+            assert (await tools.kb_read(ctx, tools.KbReadArgs(page=namesake["id"])))["page"]["body_md"] == "Other text."
+        else:
+            with pytest.raises(McpToolError) as missing:
+                await tools.kb_read(ctx, tools.KbReadArgs(citation=name))
+            assert missing.value.code == "not_found"

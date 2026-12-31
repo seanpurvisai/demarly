@@ -118,10 +118,8 @@ def _runtime_of(request: Request) -> McpRuntime | None:
 async def _list_tools(
     ctx: ServerRequestContext[Any, Any], params: types.PaginatedRequestParams | None
 ) -> types.ListToolsResult:
-    link = _link_of(ctx)
-    return types.ListToolsResult(
-        tools=[types.Tool.model_validate(spec.descriptor()) for spec in registry.list_tools(link.scopes)]
-    )
+    tools = await registry.discover_tools(_link_of(ctx))
+    return types.ListToolsResult(tools=[types.Tool.model_validate(spec.descriptor()) for spec in tools])
 
 
 def _compact(value: Any) -> str:
@@ -255,7 +253,7 @@ async def demarly_whoami(ctx: McpContext) -> dict:
         "workspace": workspace,
         "scopes": sorted(ctx.link.scopes),
         "agents": agents,
-        "tools": [tool.name for tool in registry.list_tools(ctx.link.scopes)],
+        "tools": [tool.name for tool in await registry.discover_tools(ctx.link)],
         "server": {"name": SERVER_NAME, "version": __version__},
     }
 

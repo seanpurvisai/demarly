@@ -43,7 +43,8 @@ Request `{"v":1,"op":"<op>","payload":{...}}`; reply `{"v":1,"ok":true,"result":
 - `models` is the enabled allowlist (`[]` for the simulator).
 - When `ready` is false, `reason` is one of `config_invalid` (bad `DEMARLY_AGENT_ID`, model list or
   numeric setting, or an allowlisted model missing from the Pi OpenRouter catalog),
-  `credential_missing`, `engine_starting` or `engine_unavailable` (Pi packages missing).
+  `credential_missing`, `engine_starting`, `engine_unavailable` (Pi packages missing) or
+  `journal_unavailable` (storage error or corrupt run journal).
   Draining also reports `ready:false`.
 
 `start_run` errors added by the Pi engine:
@@ -54,14 +55,28 @@ Request `{"v":1,"op":"<op>","payload":{...}}`; reply `{"v":1,"ok":true,"result":
 Events: `assistant` events carry coalesced streamed text (flushed every ~400 characters or 500 ms).
 The `result` event carries the full answer and, when the provider reports it,
 `usage: {input, output, total_tokens, cost_usd?}`. A `failed` event's text is `"<code>: <detail>"`,
-with codes `model_auth_failed`, `model_credits_exhausted`, `model_rate_limited`, `model_not_found`,
-`model_timeout`, `model_error`, `model_empty_reply`, `run_deadline_exceeded` and
-`model_not_allowed`. Provider detail is redacted (key, `sk-or-…`, bearer tokens) and capped at
+with codes `model_auth_failed`, `model_credits_exhausted`, `model_content_refused`,
+`model_rate_limited`, `model_not_found`, `model_timeout`, `model_error`, `model_empty_reply`,
+`model_output_limit`, `run_deadline_exceeded` and `model_not_allowed`. The control plane shows its own
+wording for each code and never the detail. Provider detail is redacted (key, `sk-or-…`, bearer tokens) and capped at
 200 characters. A run in flight when the daemon died ends `failed` with
 "interrupted by a runtime restart".
 
 Durability: the receipt is fsynced before `start_run` is acknowledged, and every event is an fsynced
 JSONL line. Finished runs replay unchanged. One active run per VM by default.
+
+On restart the daemon repairs a torn final event before recording the interruption. It preserves
+a restart failure already written by an older runtime, including one on a cancellation tombstone.
+A tombstone always prevents a late start. If a journal read, repair or write fails, the daemon
+refuses new work and reports `ready:false` with `journal_unavailable`. After two seconds it exits
+with status 1. The installed systemd unit waits two seconds and starts it again. Persistent
+corruption requires operator repair.
+
+If the service keeps restarting, stop the unit and make a private copy of the entire state
+directory before investigating. Check free space and file permissions first. Keep receipts,
+events and cancellation tombstones together. Never clear the journal to force a restart.
+Reconcile uncertain runs with the control plane before resuming work. Deleting a receipt
+or restoring an older copy can cause the same action to run twice.
 
 ## Models
 
@@ -89,8 +104,12 @@ request time. The simulator accepts any non-empty `model_id`.
   (default 20) and `DEMARLY_AGENT_HISTORY_BYTES` (default 256 KiB), dropping the oldest turns first.
   Runs in the same session are serialised.
 - `DEMARLY_AGENT_RUN_TIMEOUT_MS` (default 300000) is the run deadline. Each HTTP request also times
-  out after at most 120 s, with one client retry, and provider retry waits are capped at 10 s.
-- `DEMARLY_AGENT_MAX_OUTPUT_TOKENS` (default 4096) caps each answer.
+  out after at most 120 s. The client does not automatically retry model requests because a lost
+  response can still be billable.
+- `DEMARLY_AGENT_MAX_OUTPUT_TOKENS` (default 4096) caps each answer. An answer that reaches the cap ends
+  as a `result` that opens with an `[Incomplete: ...]` notice and keeps its usage. The session remembers
+  the partial text, so a follow-up can continue it. With no text at all the run fails with
+  `model_output_limit`.
 - `cancel_run` aborts the in-flight HTTP request; nothing is recorded after `cancelled`.
 - No attribution headers are sent. The provider `sessionId` is a hash of the Demarly session ID,
   not the ID itself.
@@ -113,12 +132,12 @@ request time. The simulator accepts any non-empty `model_id`.
 ```sh
 # Build machine (this repo):
 npm ci                     # dev install, for tests
-npm run pack:release       # dist/demarly-agent-0.3.0.tar.gz + .sha256 (vendors prod node_modules
+npm run pack:release       # dist/demarly-agent-0.3.1.tar.gz + .sha256 (vendors prod node_modules
                            # via `npm ci --omit=dev --ignore-scripts`, repo-local .npm-cache)
 npm run verify:release     # unpack and run the artifact's own daemon (Pi engine, fixture key)
 
 # On the VM (Demarly's prepare step, through Boat, with the tarball uploaded and unpacked):
-sh deploy/install.sh --from <unpacked dir> --version 0.3.0 --sha256 <digest> \
+sh deploy/install.sh --from <unpacked dir> --version 0.3.1 --sha256 <digest> \
    [--operator-user <user>] [--env-file <staged agent.env>]
 ```
 

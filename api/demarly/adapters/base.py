@@ -161,6 +161,8 @@ class DispatchContext:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)  # set when the user asks to stop
     attempt: int = 1
     answer_question: AnswerQuestion | None = None  # wait for the answer to the last needs_input event
+    # True when the endpoint owns the stop, False when dispatch must send it, None once settled.
+    stop_in_progress: Callable[[], Awaitable[bool | None]] | None = None
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,8 @@ class DispatchResult:
     * `sent`: handed over; the result arrives later through the MCP endpoint (mailbox). `delivered`
       says whether a wake was confirmed (True), refused (False) or unknown (None). Unknown sends
       are never replayed automatically.
-    * `done` / `failed` / `cancelled`: the adapter followed the run to its end.
+    * `done` / `failed` / `cancelled`: for direct runs, `delivered=False` means the run was
+      definitively never submitted or accepted. A missing run ID alone is inconclusive.
     """
 
     outcome: DispatchOutcome
@@ -182,6 +185,7 @@ class DispatchResult:
     remote_id: str | None = None  # the remote run id, if any
     session_id: str | None = None  # store for follow-ups when the adapter keeps sessions
     usage: Usage | None = None
+    remote_ended: bool = False  # terminal status observed, even when cancellation was not confirmed
 
 
 @dataclass
@@ -200,6 +204,7 @@ class StopContext:
 class StopResult:
     confirmed: bool  # True only when the remote side acknowledged the stop
     message: str = ""
+    remote_ended: bool = False  # separate from whether a stop caused the run to end
 
 
 @runtime_checkable

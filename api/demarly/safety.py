@@ -37,7 +37,22 @@ def sanitize_inline(value: str | None, max_length: int = 500) -> str:
     return cleaned[:max_length]
 
 
-def wrap_untrusted(text: str | None, tag: str = "untrusted_content", max_length: int = 8000) -> str:
+def _recent_lines(summary: str, limit: int) -> str:
+    """Keep the newest complete lines within the budget, or the end of a single long line."""
+    if len(summary) <= limit:
+        return summary
+    start = len(summary) - limit
+    if summary[start - 1] != "\n":
+        # A single overlong line still contributes its most recent text.
+        boundary = summary.find("\n", start, len(summary) - 1)
+        if boundary >= 0:
+            start = boundary + 1
+    return summary[start:]
+
+
+def wrap_untrusted(
+    text: str | None, tag: str = "untrusted_content", max_length: int = 8000, *, keep_recent_lines: bool = False
+) -> str:
     """Wrap free-form untrusted text in delimiter tags.
 
     Strips control and invisible characters, neutralises any copy of the delimiter inside the
@@ -50,6 +65,9 @@ def wrap_untrusted(text: str | None, tag: str = "untrusted_content", max_length:
     cleaned = _CONTROL_CHARS.sub("", text)
     # Keep the matched text readable for a reviewer; only break the angle bracket.
     cleaned = _tag_pattern(tag).sub(lambda m: "<\\" + m.group(1) + ">", cleaned)
-    if len(cleaned) > max_length:
+    if keep_recent_lines:
+        # Apply the budget after escaping, which can expand text containing a delimiter.
+        cleaned = _recent_lines(cleaned, max_length)
+    elif len(cleaned) > max_length:
         cleaned = cleaned[:max_length] + "\n[truncated]"
     return f"<{tag}>\n{cleaned}\n</{tag}>"

@@ -12,7 +12,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { loadConfig, parseModels } from "../src/config.js";
 import { createEngine } from "../src/engines.js";
-import { classifyError, redact, takeCredential } from "../src/pi-engine.js";
+import { INCOMPLETE_NOTICE, classifyError, redact, takeCredential } from "../src/pi-engine.js";
 import { RuntimeService } from "../src/service.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,7 +59,7 @@ function fakeStream(script) {
   return fn;
 }
 
-const replyWith = (parts, { delayMs = 0 } = {}) =>
+const replyWith = (parts, { delayMs = 0, stopReason = "stop" } = {}) =>
   fakeStream(async (model, _context, options, stream) => {
     const partial = message(model, "");
     stream.push({ type: "start", partial });
@@ -73,9 +73,9 @@ const replyWith = (parts, { delayMs = 0 } = {}) =>
       partial.content[0].text += delta;
       stream.push({ type: "text_delta", contentIndex: 0, delta, partial });
     }
-    const final = message(model, parts.join(""));
+    const final = message(model, parts.join(""), { stopReason });
     stream.push({ type: "text_end", contentIndex: 0, content: parts.join(""), partial: final });
-    stream.push({ type: "done", reason: "stop", message: final });
+    stream.push({ type: "done", reason: stopReason, message: final });
   });
 
 async function piService(streamFn, { env = { OPENROUTER_API_KEY: FAKE_KEY }, stateDir = tempDir(), ...rest } = {}) {
@@ -205,6 +205,114 @@ test("empty reply fails cleanly", async () => {
   const page = await waitFor(svc, "run-1", ["failed", "done"]);
   assert.equal(page.events.at(-1).text, "model_empty_reply: the model returned no text");
   await svc.close();
+});
+
+test("an answer cut off by the output limit keeps its text and usage but is marked incomplete", async () => {
+  const stateDir = tempDir();
+  const svc = await piService(replyWith(["First ", "half"], { stopReason: "length" }), { stateDir });
+  await svc.handle("start_run", START);
+  const page = await waitFor(svc, "run-1", ["failed", "done"]);
+  assert.equal(page.state, "done");
+  const result = page.events.at(-1);
+  assert.equal(result.text, `${INCOMPLETE_NOTICE}First half`);
+  assert.deepEqual(result.usage, { input: 12, output: 5, total_tokens: 17, cost_usd: 0.000123 });
+  assert.equal(page.events.filter((e) => e.kind === "assistant").map((e) => e.text).join(""), "First half");
+  await svc.close();
+
+  // The next turn sees the partial answer itself, so "continue" works; the notice is not replayed.
+  const next = replyWith(["second half"]);
+  const again = await piService(next, { stateDir });
+  await again.handle("start_run", { ...START, run_id: "run-2", input: "continue" });
+  const done = await waitFor(again, "run-2", ["done", "failed"]);
+  assert.equal(done.events.at(-1).text, "second half");
+  assert.equal(next.calls.length, 1);
+  assert.deepEqual(next.calls[0].context.messages.filter((m) => m.role === "assistant").map((m) => m.content[0].text), ["First half"]);
+  await again.close();
+});
+
+test("an output limit reached before any answer fails and is not retried", async () => {
+  const stream = replyWith([], { stopReason: "length" });
+  const svc = await piService(stream);
+  await svc.handle("start_run", START);
+  const page = await waitFor(svc, "run-1", ["failed", "done"]);
+  assert.equal(page.state, "failed");
+  assert.match(page.events.at(-1).text, /^model_output_limit: /);
+  assert.equal(stream.calls.length, 1);
+  await svc.close();
+});
+
+test("an uncertain provider outcome never sends a second model request", async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    throw new TypeError("connection lost after submitting the request");
+  });
+  const svc = await piService(undefined);
+  try {
+    await svc.handle("start_run", START);
+    const page = await waitFor(svc, START.run_id, ["done", "failed"]);
+    assert.equal(page.state, "failed");
+    assert.equal(requests, 1);
+  } finally {
+    await svc.close();
+  }
+});
+
+test("a truncated tool call cannot trigger a second turn in a text-only run", async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    const tool = { index: 0, id: "call_1", type: "function", function: { name: "unexpected", arguments: "{" } };
+    const delta = requests === 1 ? { content: "Partial", tool_calls: [tool] } : { content: "Replaced" };
+    const choices = [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: requests === 1 ? "length" : "stop" }];
+    const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model: MODEL, choices };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const svc = await piService(undefined);
+  try {
+    await svc.handle("start_run", START);
+    const page = await waitFor(svc, START.run_id, ["done", "failed"]);
+    assert.equal(requests, 1);
+    assert.equal(page.events.at(-1).text, INCOMPLETE_NOTICE + "Partial");
+  } finally {
+    await svc.close();
+  }
+});
+
+test("cut-off and refused OpenRouter replies are recognised on the wire", async (t) => {
+  const replies = [
+    () => {
+      const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model: MODEL };
+      const data = [
+        { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: "length" }] },
+        { ...chunk, choices: [], usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7, cost: 0.000123 } },
+      ];
+      return new Response(`${data.map((d) => `data: ${JSON.stringify(d)}\n\n`).join("")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+    },
+    ...[[401, "User not found."], [402, "Insufficient credits"], [403, "Key limit exceeded (total limit)"]].map(
+      ([code, text]) => () => Response.json({ error: { message: text, code } }, { status: code }),
+    ),
+  ];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => replies[requests++]());
+  const svc = await piService(undefined);
+  try {
+    const last = [];
+    for (let i = 0; i < replies.length; i++) {
+      await svc.handle("start_run", { ...START, run_id: `wire-${i}`, session_id: `wire-${i}` });
+      last.push((await waitFor(svc, `wire-${i}`, ["done", "failed"])).events.at(-1));
+    }
+    assert.equal(last[0].text, `${INCOMPLETE_NOTICE}Partial`);
+    assert.equal(last[0].usage.output, 3);
+    assert.deepEqual(last.slice(1).map((e) => [e.kind, e.text.split(":")[0]]), [
+      ["failed", "model_auth_failed"],
+      ["failed", "model_credits_exhausted"],
+      ["failed", "model_credits_exhausted"],
+    ]);
+    assert.equal(requests, replies.length, "a refused request is sent once");
+  } finally {
+    await svc.close();
+  }
 });
 
 test("cancel aborts the in-flight request; nothing is recorded after cancelled", async () => {
@@ -341,5 +449,8 @@ test("config parsing: model grammar, agent id, credential handling", () => {
   assert.equal(redact(`x ${FAKE_KEY} y`, FAKE_KEY), "x [redacted] y");
   assert.equal(classifyError("429 Too Many Requests"), "model_rate_limited");
   assert.equal(classifyError("402 Payment Required"), "model_credits_exhausted");
+  assert.equal(classifyError("403 Key limit exceeded (total limit)"), "model_credits_exhausted");
+  assert.equal(classifyError("403 Your chosen model requires moderation and your input was flagged"), "model_content_refused");
+  assert.equal(classifyError("403 Forbidden"), "model_auth_failed");
   assert.equal(classifyError("something odd"), "model_error");
 });

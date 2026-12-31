@@ -199,7 +199,7 @@ func (h *hermes) stop(ctx context.Context, original snapshot) error {
 	if !sameExecution(original, current) {
 		return errors.New("Hermes execution changed")
 	}
-	if terminalName(current.Status) != "" {
+	if terminalName(current.Status) != "" || current.Status == "stopping" {
 		return nil
 	}
 	return h.json(ctx, http.MethodPost, "/v1/runs/"+original.ID+"/stop", nil, "", nil)
@@ -207,7 +207,9 @@ func (h *hermes) stop(ctx context.Context, original snapshot) error {
 
 func (h *hermes) control(ctx context.Context, original snapshot, command wire) bool {
 	current, err := h.status(ctx, original.ID)
-	if err != nil || !sameExecution(original, current) || current.Generation != command.Generation {
+	// Hermes may identify the execution only on the pending prompt, which is matched exactly below.
+	if err != nil || !sameExecution(original, current) ||
+		(current.Generation != 0 && current.Generation != command.Generation) {
 		return false
 	}
 	for _, prompt := range current.controls() {
@@ -294,10 +296,24 @@ func terminalName(state string) string {
 	switch state {
 	case "completed", "failed", "cancelled":
 		return "run." + state
-	case "interrupted", "execution_unknown", "timed_out":
+	case "interrupted", "unknown", "execution_unknown", "timed_out":
 		return "run.failed"
 	default:
 		return ""
+	}
+}
+
+// Keep these reasons the same as the runs_http adapter's.
+func outcomeError(status, detail string) string {
+	switch status {
+	case "unknown", "execution_unknown":
+		return "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
+	case "interrupted":
+		return strings.TrimSpace("Hermes reported that the run was interrupted. " + detail)
+	case "timed_out":
+		return strings.TrimSpace("Hermes reported that the run timed out. " + detail)
+	default:
+		return detail
 	}
 }
 
@@ -310,9 +326,9 @@ func (h *hermes) run(ctx context.Context, job wire, commands <-chan wire, emit f
 		emit("run.failed", map[string]any{"error": err.Error()})
 		return
 	}
-	settled := false
+	ended := false
 	defer func() {
-		if !settled {
+		if !ended {
 			stopping, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			_ = h.stop(stopping, original)
@@ -354,7 +370,9 @@ func (h *hermes) run(ctx context.Context, job wire, commands <-chan wire, emit f
 			original.Generation = state.Generation
 		}
 		if name := terminalName(state.Status); name != "" {
-			settled = state.Status == "completed" || state.Status == "failed" || state.Status == "cancelled"
+			ended = true
+			// An uncertain outcome ends this attempt, but does not confirm a requested stop.
+			settled := state.Status == "completed" || state.Status == "failed" || state.Status == "cancelled"
 			var detail string
 			_ = json.Unmarshal(state.Error, &detail)
 			runtime := make(map[string]string)
@@ -363,7 +381,7 @@ func (h *hermes) run(ctx context.Context, job wire, commands <-chan wire, emit f
 					runtime[key] = h.sanitize(value)
 				}
 			}
-			emit(name, map[string]any{"output": h.sanitize(state.Output), "error": h.sanitize(detail),
+			emit(name, map[string]any{"output": h.sanitize(state.Output), "error": h.sanitize(outcomeError(state.Status, detail)),
 				"usage": state.Usage, "runtime": runtime, "settled": settled})
 			return true
 		}

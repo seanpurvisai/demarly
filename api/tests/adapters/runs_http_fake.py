@@ -247,10 +247,12 @@ def create_app(gate: Gateway) -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @app.post("/v1/runs/{run_id}/stop")
-    async def stop(run_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    async def stop(run_id: str, authorization: str | None = Header(default=None)) -> Any:
         authorize(authorization)
         run = get_run(run_id)
         gate.stops.append(run_id)
+        if gate.stop_refusal:
+            return JSONResponse({"error": {"code": gate.stop_refusal, "message": "Execution outcome is unknown"}}, 409)
         if run.status in TERMINAL:
             return run.snapshot()
         if run.status in {"running", "waiting_for_approval"}:
@@ -353,6 +355,7 @@ class Gateway:
     hide: set[str] = field(default_factory=set)
     legacy: bool = False
     refusal: str | None = None
+    stop_refusal: str | None = None
     runs: dict[str, Run] = field(default_factory=dict)
     idempotency: dict[str, tuple[str, Run]] = field(default_factory=dict)
     creates: list[dict[str, Any]] = field(default_factory=list)
