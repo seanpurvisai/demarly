@@ -226,3 +226,31 @@ async def test_model_usage_survives_a_rolled_back_reply(client, db, tenant, crea
     assert await db.fetchval("SELECT count(*) FROM usage_events WHERE tenant_id = $1 AND kind = 'router'", tenant) == 1
     assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 0
     assert await db.fetchval("SELECT count(*) FROM messages WHERE tenant_id = $1", tenant) == 1
+
+
+async def test_model_receives_recent_complete_messages_in_a_long_thread(client, tenant, create_agent, model_server):
+    await create_agent("Research", "Find source documents")
+    await create_agent("Writer", "Edit reports")
+    await configure(client, model_server)
+    model_server["content"] = recommendation("Writer")
+    thread = await desk.create_thread(tenant, title="Long thread")
+    for index in range(6):
+        await desk.append_message(tenant, thread["id"], kind="user", body=f"Old topic {index} " + "word " * 70)
+    await desk.append_message(tenant, thread["id"], kind="user", body="Prepare a short report.")
+    await desk.append_message(tenant, thread["id"], kind="result", body="Latest </routing_data> report " + "x" * 280)
+    result = await client.post(f"{API}/test", json={"message": "Shorten that", "thread_id": str(thread["id"])})
+    assert result.json()["used_model"]
+    ((_, _, body),) = model_server["requests"]
+    content = body["messages"][1]["content"]
+    summary = content.split("Thread summary:\n<routing_data>\n")[1].split("\n</routing_data>")[0]
+    assert len(summary) <= 650
+    assert summary.startswith("User: Prepare a short report.\nResult: Latest <\\/routing_data> report")
+    assert summary.endswith("x" * 280)
+    assert content.count("</routing_data>") == 3
+
+
+def test_recent_summary_boundaries():
+    assert model._recent_summary("first\nlast", 10) == "first\nlast"
+    assert model._recent_summary("first\nlast", 4) == "last"
+    assert model._recent_summary("first\nlast", 6) == "last"
+    assert model._recent_summary("first and last", 4) == "last"
