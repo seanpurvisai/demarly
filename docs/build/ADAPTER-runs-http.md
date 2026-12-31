@@ -142,8 +142,10 @@ Submission sends `Idempotency-Key: demarly:{handoff public id}:{attempt}`. The s
 labels. Those fields are wrapped as untrusted data. The adapter follows SSE and polls status
 concurrently, reconnecting with `Last-Event-ID`. It can finish from status if the stream is
 unavailable, or combine the terminal frame with a status read to retain the session and result
-details. Terminal status `unknown` ends the Demarly attempt as failed with
+details. Status `unknown` or `execution_unknown` ends the Demarly attempt as failed with
 `remote_outcome_unknown` so the operator can resolve the remote outcome before retrying.
+`timed_out` ends it as failed with `remote_timed_out`. Demarly neither retries these runs nor
+sends them a stop.
 
 The adapter coalesces text deltas, preserves tool names and result previews, and maps Hermes
 prompts to the dispatch engine's `question` and `state: needs_input` events. The engine waits

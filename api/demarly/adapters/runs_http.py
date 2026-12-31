@@ -57,11 +57,12 @@ RUN_TIMEOUT = httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0)
 STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
 
 TERMINAL_OK = frozenset({"completed"})
-TERMINAL_FAILED = frozenset({"failed", "error"})
+TERMINAL_FAILED = frozenset({"failed", "error", "timed_out"})
 TERMINAL_CANCELLED = frozenset({"cancelled", "canceled", "stopped", "interrupted"})
 # Hermes holds an unknown execution for explicit operator resolution. End the local
 # attempt without stopping, resolving, or retrying the uncertain remote execution.
-TERMINAL = TERMINAL_OK | TERMINAL_FAILED | TERMINAL_CANCELLED | {"unknown"}
+TERMINAL_UNKNOWN = frozenset({"unknown", "execution_unknown"})
+TERMINAL = TERMINAL_OK | TERMINAL_FAILED | TERMINAL_CANCELLED | TERMINAL_UNKNOWN
 
 REQUIRED_CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("run submission", ("run_submission",)),
@@ -384,6 +385,19 @@ def _error_text(payload: object, fallback: str) -> str:
             return value.strip()
     found = _output_text(record, [])
     return found or fallback
+
+
+def _outcome_error(status: str | None, payload: Mapping[str, Any]) -> str | None:
+    """The reason for an outcome that needs its own words. The VPS connector uses the same text."""
+    if status in TERMINAL_UNKNOWN:
+        return (
+            "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
+        )
+    if status == "timed_out":
+        detail = payload.get("error")
+        reason = "Hermes reported that the run timed out."
+        return f"{reason} {detail.strip()}".strip() if isinstance(detail, str) else reason
+    return None
 
 
 def _question_from(name: str, payload: Mapping[str, Any]) -> _Question | None:
@@ -1420,22 +1434,26 @@ class RunsHttpAdapter:
                 "unauthorized",
             )
         if follow.cancel_requested and (follow.terminal is None or follow.terminal.status not in TERMINAL_OK):
-            await self._stop_quiet(client, base, key, run_id)
-            final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
-            if final is not None:
-                _take_session(follow, final)
-                status = _norm_status(final.get("status"))
-                if status in TERMINAL_CANCELLED or status in TERMINAL_OK:
-                    follow.terminal = _Terminal(status, final)
+            if follow.terminal is None:  # A run that already ended must not receive a stop.
+                await self._stop_quiet(client, base, key, run_id)
+                final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+                if final is not None:
+                    _take_session(follow, final)
+                    status = _norm_status(final.get("status"))
+                    if status in TERMINAL:
+                        follow.terminal = _Terminal(status, final)
             usage = parse_usage(follow.terminal.payload if follow.terminal else None)
             await self._report_usage(ctx, usage)
             text = _output_text(follow.terminal.payload if follow.terminal else {}, follow.chunks)
             confirmed = follow.terminal is not None and follow.terminal.status in TERMINAL_CANCELLED
+            reason = _outcome_error(follow.terminal.status, follow.terminal.payload) if follow.terminal else None
             return DispatchResult(
                 "cancelled",
                 output={"text": text} if text else None,
                 error=None
                 if confirmed
+                else _redact(reason, key)
+                if reason
                 else "Stop was requested. The agent had not reached cancelled before the wait ended.",
                 error_code=None if confirmed else "stop_unconfirmed",
                 retryable=False,
@@ -1501,11 +1519,10 @@ class RunsHttpAdapter:
                 session_id=session_id,
                 usage=usage,
             )
-        if terminal.status == "unknown":
+        if reason := _outcome_error(terminal.status, terminal.payload):
             return self._failed(
-                follow, strategy, requested_session, run_id,
-                "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying.",
-                "remote_outcome_unknown", usage=usage,
+                follow, strategy, requested_session, run_id, _redact(reason, key),
+                "remote_outcome_unknown" if terminal.status in TERMINAL_UNKNOWN else "remote_timed_out", usage=usage,
             )
         return self._failed(
             follow,
