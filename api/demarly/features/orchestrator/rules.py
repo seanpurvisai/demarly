@@ -57,10 +57,14 @@ _ALTERNATIVE = re.compile(r"(?:[\w',\u2019-]+[ \t]+){0,3}")
 _ADDRESS_GAP = re.compile(r"[ \t(]*+")
 _LIST_END = re.compile(r"[ \t]*+(?:[,:;.!?)\r\n]|$|to\b)", re.I)
 _EXCEPT_AHEAD = re.compile(rf"[ \t]*+(?:[,(][ \t]*+)?(?:(?:but|and)[ \t]+)?{_EXCEPT}[ \t]+(?=\w)", re.I)
-_GROUP_EXCEPT = re.compile(r"\b(?:except(?:ing)?|excluding|exclude)(?:\s+for)?(?:[ \t]*+:)?\s++(?=\w)", re.I)
+_GROUP_EXCEPT = re.compile(
+    rf"\b(?:except(?:ing)?|excluding|exclude|other than|apart from|aside from|{_AUDIENCE}[ \t]+but)"
+    r"(?:\s+for)?(?:[ \t]*+:)?\s++(?=\w)",
+    re.I,
+)
 _POSSIBLE_NAME = r"(?:the[ \t]+(?:[\w'\u2019-]+[ \t]+){0,2})?[\w'\u2019-]+"
 _UNKNOWN_ITEM = re.compile(_POSSIBLE_NAME + r"(?=[ \t]*:|[ \t]+out\b)", re.I)
-_UNKNOWN_GROUP_NAME = re.compile(_POSSIBLE_NAME + r"(?=[ \t]*[:,]|[ \t]+(?:and|or|out|to)\b|[.!?]?$)", re.I)
+_GROUP_ITEM = re.compile(_POSSIBLE_NAME + r"(?=[ \t]*[:,]|[ \t]+(?:and|or|out|to)\b)", re.I)
 _POSSESSIVE = re.compile(r"['\u2019]s\b", re.I)
 _MENTION_TAIL = re.compile(r"[ \t]*[:,;]?[ \t]*")
 _CLOSING = re.compile(r"[ \t]*\)")
@@ -276,7 +280,10 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
     found = _scan(text, cards)
     starts = {item.start for item in found}
     to_all = any(item.broadcast for item in found)
-    group = to_all or bool(_GROUP_ADDRESS.match(text) or _BROADCAST_REQUEST.search(text))
+    request = _BROADCAST_REQUEST.search(text)
+    # "Ask @X to summarize all agents' work" still addresses X alone.
+    broad = to_all or bool(request and not any(not m.bare and m.start < request.start() for m in found))
+    group = broad or _GROUP_ADDRESS.match(text) is not None
     targets: dict[str, Card] = {}
     broadcast = False
     excluded: list[_Mention] = []
@@ -284,7 +291,8 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
     # The scanner only recognizes bare names on the roster. Do not let a misspelling
     # after an exclusion cue silently widen a group, even at the end of the task.
     unresolved = group and any(
-        cue.end() not in starts and _UNKNOWN_GROUP_NAME.match(text, cue.end()) for cue in _GROUP_EXCEPT.finditer(text)
+        cue.end() not in starts and (broad or _GROUP_ITEM.match(text, cue.end()))
+        for cue in _GROUP_EXCEPT.finditer(text)
     )
     alternatives = negated = False
     previous: _Mention | None = None
@@ -297,9 +305,13 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
             # "Do not mention @competitor" may be task content.
             excluded.extend(known if exclusion.delivery else items)
             missing = not exclusion.delivery and len(known) != len(items)
-            if group and (join := _JOIN.match(text, last.end)) and join["word"]:
-                # "except @A and B to report" may end in a misspelled bare name.
-                missing |= bool(_UNKNOWN_GROUP_NAME.match(text, join.end()))
+            if group and (join := _JOIN.match(text, last.end)) and join.end() not in starts:
+                # A list join may precede an unknown name. A comma alone can also
+                # start the task, so require another address boundary after it.
+                if join["word"]:
+                    missing |= text[join.end() : join.end() + 1].isalnum()
+                elif join["comma"]:
+                    missing |= bool(_GROUP_ITEM.match(text, join.end()))
             unresolved |= exclusion.ambiguous or (missing and group)
             if exclusion.cut and not missing:
                 cuts.append((*exclusion.cut, True))

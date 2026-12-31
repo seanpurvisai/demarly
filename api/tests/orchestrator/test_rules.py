@@ -91,6 +91,8 @@ def test_exclusions(text, expected, brief):
     ("text", "expected"),
     [
         ("@dot do not publish it", ["Dot"]),
+        ("@dot write a welcome note for all agents except interns.", ["Dot"]),
+        ("Ask @Dot to document how every agent handles errors except timeouts.", ["Dot"]),
         ("@dot @grok not the title, only the body", ["Dot", "Grok"]),
         ("Not only @dot but also @grok: check this", ["Dot", "Grok"]),
         ("@dot don't forget to ask @grok", ["Dot", "Grok"]),

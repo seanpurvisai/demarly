@@ -297,6 +297,11 @@ async def test_formatted_exclusion_choices_keep_work_out_of_other_inboxes(
     "address",
     [
         "@all report one fact except Desgin",
+        "@all except @Research, Desgin to report",
+        "@all except @Research & Desgin report",
+        "@all report one fact other than Desgin",
+        "@all report except Desgin please",
+        "@all everyone but Desgin to report",
         "Send a message to each agent except Desgin to request notes",
         "Ask all agents except Desgin to report one fact",
         "@all except @Research and Desgin to report one fact",
