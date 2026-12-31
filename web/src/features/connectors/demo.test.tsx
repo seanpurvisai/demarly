@@ -92,3 +92,30 @@ it("still names the account on a signed-in page", () => {
   expect(screen.getByText("Private account")).toBeTruthy();
   expect(screen.getByText("GD")).toBeTruthy();
 });
+
+it("keeps an approved write with no result visible without offering another decision", async () => {
+  const data = sampleConnectorsData();
+  data.approvals = [{ ...data.approvals[0], status: "approved", decided_at: new Date().toISOString() }];
+  search.value = "tab=approvals";
+  demo(data);
+  const section = await screen.findByRole("region", { name: "Unconfirmed writes" });
+  expect(section.textContent).toContain("Check the connected app");
+  expect(await screen.findByRole("button", { name: "Waiting (1)" })).toBeTruthy();
+  expect(screen.queryByText("Nothing is waiting for you")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(await screen.findByText("Waiting for the app to confirm the result")).toBeTruthy();
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("avoids promising that a failed write had no effect", async () => {
+  const data = sampleConnectorsData();
+  data.approvals = [{ ...data.approvals[0], status: "failed", error: "Response lost." }];
+  search.value = "tab=approvals";
+  demo(data);
+  fireEvent.click(await screen.findByRole("button", { name: "All" }));
+  expect(await screen.findByText(/Response lost.*Check the connected app/)).toBeTruthy();
+  expect(screen.queryByText("It did not run.")).toBeNull();
+  expect(fetchSpy).not.toHaveBeenCalled();
+});

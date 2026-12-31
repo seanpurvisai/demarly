@@ -12,7 +12,15 @@ from demarly.events import handoff_topic, sse_events
 from demarly.features.connectors.approvals import create_approval
 from demarly.features.handoffs import needs_you, service
 from demarly.features.handoffs.router import events_replay
-from demarly.features.handoffs.tools import IdArgs, InboxArgs, handoff_accept, handoff_inbox, handoff_read
+from demarly.features.handoffs.tools import (
+    IdArgs,
+    InboxArgs,
+    ProgressArgs,
+    handoff_accept,
+    handoff_inbox,
+    handoff_progress,
+    handoff_read,
+)
 from demarly.mcp.registry import McpToolError
 from demarly.testing import override_service
 from tests.handoffs.support import collect_frames, decode_frame, link_ctx, make_agent, messages_of, state_of
@@ -160,6 +168,30 @@ async def test_connector_approval_decision_reaches_thread_and_worker(client, ten
     detail = await handoff_read(worker, IdArgs(id=handoff["public_id"]))
     assert [event["data"]["status"] for event in detail["approvals"]] == ["rejected"]
     assert (await handoff_inbox(worker, InboxArgs()))["items"] == []
+
+
+async def test_failed_write_warns_the_agent_in_both_handoff_views(client, tenant, agent, link):
+    handoff = await service.create_handoff(tenant, agent_id=agent["id"], title="Draft", brief="Prepare a draft")
+    await jobs.drain()
+    await service.advance(tenant, handoff["id"], "working")
+    approval = await create_approval(
+        tenant,
+        kind="connector_write",
+        title="Send draft",
+        payload={"tool": "LOCAL_SEND"},
+        link_id=link["id"],
+        handoff_id=handoff["id"],
+        agent_id=agent["id"],
+    )
+    response = await client.post(f"/api/approvals/{approval['id']}/approve")
+    assert response.status_code == 200 and response.json()["status"] == "failed"
+    worker = link_ctx(link)
+    detail = await handoff_read(worker, IdArgs(id=handoff["public_id"]))
+    progress = await handoff_progress(worker, ProgressArgs(id=handoff["public_id"], message="Checking the draft"))
+    for view in (detail, progress):
+        [event] = view["approvals"]
+        assert event["data"]["status"] == "failed"
+        assert "Do not repeat the write" in event["data"]["note"]
 
 
 async def test_rest_never_reaches_another_tenants_handoff(client, tenant, other_tenant):

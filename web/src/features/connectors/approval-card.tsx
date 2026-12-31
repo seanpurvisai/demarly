@@ -69,7 +69,7 @@ export function ApprovalCard({
       if (isApiError(err) && err.status === 409) {
         setError("This was already decided somewhere else. The list is refreshing.");
       } else {
-        setError(errorMessage(err, "The decision did not go through. Nothing was changed."));
+        setError(errorMessage(err, "The server did not confirm your decision."));
       }
     } finally {
       await Promise.all([refreshApprovals(), refreshConnectors()]);
@@ -132,9 +132,15 @@ export function ApprovalCard({
           </section>
         ) : null}
 
+        {shown.status === "approved" && !request ? (
+          <Notice tone="attention" title="Waiting for the app to confirm the result">
+            The change may already have happened. Check the connected app before requesting it again.
+          </Notice>
+        ) : null}
         {shown.status === "failed" ? (
-          <Notice tone="danger" title="It did not run.">
+          <Notice tone="danger" title="No successful result recorded">
             {shown.error ?? "The app returned an error."}
+            {!request ? " Check the connected app before requesting this change again." : null}
           </Notice>
         ) : null}
         {shown.status === "rejected" && !request ? <p className="text-small text-muted-foreground">Rejected. Nothing was sent.</p> : null}
@@ -145,9 +151,10 @@ export function ApprovalCard({
           </p>
         ) : null}
 
-        {error ? (
-          <Notice tone="danger" title="Could not record your decision." live>
+        {error && pending ? (
+          <Notice tone="danger" title="Could not confirm your decision." live>
             {error}
+            {!request ? " Check the connected app and approval status before trying again." : null}
           </Notice>
         ) : null}
       </div>

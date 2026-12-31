@@ -50,7 +50,7 @@ export function useDeskClient() {
 
 /** One tenant-stream subscription for the whole Desk: refresh lists when handoffs, approvals or threads change. */
 export function useDeskEvents() {
-  return useTenantEvents(() => void refreshDesk(), { events: ["handoff", "approval", "thread", "thread.activity"] });
+  return useTenantEvents(() => void refreshDesk(), { events: ["handoff", "approval", "thread", "thread.activity", "ready", "resync"] });
 }
 
 const WIDE = "(min-width: 1280px)";
