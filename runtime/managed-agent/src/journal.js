@@ -129,11 +129,12 @@ async function readOptional(file) {
 
 // The old daemon wrote this exact event even for an interrupted cancellation
 // tombstone. Preserve that outcome without accepting arbitrary tombstone failures.
-function restartFailure(text, seq) {
+function restartFailure(text, seq, allowEngineError = false) {
   const event = JSON.parse(text);
   const at = event?.at;
+  const reason = allowEngineError && event?.text === "engine_error" ? "engine_error" : "interrupted by a runtime restart";
   if (!Number.isSafeInteger(at) || at < 0 ||
-      text !== JSON.stringify({ seq, kind: "failed", at, text: "interrupted by a runtime restart" })) {
+      text !== JSON.stringify({ seq, kind: "failed", at, text: reason })) {
     throw new Error("invalid restart failure");
   }
   return event;
@@ -162,16 +163,21 @@ function tornEvent(text, error, seq, tombstone) {
 // Before 0.3.1 a restart appended its failure directly to a torn line. Each
 // further restart stopped at that same line and wrote the same sequence again.
 // Validate the entire suffix before atomically replacing it with the first failure.
-async function recoverJoinedFailure(file, bytes, offset, split, events) {
+async function recoverJoinedFailure(file, bytes, offset, split, events, tombstone, assistant = null) {
   const seq = events.length + 1;
   const lines = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
     .decode(bytes.subarray(offset + split)).split("\n");
   if (lines.at(-1) === "") lines.pop();
-  const failure = restartFailure(lines[0], seq);
+  // A complete assistant event missing only its newline was loaded once, so the
+  // first restart failure has seq + 1. Later restarts could not read the joined line.
+  // A short write in the old engine could append engine_error at the torn sequence.
+  const failure = restartFailure(lines[0], assistant ? seq + 1 : seq, !tombstone && !assistant);
   for (const line of lines.slice(1)) restartFailure(line, seq);
-  const repaired = Buffer.concat([bytes.subarray(0, offset), Buffer.from(lines[0] + "\n")]);
+  const prefix = assistant ? bytes.subarray(0, offset + split) : bytes.subarray(0, offset);
+  const repaired = Buffer.concat([prefix, Buffer.from((assistant ? "\n" : "") + lines[0] + "\n")]);
   if ((await fs.stat(file)).size !== bytes.length) throw new Error("journal size changed");
   await writeFileDurable(file, repaired);
+  if (assistant) events.push(assistant);
   events.push(failure);
   return repaired.length;
 }
@@ -195,12 +201,19 @@ async function replay(file, bytes, events, tombstone) {
       event = JSON.parse(text);
     } catch (error) {
       if (!tornEvent(text, error, seq, tombstone)) throw error;
-      if (joined) return recoverJoinedFailure(file, bytes, offset, split, events);
+      if (joined) return recoverJoinedFailure(file, bytes, offset, split, events, tombstone);
       if (!tail) throw error;
       return repair(file, bytes.length, offset);
     }
     decoder.decode(); // reject trailing partial UTF-8 after a complete object
-    if (joined || event?.seq !== seq || !KINDS.includes(event.kind) ||
+    if (joined) {
+      if (tombstone || !Number.isSafeInteger(event?.at) || event.at < 0 || typeof event.text !== "string" ||
+          text !== JSON.stringify({ seq, kind: "assistant", at: event.at, text: event.text })) {
+        throw new Error("invalid joined event");
+      }
+      return recoverJoinedFailure(file, bytes, offset, split, events, tombstone, event);
+    }
+    if (event?.seq !== seq || !KINDS.includes(event.kind) ||
         (event.text !== undefined && typeof event.text !== "string")) {
       throw new Error("invalid journal event");
     }

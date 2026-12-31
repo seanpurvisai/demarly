@@ -275,6 +275,29 @@ test("legacy restart failures joined to torn events recover exactly once", async
   }
 });
 
+test("legacy missing newline and short disk writes preserve the first failed outcome", async () => {
+  const assistant = JSON.stringify({ seq: 1, kind: "assistant", at: 120, text: "Notes" });
+  const engineError = JSON.stringify({ seq: 1, kind: "failed", at: 122, text: "engine_error" }) + "\n";
+  for (const [bytes, expected] of [
+    [assistant + restartLine(2), assistant + "\n" + restartLine(2)],
+    [assistant + restartLine(2) + restartLine(1, 124), assistant + "\n" + restartLine(2)],
+    [assistant.slice(0, -3) + engineError + restartLine(1), engineError],
+  ]) {
+    const dir = tempDir();
+    const file = await interruptedJournal(dir);
+    writeFileSync(file, bytes);
+    for (let i = 0; i < 2; i++) {
+      const svc = await service(dir);
+      assert.equal(svc.health().ready, true);
+      const page = await read(svc);
+      assert.equal(page.state, "failed");
+      assert.equal(page.events.filter((e) => e.kind === "failed").length, 1);
+      assert.equal(readFileSync(file, "utf8"), expected);
+      await svc.close();
+    }
+  }
+});
+
 test("only the exact legacy restart failure can end a cancellation tombstone as failed", async () => {
   const dir = tempDir();
   const svc = await service(dir);
@@ -314,6 +337,8 @@ test("corruption blocks work without rewriting the journal", async () => {
     first + '{"seq":2,"kind":"assistant","text":42' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"bad":' + restartLine(2),
     first + '{"seq":2,"kind":"result"}' + restartLine(2),
+    first + '{"seq":2,"kind":"assistant","at":110,"text":"valid"}' + restartLine(2),
+    first + '{"seq":2,"kind":"assistant","at":110,"text":"valid","extra":true}' + restartLine(3),
     torn + restartLine(3),
     torn + restartLine(2).replace("restart", "failure"),
     torn + restartLine(2) + '{"seq":3,"kind":"result"}\n',
