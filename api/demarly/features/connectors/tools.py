@@ -292,14 +292,16 @@ async def connectors_request(ctx: McpContext, args: RequestArgs) -> dict:
             """
             SELECT public_id FROM approvals
             WHERE tenant_id = $1 AND link_id = $2 AND kind = 'connector_request' AND status = 'pending'
-              AND (expires_at IS NULL OR expires_at > now())
-              AND payload->>'toolkit' IS NOT DISTINCT FROM $3 AND payload->>'description' IS NOT DISTINCT FROM $4
+              AND (expires_at IS NULL OR expires_at > statement_timestamp())
+              AND coalesce($5::jsonb ->> (payload->>'toolkit'), payload->>'toolkit') IS NOT DISTINCT FROM $3
+              AND payload->>'description' IS NOT DISTINCT FROM $4
             ORDER BY created_at DESC LIMIT 1
             """,
             ctx.tenant_id,
             ctx.link_id,
             toolkit,
             description,
+            catalog.ALIASES,
         )
         if existing is not None:
             return {"status": "pending", "request_id": existing["public_id"], "duplicate": True}

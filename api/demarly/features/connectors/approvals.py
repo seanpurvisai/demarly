@@ -98,11 +98,13 @@ async def create_approval(
     if kind not in KINDS:
         raise BadRequest(f"Unknown approval kind: {kind}.", details={"allowed": list(KINDS)})
     title = (title or "").strip()[:200] or "Approval needed"
+    # A request can wait behind activation. now() predates the lock and would backdate the card.
     row = await db.fetchrow(
         """
         INSERT INTO approvals (tenant_id, public_id, kind, link_id, agent_id, handoff_id, title, summary, payload,
-                               status, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now() + $10::interval)
+                               status, created_at, updated_at, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending',
+                statement_timestamp(), statement_timestamp(), statement_timestamp() + $10::interval)
         RETURNING id
         """,
         tenant_id,
@@ -235,42 +237,51 @@ async def resolve_connected_requests(
     toolkit: str | None = None,
     *,
     decided_by: UUID | None = None,
-    just_connected: bool = False,
 ) -> int:
-    """Close pending connector requests whose app is now connected (one tenant, or all when None).
+    """Close only requests filed before activation. Later capability requests stay pending."""
+    if tenant_id is None:
+        # Recheck each workspace under the same lock as activation and disconnect.
+        tenants = await db.fetch(
+            """
+            SELECT DISTINCT a.tenant_id FROM approvals a
+            JOIN tenant_connections c ON c.tenant_id = a.tenant_id AND c.status = 'active'
+              AND c.provider = coalesce($1::jsonb ->> (a.payload ->> 'toolkit'), a.payload ->> 'toolkit')
+            WHERE a.kind = 'connector_request' AND a.status = 'pending' AND a.created_at <= c.connected_at
+            """,
+            catalog.ALIASES,
+        )
+        count = 0
+        for tenant in tenants:
+            count += await resolve_connected_requests(tenant["tenant_id"], toolkit, decided_by=decided_by)
+        return count
 
-    With `just_connected` every waiting request for the app is answered. Otherwise only requests
-    filed before the connection are, so a later ask about a connected app (to enable a tool) stays.
-    """
     async with db.transaction():
-        if tenant_id is not None:
-            await lock_requests(tenant_id)
+        await lock_requests(tenant_id)
         rows = await db.fetch(
             """
-            UPDATE approvals a SET status = 'executed', decided_by = $3, decided_at = now(), updated_at = now(),
+            UPDATE approvals a SET status = 'executed', decided_by = $3,
+                decided_at = statement_timestamp(), updated_at = statement_timestamp(),
                 result = jsonb_build_object('acknowledged', true, 'toolkit', c.provider, 'connected', true)
             FROM tenant_connections c
             WHERE a.kind = 'connector_request' AND a.status = 'pending'
-              AND (a.expires_at IS NULL OR a.expires_at > now())
+              AND (a.expires_at IS NULL OR a.expires_at > statement_timestamp())
               AND c.tenant_id = a.tenant_id AND c.status = 'active'
               AND c.provider = coalesce($4::jsonb ->> (a.payload ->> 'toolkit'), a.payload ->> 'toolkit')
-              AND ($1::uuid IS NULL OR a.tenant_id = $1)
-              AND ($2::text IS NULL OR c.provider = $2)
-              AND ($5 OR a.created_at <= c.connected_at)
-            RETURNING a.id, a.tenant_id
+              AND a.tenant_id = $1 AND ($2::text IS NULL OR c.provider = $2)
+              AND a.created_at <= c.connected_at
+            RETURNING a.id
             """,
             tenant_id,
             toolkit,
             decided_by,
             catalog.ALIASES,
-            just_connected,
         )
         resolved = []
         for r in rows:
-            full = await _load(r["tenant_id"], r["id"])
+            full = await _load(tenant_id, r["id"])
             assert full is not None
             await log_activity(
-                r["tenant_id"],
+                tenant_id,
                 actor_type="user" if decided_by else "system",
                 actor_id=decided_by,
                 action="approval.executed",
@@ -278,9 +289,9 @@ async def resolve_connected_requests(
                 entity_id=full["public_id"],
                 details={"kind": full["kind"], "toolkit": (full.get("result") or {}).get("toolkit")},
             )
-            resolved.append((r["tenant_id"], await _publish(r["tenant_id"], full)))
-    for owner, out in resolved:
-        await _post_handoff_note(owner, out)
+            resolved.append(await _publish(tenant_id, full))
+    for out in resolved:
+        await _post_handoff_note(tenant_id, out)
     return len(resolved)
 
 

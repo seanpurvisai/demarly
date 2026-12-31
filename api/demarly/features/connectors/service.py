@@ -22,7 +22,16 @@ from demarly.errors import ApiError, BadRequest, Conflict, NotFound
 from demarly.events import TOPIC_TENANT, publish
 
 from . import catalog, policy
-from .provider import ExecutionResult, ProviderError, ToolInfo, get_provider, owner_toolkit
+from .provider import (
+    ConnectionCheck,
+    ConnectStart,
+    ExecutionResult,
+    ProviderError,
+    ToolInfo,
+    ToolkitInfo,
+    get_provider,
+    owner_toolkit,
+)
 
 logger = logging.getLogger("demarly.connectors")
 
@@ -171,16 +180,72 @@ async def list_toolkits(tenant_id: UUID, query: str | None) -> list[dict[str, An
     ]
 
 
-async def _resolve_requests(tenant_id: UUID, toolkit: str, *, user_id: UUID | None, just_connected: bool) -> None:
+async def _save_connection(
+    tenant_id: UUID,
+    row: dict[str, Any],
+    result: ConnectStart | ConnectionCheck,
+    *,
+    user_id: UUID | None,
+    info: ToolkitInfo | None = None,
+) -> dict[str, Any]:
+    """Apply the provider response and complete setup cards in one transaction, after remote I/O."""
     from . import approvals  # approvals imports this module
 
-    try:
-        await approvals.resolve_connected_requests(
-            tenant_id, toolkit, decided_by=user_id, just_connected=just_connected
+    starting = isinstance(result, ConnectStart)
+    remote_id = row["composio_connection_id"]
+    metadata = {}
+    if starting:
+        assert info is not None
+        remote_id = result.provider_connection_id
+        metadata = {"name": info.name, "logo_url": info.logo_url, "account_label": result.account_label}
+    elif result.account_label is not None:
+        metadata["account_label"] = result.account_label
+
+    async with db.transaction():
+        await approvals.lock_requests(tenant_id)
+        # The local id is reused on OAuth restart. Ignore a poll for a replaced account or
+        # a state that changed while the provider was answering.
+        updated = await db.fetchrow(
+            f"""
+            UPDATE tenant_connections SET
+                composio_connection_id = $3, status = $4, metadata = metadata || $5::jsonb,
+                connected_at = CASE WHEN $4 <> 'active' THEN NULL
+                                    WHEN status = 'active' THEN coalesce(connected_at, statement_timestamp())
+                                    ELSE statement_timestamp() END,
+                updated_at = statement_timestamp()
+            WHERE tenant_id = $1 AND id = $2
+              AND composio_connection_id IS NOT DISTINCT FROM $6 AND status = $7
+            RETURNING {_CONN_COLUMNS}
+            """,
+            tenant_id,
+            row["id"],
+            remote_id,
+            result.status,
+            metadata,
+            row["composio_connection_id"],
+            row["status"],
         )
-    except Exception:
-        # The connection itself succeeded; the recurring sweep closes the requests later.
-        logger.exception("could not resolve connector requests for %s", toolkit)
+        if updated is None:
+            current = await _require_connection(tenant_id, row["id"])
+            if starting:
+                raise Conflict("The connection changed during setup. Refresh and try again.")
+            return current
+
+        if starting or updated["status"] != row["status"]:
+            await _publish_connection(tenant_id, updated)
+            if starting or updated["status"] == "active":
+                await log_activity(
+                    tenant_id,
+                    actor_type="user",
+                    actor_id=user_id,
+                    action="connector.connected" if updated["status"] == "active" else "connector.connect_started",
+                    entity_type="connection",
+                    entity_id=row["id"],
+                    details={"toolkit": row["provider"]},
+                )
+        if updated["status"] == "active":
+            await approvals.resolve_connected_requests(tenant_id, row["provider"], decided_by=user_id)
+    return updated
 
 
 async def start_connection(
@@ -208,14 +273,8 @@ async def start_connection(
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise BadRequest("return_url must be an absolute http(s) URL.")
 
-    existing = await get_connection_by_toolkit(tenant_id, toolkit)
-    if existing is not None and existing["status"] == "active":
-        raise Conflict(
-            f"{info.name} is already connected.",
-            code="already_connected",
-            details={"connection_id": str(existing["id"])},
-        )
-    if existing is None:
+    row = await get_connection_by_toolkit(tenant_id, toolkit)
+    if row is None:
         row = await db.fetchrow(
             f"""
             INSERT INTO tenant_connections (tenant_id, provider, status, connected_at, metadata)
@@ -227,54 +286,31 @@ async def start_connection(
             toolkit,
             {"name": info.name, "logo_url": info.logo_url, "tool_mode": policy.DEFAULT_TOOL_MODE, "tools": None},
         )
-    else:
-        row = existing
     assert row is not None
+    if row["status"] == "active":
+        raise Conflict(
+            f"{info.name} is already connected.",
+            code="already_connected",
+            details={"connection_id": str(row["id"])},
+        )
 
     callback = with_query(return_url, connection=str(row["id"]))
     try:
         started = await provider.start_connection(tenant_id, toolkit, callback_url=callback)
     except ProviderError as exc:
         await db.execute(
-            "UPDATE tenant_connections SET status = 'error', updated_at = now() WHERE tenant_id = $1 AND id = $2",
+            """
+            UPDATE tenant_connections SET status = 'error', connected_at = NULL, updated_at = now()
+            WHERE tenant_id = $1 AND id = $2 AND composio_connection_id IS NOT DISTINCT FROM $3 AND status = $4
+            """,
             tenant_id,
             row["id"],
+            row["composio_connection_id"],
+            row["status"],
         )
         raise ProviderFailed(str(exc)) from exc
 
-    row = await db.fetchrow(
-        f"""
-        UPDATE tenant_connections SET
-            composio_connection_id = $3,
-            status = $4,
-            connected_at = CASE WHEN $4 = 'active' THEN now() ELSE NULL END,
-            metadata = metadata || jsonb_build_object('account_label', $5::text, 'name', $6::text,
-                                                      'logo_url', $7::text),
-            updated_at = now()
-        WHERE tenant_id = $1 AND id = $2
-        RETURNING {_CONN_COLUMNS}
-        """,
-        tenant_id,
-        row["id"],
-        started.provider_connection_id,
-        started.status,
-        started.account_label,
-        info.name,
-        info.logo_url,
-    )
-    assert row is not None
-    await _publish_connection(tenant_id, row)
-    await log_activity(
-        tenant_id,
-        actor_type="user",
-        actor_id=user_id,
-        action="connector.connected" if started.status == "active" else "connector.connect_started",
-        entity_type="connection",
-        entity_id=row["id"],
-        details={"toolkit": toolkit},
-    )
-    if started.status == "active":
-        await _resolve_requests(tenant_id, toolkit, user_id=user_id, just_connected=True)
+    row = await _save_connection(tenant_id, row, started, user_id=user_id, info=info)
     return connection_out(row), started.redirect_url
 
 
@@ -286,43 +322,13 @@ async def confirm_connection(tenant_id: UUID, connection_id: UUID, *, user_id: U
         check = await get_provider().check_connection(tenant_id, row["composio_connection_id"])
     except ProviderError as exc:
         raise ProviderFailed(str(exc)) from exc
-    updated = await db.fetchrow(
-        f"""
-        UPDATE tenant_connections SET
-            status = $3,
-            connected_at = CASE WHEN $3 = 'active' THEN coalesce(connected_at, now()) ELSE connected_at END,
-            metadata = CASE WHEN $4::text IS NULL THEN metadata
-                            ELSE metadata || jsonb_build_object('account_label', $4::text) END,
-            updated_at = now()
-        WHERE tenant_id = $1 AND id = $2
-        RETURNING {_CONN_COLUMNS}
-        """,
-        tenant_id,
-        connection_id,
-        check.status,
-        check.account_label,
-    )
-    assert updated is not None
-    if updated["status"] != row["status"]:
-        await _publish_connection(tenant_id, updated)
-        if updated["status"] == "active":
-            await log_activity(
-                tenant_id,
-                actor_type="user",
-                actor_id=user_id,
-                action="connector.connected",
-                entity_type="connection",
-                entity_id=connection_id,
-                details={"toolkit": updated["provider"]},
-            )
-    if updated["status"] == "active":
-        await _resolve_requests(
-            tenant_id, updated["provider"], user_id=user_id, just_connected=row["status"] != "active"
-        )
+    updated = await _save_connection(tenant_id, row, check, user_id=user_id)
     return connection_out(updated)
 
 
 async def delete_connection(tenant_id: UUID, connection_id: UUID, *, user_id: UUID | None = None) -> None:
+    from . import approvals
+
     row = await _require_connection(tenant_id, connection_id)
     if row["composio_connection_id"]:
         try:
@@ -330,8 +336,21 @@ async def delete_connection(tenant_id: UUID, connection_id: UUID, *, user_id: UU
         except ProviderError as exc:
             # The local row goes anyway; a stale remote account is adopted on the next connect.
             logger.warning("remote delete of connection %s failed: %s", connection_id, exc)
+
     async with db.transaction():
-        await db.execute("DELETE FROM tenant_connections WHERE tenant_id = $1 AND id = $2", tenant_id, connection_id)
+        await approvals.lock_requests(tenant_id)
+        deleted = await db.execute_count(
+            """
+            DELETE FROM tenant_connections
+            WHERE tenant_id = $1 AND id = $2 AND composio_connection_id IS NOT DISTINCT FROM $3
+            """,
+            tenant_id,
+            connection_id,
+            row["composio_connection_id"],
+        )
+        if not deleted:
+            await _require_connection(tenant_id, connection_id)
+            raise Conflict("The connection changed during disconnect. Refresh and try again.")
         await db.execute(
             "DELETE FROM link_grants WHERE tenant_id = $1 AND resource_type = 'connector' AND resource_key = $2",
             tenant_id,
