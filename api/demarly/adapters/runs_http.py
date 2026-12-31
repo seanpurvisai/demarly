@@ -219,7 +219,9 @@ def build_input(handoff: Mapping[str, Any]) -> str:
         wrap_untrusted(str(handoff.get("title") or ""), tag="handoff_title"),
         "",
         "Brief:",
-        wrap_untrusted(str(handoff.get("brief") or ""), tag="handoff_brief", max_length=16000),
+        # A handoff accepts up to 40,000 characters and all of them must arrive. Neutralising a copied
+        # delimiter adds characters, so the cap has to be above what was accepted.
+        wrap_untrusted(str(handoff.get("brief") or ""), tag="handoff_brief", max_length=80_000),
         "",
         "Thread summary:",
         wrap_untrusted(str(summary), tag="thread_summary", max_length=16000),
