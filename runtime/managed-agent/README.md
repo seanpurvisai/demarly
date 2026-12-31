@@ -70,7 +70,13 @@ a restart failure already written by an older runtime, including one on a cancel
 A tombstone always prevents a late start. If a journal read, repair or write fails, the daemon
 refuses new work and reports `ready:false` with `journal_unavailable`. After two seconds it exits
 with status 1. The installed systemd unit waits two seconds and starts it again. Persistent
-corruption requires operator repair. Preserve the journal to avoid repeating accepted work.
+corruption requires operator repair.
+
+If the service keeps restarting, stop the unit and make a private copy of the entire state
+directory before investigating. Check free space and file permissions first. Keep receipts,
+events and cancellation tombstones together. Never clear the journal to force a restart.
+Reconcile uncertain runs with the control plane before resuming work. Deleting a receipt
+or restoring an older copy can cause the same action to run twice.
 
 ## Models
 
