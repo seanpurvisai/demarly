@@ -1,11 +1,10 @@
-import re
 from uuid import UUID
 
 from asyncpg import InvalidRegularExpressionError, QueryCanceledError
 
 from demarly import db
 from demarly.core.links import LinkContext
-from demarly.errors import BadRequest, Forbidden, NotFound
+from demarly.errors import BadRequest, Forbidden
 
 from . import pages
 from .retrieval import search_with_mode
@@ -13,7 +12,6 @@ from .retrieval import search_with_mode
 _LIST_LIMIT = 100
 _MARKDOWN_LIMIT = 8000
 _RECORD_LIMIT = 8
-_CITATION = re.compile(r"(?:SRC|PG)-[0-9]+-P[0-9]+", re.IGNORECASE)
 
 
 async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> None:
@@ -71,13 +69,11 @@ async def read(
 ) -> dict:
     await pages.ensure_index(tenant_id)
     async with db.transaction(isolation="repeatable_read"):
-        try:
-            page_id = await pages.resolve(tenant_id, page=page, citation=citation)
-        except NotFound:
-            if citation is not None or page is None or not _CITATION.fullmatch(page):
-                raise
-            citation = page
-            page_id = await pages.resolve(tenant_id, citation=citation)
+        # Older pages can have a citation-shaped slug. Prefer the unambiguous record
+        # reference, even if that record has since been retired.
+        if citation is None and page is not None and pages.CITATION.fullmatch(page):
+            page, citation = None, page
+        page_id = await pages.resolve(tenant_id, page=page, citation=citation)
         row = await pages.get(tenant_id, page_id)
         if citation and record_offset is None:
             ordinal = await db.fetchval(
