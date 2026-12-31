@@ -1,6 +1,6 @@
 # Router eval
 
-Gold set for the rules-first router described in `docs/build/ROUTER.md`. A turn is one decision: `delegate` to one agent, `answer` from Demarly's own records, or `clarify` with a choice card. `answer` is only handoff status, who is connected, or a knowledge-base lookup.
+Gold set for the rules-first router described in `docs/build/ROUTER.md`. A turn is one decision: `delegate` to one or more agents, `answer` from Demarly's own records, or `clarify` with a choice card. `answer` is only handoff status, who is connected, or a knowledge-base lookup.
 
 No model and no installed packages. Python 3.11+ standard library.
 
@@ -14,10 +14,11 @@ No model and no installed packages. Python 3.11+ standard library.
 | `medium` | 12 | `small` plus seven. Superset, same card text. |
 | `large` | 25 | `medium` plus thirteen. Superset, same card text. |
 | `solo` | 1 | `claude-code` only, so the one-agent rule has a workspace to fire on. |
+| `group` | 5 | Synthetic cards with active and pending links for the separate group suite. |
 
 `medium` and `large` are where routers fail: two research agents, several repos, and agents that are paused, offline, or already working.
 
-Each card has `name`, `title`, `capabilities` (one paragraph, 30–70 words), `where` (`cloud` | `your_machine` | `local_harness`), `adapter_type` (`mailbox` | `runs_http` | `openclaw_gateway` | `bridge`), and `status` (`ready` | `working` | `offline` | `paused`).
+Each card has `name`, `title`, `capabilities` (one paragraph, 30–70 words), `where` (`cloud` | `your_machine` | `local_harness`), `adapter_type` (`mailbox` | `runs_http` | `openclaw_gateway` | `bridge`), and `status` (`ready` | `working` | `offline` | `paused`). Cards may also specify `link_status` for broadcast eligibility.
 
 On `large`, `ledger` and `bloom` are paused, `reel`, `kit`, and `lumen` are offline, and `sentry` is working. Working agents can still be delegated to. Paused and offline agents are not keyword candidates. An `@name` or an open handoff still selects them.
 
@@ -39,7 +40,10 @@ Optional `thread`:
 
 Tags, each on at least five rows: `mention`, `followup`, `single_agent`, `clear`, `overlap`, `ambiguous`, `status_query`, `kb_query`, `offline_target`, `no_fit`, `multi_step`, `terse`, `long`. Messages include typos, one-line notes, and pasted fragments. `ambiguous` and `no_fit` are always `clarify`. `offline_target` is `clarify`, or `delegate` when a mention or an open handoff names the unavailable agent.
 
-There are 132 cases.
+There are 132 canonical cases. The separate `cases.groups.jsonl` suite covers explicit recipients,
+broadcasts to active links (including an offline agent), duplicate mentions, and named exclusions.
+An exact delegation uses `expected.agents` to list every intended recipient. The legacy
+`acceptable_agents` field continues to list alternatives for a single recipient.
 
 ## Predictions
 
@@ -50,13 +54,23 @@ One JSON object per line:
 ```
 
 `agent` is `null` for `answer` and `clarify`. `confidence` is recorded and not scored. Agent names are matched case-insensitively.
+For a group decision, the runner records the roster names from the decision's recipient IDs:
+
+```json
+{"id": "g01", "action": "delegate", "agent": null, "agents": ["research", "design"], "confidence": 0.99}
+```
 
 ## Scoring
 
-A row is correct when the action matches, and, for `delegate`, the agent is the gold agent or is in `acceptable_agents`. If the gold action is `clarify` and `acceptable_agents` is non-empty, a delegate to one of those agents is also correct.
+A row is correct when the action matches and its delegated recipients match the expectation. For a
+single-agent case, either the preferred agent or one of the `acceptable_agents` is correct. If the
+gold action is `clarify` with `acceptable_agents`, delegating to one of those alternatives also
+counts as correct. For `expected.agents`, all listed names must appear exactly once, in any order.
+A legacy `agent` prediction counts as one recipient.
 
-- **wrong-agent rate** — share of all gold rows where the prediction delegates to someone outside that set. This is the costly miss.
+- **wrong-agent rate** — share of all gold rows with an invalid delegation or an extra recipient. For single-agent cases, delegating to more than one recipient counts as extra.
 - **over-clarify rate** — share of all gold rows where the prediction is `clarify` and the gold action is `delegate` or `answer`.
+- **missing/extra recipient rates** — share of exact-recipient cases with an omitted or extra recipient, respectively. A duplicate counts as extra. These rates appear when the selected cases include exact-recipient expectations.
 - Accuracy's denominator is every gold row. A missing prediction is not correct.
 
 `score.py` prints overall accuracy, accuracy per roster, accuracy per tag, the two rates, and an action confusion table (rows are gold, columns are predicted).
@@ -148,3 +162,13 @@ Rules-only, measured 2026-12-01:
 The router scores lower on accuracy because five gold cases expect an immediate delegate to an agent that is
 paused or offline, and the router asks the user to confirm instead. It delegates to the wrong agent less often,
 which is the costly error. Details in `docs/build/ROUTER.md`.
+
+
+## Group eval
+
+From the API directory after `uv sync`, run the rules-only eval and score it:
+
+```sh
+uv run python evals/routing/run_router.py --cases evals/routing/cases.groups.jsonl --output routing.groups.predictions.jsonl
+uv run python evals/routing/score.py routing.groups.predictions.jsonl --cases evals/routing/cases.groups.jsonl
+```

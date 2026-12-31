@@ -350,5 +350,57 @@
       "adapter_type": "bridge",
       "status": "ready"
     }
+  ],
+  "group": [
+    {
+      "id": "fixture-research",
+      "name": "research",
+      "title": "Research",
+      "capabilities": "Finds sources and checks schedules against public records.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready",
+      "link_status": "active"
+    },
+    {
+      "id": "fixture-design",
+      "name": "design",
+      "title": "Design",
+      "capabilities": "Reviews layouts and prepares visual assets.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "working",
+      "link_status": "active"
+    },
+    {
+      "id": "fixture-ops",
+      "name": "ops",
+      "title": "Operations",
+      "capabilities": "Checks service health and prepares operating notes.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "offline",
+      "link_status": "active"
+    },
+    {
+      "id": "fixture-finance",
+      "name": "finance",
+      "title": "Finance",
+      "capabilities": "Reviews invoices and prepares account summaries.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "paused",
+      "link_status": "active"
+    },
+    {
+      "id": "fixture-support",
+      "name": "support",
+      "title": "Support",
+      "capabilities": "Reviews incoming tickets and drafts responses.",
+      "where": "cloud",
+      "adapter_type": "mailbox",
+      "status": "ready",
+      "link_status": "pending"
+    }
   ]
 }
