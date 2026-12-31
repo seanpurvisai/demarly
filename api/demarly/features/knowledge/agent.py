@@ -1,11 +1,10 @@
-import re
 from uuid import UUID
 
 from asyncpg import InvalidRegularExpressionError, QueryCanceledError
 
 from demarly import db
 from demarly.core.links import LinkContext
-from demarly.errors import BadRequest, Forbidden, NotFound
+from demarly.errors import BadRequest, Forbidden
 
 from . import pages
 from .retrieval import search_with_mode
@@ -13,12 +12,10 @@ from .retrieval import search_with_mode
 _LIST_LIMIT = 100
 _MARKDOWN_LIMIT = 8000
 _RECORD_LIMIT = 8
-_CITATION = re.compile(r"(?:SRC|PG)-[0-9]+-P[0-9]+", re.IGNORECASE)
 
 
-async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> None:
-    link.require_scope("kb:write" if write else "kb:read")
-    grant = await db.fetchrow(
+async def get_grant(link: LinkContext) -> db.Row | None:
+    return await db.fetchrow(
         """
         SELECT mode, tools FROM link_grants
         WHERE tenant_id = $1 AND link_id = $2 AND resource_type = 'knowledge' AND resource_key = 'all'
@@ -26,14 +23,21 @@ async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> 
         link.tenant_id,
         link.link_id,
     )
+
+
+def grant_allows(grant: db.Row | None, tool: str, *, write: bool) -> bool:
     if grant is None:
-        return
+        return True
     mode = grant["mode"]
-    if mode in {"propose", "read_write"} or (mode == "read" and not write):
-        return
-    if mode == "custom" and tool in grant["tools"]:
-        return
-    raise Forbidden("This link's knowledge grant does not allow that operation.")
+    if mode == "custom":
+        return tool in grant["tools"]
+    return mode in {"propose", "read_write"} or (mode == "read" and not write)
+
+
+async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> None:
+    link.require_scope("kb:write" if write else "kb:read")
+    if not grant_allows(await get_grant(link), tool, write=write):
+        raise Forbidden("This link's knowledge grant does not allow that operation.")
 
 
 async def search(tenant_id: UUID, query: str, limit: int) -> dict:
@@ -71,13 +75,11 @@ async def read(
 ) -> dict:
     await pages.ensure_index(tenant_id)
     async with db.transaction(isolation="repeatable_read"):
-        try:
-            page_id = await pages.resolve(tenant_id, page=page, citation=citation)
-        except NotFound:
-            if citation is not None or page is None or not _CITATION.fullmatch(page):
-                raise
-            citation = page
-            page_id = await pages.resolve(tenant_id, citation=citation)
+        # Older pages can have a citation-shaped slug. Prefer the unambiguous record
+        # reference, even if that record has since been retired.
+        if citation is None and page is not None and pages.CITATION.fullmatch(page):
+            page, citation = None, page
+        page_id = await pages.resolve(tenant_id, page=page, citation=citation)
         row = await pages.get(tenant_id, page_id)
         if citation and record_offset is None:
             ordinal = await db.fetchval(

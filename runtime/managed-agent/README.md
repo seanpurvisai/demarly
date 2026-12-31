@@ -55,9 +55,10 @@ Request `{"v":1,"op":"<op>","payload":{...}}`; reply `{"v":1,"ok":true,"result":
 Events: `assistant` events carry coalesced streamed text (flushed every ~400 characters or 500 ms).
 The `result` event carries the full answer and, when the provider reports it,
 `usage: {input, output, total_tokens, cost_usd?}`. A `failed` event's text is `"<code>: <detail>"`,
-with codes `model_auth_failed`, `model_credits_exhausted`, `model_rate_limited`, `model_not_found`,
-`model_timeout`, `model_error`, `model_empty_reply`, `run_deadline_exceeded` and
-`model_not_allowed`. Provider detail is redacted (key, `sk-or-…`, bearer tokens) and capped at
+with codes `model_auth_failed`, `model_credits_exhausted`, `model_content_refused`,
+`model_rate_limited`, `model_not_found`, `model_timeout`, `model_error`, `model_empty_reply`,
+`model_output_limit`, `run_deadline_exceeded` and `model_not_allowed`. The control plane shows its own
+wording for each code and never the detail. Provider detail is redacted (key, `sk-or-…`, bearer tokens) and capped at
 200 characters. A run in flight when the daemon died ends `failed` with
 "interrupted by a runtime restart".
 
@@ -97,8 +98,12 @@ request time. The simulator accepts any non-empty `model_id`.
   (default 20) and `DEMARLY_AGENT_HISTORY_BYTES` (default 256 KiB), dropping the oldest turns first.
   Runs in the same session are serialised.
 - `DEMARLY_AGENT_RUN_TIMEOUT_MS` (default 300000) is the run deadline. Each HTTP request also times
-  out after at most 120 s, with one client retry, and provider retry waits are capped at 10 s.
-- `DEMARLY_AGENT_MAX_OUTPUT_TOKENS` (default 4096) caps each answer.
+  out after at most 120 s. The client does not automatically retry model requests because a lost
+  response can still be billable.
+- `DEMARLY_AGENT_MAX_OUTPUT_TOKENS` (default 4096) caps each answer. An answer that reaches the cap ends
+  as a `result` that opens with an `[Incomplete: ...]` notice and keeps its usage. The session remembers
+  the partial text, so a follow-up can continue it. With no text at all the run fails with
+  `model_output_limit`.
 - `cancel_run` aborts the in-flight HTTP request; nothing is recorded after `cancelled`.
 - No attribution headers are sent. The provider `sessionId` is a hash of the Demarly session ID,
   not the ID itself.
