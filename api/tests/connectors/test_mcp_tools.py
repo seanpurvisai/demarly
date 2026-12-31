@@ -236,6 +236,34 @@ async def test_calendar_rejects_invalid_ranges_and_preserves_event(
     assert (await execute("LIST_EVENTS", date=day))["events"] == [updated]
 
 
+async def test_calendar_holds_the_event_lock_from_read_to_update(tenant, db, monkeypatch):
+    from demarly.features.connectors import fake_provider as sample
+
+    event = {"title": "Meeting", "start": "2026-04-01T10:00", "end": "2026-04-01T11:00"}
+    created = (await sample.calendar_create_event(tenant, event))["event"]
+    get = sample._get
+
+    async def can_lock():
+        async with db.get_pool().acquire() as other:
+            return await other.fetchval(
+                """SELECT true FROM connector_fake_records
+                   WHERE tenant_id = $1 AND toolkit = 'calendar' AND collection = 'events' AND record_key = $2
+                   FOR UPDATE SKIP LOCKED""",
+                tenant,
+                created["id"],
+            )
+
+    async def read_locked(*args, **kwargs):
+        row = await get(*args, **kwargs)
+        assert await can_lock() is None
+        return row
+
+    monkeypatch.setattr(sample, "_get", read_locked)
+    assert await can_lock()
+    await sample.calendar_update_event(tenant, {"event_id": created["id"], "title": "Updated"})
+    assert await can_lock()
+
+
 async def test_calendar_free_slots_validate_inputs_and_handle_overnight_events(
     connect, make_link, ctx_for, grant, set_write_policy
 ):
