@@ -223,6 +223,14 @@ def _exclusion(
         return _Exclusion(delivery=True) if not first.bare or delivery["person"] or delivery["to"] else None
     cue = _CUE.search(head)
     if not cue:
+        if group:
+            # Quotes, Markdown and list markers can separate a name from its cue. If a name
+            # could belong to an exclusion list, ask before delivery and leave it off the card.
+            plain = re.sub(r"^[\W_\d]+|[\W_\d]+$", "", head)
+            if _CUE.search(plain + " ") or _NEGATED_DELIVERY.search(plain + " "):
+                return _Exclusion(ambiguous=True)
+            if negated and not first.broadcast and plain.casefold() in {"", "and", "or", "as well as"}:
+                return _Exclusion(ambiguous=True)
         return None
     start = window + cue.start()
     adjacent = previous is not None and _ADDRESS_GAP.fullmatch(text, base, start) is not None

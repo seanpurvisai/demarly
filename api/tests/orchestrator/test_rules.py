@@ -239,6 +239,28 @@ def test_unclear_end_of_a_named_exclusion_list_also_asks():
 
 
 @pytest.mark.parametrize(
+    "address",
+    [
+        "except:\n- @Research\n- @Design",
+        "except:\n* @Research\n* @Design",
+        "except:\n1. @Research\n2. @Design",
+        'except "@Research", "@Design"',
+        "except **@Research** and **@Design**",
+        "except \x60@Research\x60 or \x60@Design\x60",
+        "except @Research; @Design",
+        "except @Research as well as @Design",
+        "report one fact. Do not include: @Research and @Design",
+        "report one fact. Do not ask:\n@Research, @Design",
+    ],
+)
+def test_formatted_exclusions_favor_confirmation(address):
+    cards = [card(name, link="active") for name in ("Research", "Design", "Forge", "Scout")]
+    result = decide(f"@all {address}\n\nReport one fact", ThreadContext(), cards)
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+    assert {c.name for c in result.candidates} == {"Forge", "Scout"}
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "@all report, but not Grok this time",
