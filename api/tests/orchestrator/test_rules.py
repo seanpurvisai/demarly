@@ -194,6 +194,10 @@ def test_alternative_recipients_ask_which_one(text, expected):
 @pytest.mark.parametrize(
     "names", [
         "@Research/@Design",
+        "@Research /@Design",
+        "@Research+@Design",
+        "@Research +@Design",
+        "@Research+ @Design",
         "Research/@Design",
         "@Research,\n@Design",
         "@Research and\n@Design",
@@ -302,6 +306,12 @@ def test_group_exclusion_with_unclear_trailing_text_asks(text):
 
 def test_negated_group_request_never_suggests_everyone():
     result = decide("Do not ask all agents to report", ThreadContext(), [card(name, link="active") for name in ROSTER])
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+
+
+def test_unrecognized_trailing_exclusion_overrides_an_open_handoff():
+    cards = [card(name, link="active") for name in ("Design", "Research")]
+    result = decide("Ask everyone to report, except Desgin.", ThreadContext(open_handoff_agent_id="design"), cards)
     assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
 
 

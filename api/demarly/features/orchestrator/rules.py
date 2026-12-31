@@ -65,6 +65,8 @@ _GROUP_EXCEPT = re.compile(
 _POSSIBLE_NAME = r"(?:the[ \t]+(?:[\w'\u2019-]+[ \t]+){0,2})?[\w'\u2019-]+"
 _UNKNOWN_ITEM = re.compile(_POSSIBLE_NAME + r"(?=[ \t]*:|[ \t]+out\b)", re.I)
 _GROUP_ITEM = re.compile(_POSSIBLE_NAME + r"(?=[ \t]*[:,]|[ \t]+(?:and|or|out|to)\b)", re.I)
+_GROUP_TAIL = re.compile(_POSSIBLE_NAME + r"[.!?]?$", re.I)
+_JOIN_SPACE = re.compile(r"\s*")
 _POSSESSIVE = re.compile(r"['\u2019]s\b", re.I)
 _MENTION_TAIL = re.compile(r"[ \t]*[:,;]?[ \t]*")
 _CLOSING = re.compile(r"[ \t]*\)")
@@ -161,19 +163,19 @@ def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
     spellings = [r"[\s_-]+".join(re.escape(part) for part in _NAME_SEPARATOR.split(name.strip())) for name in names]
     order = sorted(range(len(names)), key=lambda index: -len(names[index].strip()))
     known = "|".join([rf"(?P<n{index}>{spellings[index]})" for index in order] + list(_BROADCAST_NAMES))
-    return re.compile(rf"(?<![\w@.+%\-])(?:(?P<at>@)?(?:{known})(?![\w@]|-\w|\.\w)|@[\w-]+)", re.I)
+    return re.compile(rf"(?<![\w@.%\-])(?:(?P<at>@)?(?:{known})(?![\w@]|-\w|\.\w)|@[\w-]+)", re.I)
 
 
 def _scan(text: str, cards: list[Card]) -> list[_Mention]:
     found = []
     for match in _name_pattern(tuple(card.name for card in cards)).finditer(text):
-        # A slash can join two recipients, but a path segment is not an address.
-        slash = match.start() > 0 and text[match.start() - 1] == "/"
-        if slash and (not found or found[-1].end != match.start() - 1):
+        # Slash and plus join recipients only after a name. Keep paths and mail tags out.
+        joined = match.start() > 0 and text[match.start() - 1] in "/+"
+        if joined and (not found or not _JOIN_SPACE.fullmatch(text, found[-1].end, match.start() - 1)):
             continue
         everyone = match[0].lstrip("@").casefold() in _BROADCAST_NAMES
         # "Research/@Design" is a possible path. Only a leading @ makes it an address.
-        bare = not match[0].startswith("@") or (slash and found[-1].bare)
+        bare = not match[0].startswith("@") or (joined and found[-1].bare)
         card = cards[int(match.lastgroup[1:])] if match.lastgroup not in (None, "at") and not everyone else None
         if not bare or (card and not _POSSESSIVE.match(text, match.end())):
             found.append(_Mention(match.start(), match.end(), card, not bare and everyone, bare))
@@ -291,7 +293,7 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
     # The scanner only recognizes bare names on the roster. Do not let a misspelling
     # after an exclusion cue silently widen a group, even at the end of the task.
     unresolved = group and any(
-        cue.end() not in starts and (broad or _GROUP_ITEM.match(text, cue.end()))
+        cue.end() not in starts and (broad or _GROUP_ITEM.match(text, cue.end()) or _GROUP_TAIL.match(text, cue.end()))
         for cue in _GROUP_EXCEPT.finditer(text)
     )
     alternatives = negated = False
