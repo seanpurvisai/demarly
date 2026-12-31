@@ -88,7 +88,7 @@ func TestUncertainOutcomeEndsTheRunAndReleasesTheQueue(t *testing.T) {
 		"unknown":           unknownReason,
 		"execution_unknown": unknownReason,
 		"timed_out":         "Hermes reported that the run timed out. Remote detail.",
-		"interrupted":       "Remote detail.",
+		"interrupted":       "Hermes reported that the run was interrupted. Remote detail.",
 	} {
 		for _, source := range []string{"event", "poll"} {
 			t.Run(status+"/"+source, func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestUncertainOutcomeEndsTheRunAndReleasesTheQueue(t *testing.T) {
 }
 
 func TestStopIsNotSentAfterAnUncertainOutcome(t *testing.T) {
-	for _, status := range []string{"unknown", "execution_unknown", "timed_out", "interrupted"} {
+	for _, status := range []string{"unknown", "execution_unknown", "timed_out", "interrupted", "stopping"} {
 		g := newOutcomeGateway(t, status, false)
 		h := g.hermes(t)
 		if err := h.stop(t.Context(), snapshot{ID: "run_1"}); err != nil || g.stops.Load() != 1 {

@@ -9,7 +9,7 @@ import pytest
 
 from demarly import jobs
 from demarly import secrets as secret_store
-from demarly.features.handoffs import service
+from demarly.features.handoffs import dispatch, service
 from tests.adapters import runs_http_fake as fake
 from tests.handoffs.support import events_of, make_agent, row_of
 
@@ -19,7 +19,7 @@ CONFIRMED = "The agent confirmed that the run was cancelled."
 
 @pytest.fixture
 async def gateway(monkeypatch):
-    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out"})
+    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out", "interrupted"})
     server = fake.Gateway()
     await server.start()
     try:
@@ -48,6 +48,8 @@ async def _cancel(client, handoff) -> dict:
 @pytest.mark.parametrize(
     ("status", "state", "note"),
     [
+        ("interrupted", "stop_requested", "Hermes reported that the run was interrupted."),
+        ("failed", "stop_requested", "The run failed, so the stop did not cancel it."),
         ("unknown", "stop_requested", UNKNOWN),
         ("execution_unknown", "stop_requested", UNKNOWN),
         ("timed_out", "stop_requested", "Hermes reported that the run timed out."),
@@ -71,7 +73,13 @@ async def test_stopping_a_handoff_whose_run_already_ended(client, tenant, link, 
 
 
 @pytest.mark.parametrize(
-    ("final", "state"), [("cancelled", "cancelled"), ("unknown", "stop_requested"), ("completed", "stop_requested")]
+    ("final", "state"),
+    [
+        ("cancelled", "cancelled"),
+        ("unknown", "stop_requested"),
+        ("completed", "stop_requested"),
+        ("interrupted", "stop_requested"),
+    ],
 )
 async def test_stopping_a_live_run_reports_how_it_ended(client, tenant, link, gateway, monkeypatch, final, state):
     working = asyncio.Event()
@@ -94,6 +102,30 @@ async def test_stopping_a_live_run_reports_how_it_ended(client, tenant, link, ga
         await dispatching
     row = await row_of(tenant, handoff["id"])
     assert row["state"] == state
-    assert set(gateway.stops) == set(gateway.runs) == {row["remote_id"]} and len(gateway.creates) == 1
+    assert gateway.stops == [row["remote_id"]] and len(gateway.creates) == 1
     unconfirmed = [event for event in await events_of(tenant, handoff["id"]) if "stop_confirmed" in event["data"]]
     assert bool(unconfirmed) is (state == "stop_requested")
+
+
+async def test_direct_stop_holds_the_slot_only_until_a_terminal_response(client, tenant, link, gateway):
+    first = await _handoff(client, tenant, link, gateway)
+    run = fake.Run(session_id=None, task="")
+    gateway.runs[run.id] = run
+    row = await service.transition(tenant, first["id"], "sent", fields={"remote_id": run.id})
+    agent = await dispatch.load_agent(tenant, row["agent_id"])
+    adapter = dispatch.get_adapter("runs_http")
+    second = await service.create_handoff(tenant, agent_id=row["agent_id"], title="Next", brief="y")
+
+    async with asyncio.timeout(10):
+        stopping = asyncio.create_task(_cancel(client, first))
+        await run.stop_requested.wait()
+        assert await dispatch.claim(tenant, agent, link, adapter) is None
+        run.finish("unknown")
+        stopped = await stopping
+    assert (stopped["state"], stopped["status_note"]) == ("stop_requested", UNKNOWN)
+    assert (await dispatch.claim(tenant, agent, link, adapter))["id"] == second["id"]
+    assert gateway.stops == [run.id] and not gateway.creates
+    row = await row_of(tenant, first["id"])
+    await service.sweep_leases(row["lease_expires_at"])
+    closed = await row_of(tenant, first["id"])
+    assert (closed["state"], closed["status_note"]) == ("cancelled", UNKNOWN)

@@ -199,7 +199,7 @@ func (h *hermes) stop(ctx context.Context, original snapshot) error {
 	if !sameExecution(original, current) {
 		return errors.New("Hermes execution changed")
 	}
-	if terminalName(current.Status) != "" {
+	if terminalName(current.Status) != "" || current.Status == "stopping" {
 		return nil
 	}
 	return h.json(ctx, http.MethodPost, "/v1/runs/"+original.ID+"/stop", nil, "", nil)
@@ -306,6 +306,8 @@ func outcomeError(status, detail string) string {
 	switch status {
 	case "unknown", "execution_unknown":
 		return "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
+	case "interrupted":
+		return strings.TrimSpace("Hermes reported that the run was interrupted. " + detail)
 	case "timed_out":
 		return strings.TrimSpace("Hermes reported that the run timed out. " + detail)
 	default:

@@ -35,6 +35,7 @@ from demarly.adapters.base import (
     DispatchContext,
     DispatchResult,
     StopContext,
+    StopResult,
     UnknownAdapterError,
     Usage,
     get_adapter,
@@ -153,18 +154,22 @@ async def _waiting(tenant_id: UUID, agent_id: UUID) -> list[dict[str, Any]]:
     )
 
 
-async def _occupying(tenant_id: UUID, agent_id: UUID) -> list[dict[str, Any]]:
-    """Handoffs that hold one of the agent's slots, including one being sent right now."""
+async def _occupying(tenant_id: UUID, agent: dict[str, Any]) -> list[dict[str, Any]]:
+    """A pending HTTP stop holds its slot until a remote outcome or the stop deadline.
+    The VPS connector enforces this separately when it polls for the next job.
+    """
     return await db.fetch(
         """
         SELECT * FROM handoffs
         WHERE tenant_id = $1 AND agent_id = $2
-          AND (state = ANY($3::text[]) OR (state = 'queued' AND dispatching_since IS NOT NULL))
+          AND (state = ANY($3::text[]) OR (state = 'queued' AND dispatching_since IS NOT NULL)
+               OR ($4::boolean AND state = 'stop_requested' AND error IS NULL))
         ORDER BY created_at, number
         """,
         tenant_id,
-        agent_id,
+        agent["id"],
         sorted(ACTIVE_STATES),
+        agent["adapter_type"] == "runs_http",
     )
 
 
@@ -239,7 +244,7 @@ async def claim(
                 note = _control_note(agent)
         occupying: list[dict[str, Any]] = []
         if note is None:
-            occupying = await _occupying(tenant_id, agent["id"])
+            occupying = await _occupying(tenant_id, agent)
             if len(occupying) >= max_active(agent):
                 note = _busy_note(agent, occupying[0])
         if note is not None:
@@ -487,21 +492,7 @@ async def _apply_result(
         if current["state"] == STOP_REQUESTED:
             if result.error_code == "stop_unconfirmed":
                 note = result.error or "The remote agent did not confirm the stop."
-                async with db.transaction():
-                    state = await db.fetchval(
-                        "SELECT state FROM handoffs WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
-                        tenant_id,
-                        handoff_id,
-                    )
-                    if state == STOP_REQUESTED:
-                        await service.append_event(
-                            tenant_id,
-                            handoff_id,
-                            "system",
-                            {"text": note, "stop_confirmed": False},
-                            fields={"status_note": note},
-                            announce=True,
-                        )
+                await service.record_unconfirmed_stop(tenant_id, handoff_id, note, remote_ended=result.remote_ended)
                 return True
             await service.finalize(
                 tenant_id, handoff_id, CANCELLED, reason="The agent confirmed the stop.", status_note="Stopped."
@@ -581,8 +572,13 @@ async def run_adapter(
             return None
         return await _wait_for_answer(tenant_id, handoff_id, current, cancel)
 
+    async def stop_in_progress() -> bool:
+        row = await service._require(tenant_id, handoff_id)
+        return row["state"] in (STOP_REQUESTED, CANCELLED) and row["remote_id"] is not None
+
     ctx = DispatchContext(
         tenant_id=tenant_id,
+        stop_in_progress=stop_in_progress,
         handoff=handoff,
         agent=agent,
         link=link,
@@ -710,18 +706,17 @@ async def _remote_context(tenant_id: UUID, handoff: dict[str, Any]) -> tuple[Age
     )
 
 
-async def stop_remote(tenant_id: UUID, handoff: dict[str, Any]) -> tuple[bool, str]:
-    """Ask the adapter to stop the remote work. `(confirmed, message)`; never raises."""
+async def stop_remote(tenant_id: UUID, handoff: dict[str, Any]) -> StopResult:
+    """Ask the adapter to stop the remote work."""
     remote = await _remote_context(tenant_id, handoff)
     if remote is None:
-        return False, ""
+        return StopResult(False)
     adapter, ctx = remote
     try:
-        result = await adapter.stop(ctx)
+        return await adapter.stop(ctx)
     except Exception:
         logger.exception("adapter %s raised while stopping handoff %s", adapter.type, handoff["id"])
-        return False, ""
-    return bool(result.confirmed), result.message or ""
+        return StopResult(False)
 
 
 async def nudge(tenant_id: UUID, handoff_id: UUID, reason: str) -> None:
@@ -803,7 +798,7 @@ async def sweep_queues(now: datetime | None = None) -> dict[str, int]:
                 continue
             note = await gate_note(agent, link, adapter)
             if note is None:
-                occupying = await _occupying(tenant_id, agent_id)
+                occupying = await _occupying(tenant_id, agent)
                 if len(occupying) >= max_active(agent):
                     note = _busy_note(agent, occupying[0])
             if note is None:

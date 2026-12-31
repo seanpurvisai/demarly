@@ -161,6 +161,7 @@ class DispatchContext:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)  # set when the user asks to stop
     attempt: int = 1
     answer_question: AnswerQuestion | None = None  # wait for the answer to the last needs_input event
+    stop_in_progress: Callable[[], Awaitable[bool]] | None = None  # another caller owns the remote stop
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,7 @@ class DispatchResult:
     remote_id: str | None = None  # the remote run id, if any
     session_id: str | None = None  # store for follow-ups when the adapter keeps sessions
     usage: Usage | None = None
+    remote_ended: bool = False  # terminal status observed, even when cancellation was not confirmed
 
 
 @dataclass
@@ -200,6 +202,7 @@ class StopContext:
 class StopResult:
     confirmed: bool  # True only when the remote side acknowledged the stop
     message: str = ""
+    remote_ended: bool = False  # separate from whether a stop caused the run to end
 
 
 @runtime_checkable

@@ -154,8 +154,12 @@ settlement interrupt the wait. A missing callback or malformed local reply stops
 fails the handoff. Before any stop, including on shutdown, the adapter reads the run status and
 sends nothing to a run that has ended. It still sends the stop when the status cannot be read,
 because the run may be live. An accepted stop is not a confirmation: the adapter polls for up to
-five seconds, and only a cancelled remote status confirms the stop. Otherwise the handoff stays
-`stop_requested` with the reason. A timeout attempts remote stop and ends the local attempt as failed. The adapter retries only errors known to precede submission, such
+five seconds, and only a cancelled remote status confirms the stop. An interrupted run is a
+failure. For both HTTP and VPS, other terminal outcomes release the run slot immediately and
+leave the handoff `stop_requested` with the reason in `status_note` and `error`. The local stop
+sweep preserves that reason. Without a terminal response, the existing stop and lease deadlines
+bound the wait. A timeout attempts remote stop and ends the local attempt as failed.
+The adapter retries only errors known to precede submission, such
 as connection refused, DNS failure or connect timeout.
 
 For existing compatible agents the adapter still accepts legacy capability maps or lists,

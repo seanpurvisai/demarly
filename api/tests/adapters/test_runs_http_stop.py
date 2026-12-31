@@ -14,6 +14,7 @@ from tests.adapters.test_runs_http import _context, adapter, gateway  # noqa: F4
 
 UNKNOWN = "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
 ENDED = [
+    ("interrupted", False, "Hermes reported that the run was interrupted. Remote detail."),
     ("unknown", False, UNKNOWN),
     ("execution_unknown", False, UNKNOWN),
     ("timed_out", False, "Hermes reported that the run timed out. Remote detail."),
@@ -21,13 +22,13 @@ ENDED = [
     ("failed", False, "The run failed, so the stop did not cancel it."),
     ("cancelled", True, "The agent confirmed that the run was cancelled."),
 ]
-UNCERTAIN = ["unknown", "execution_unknown", "timed_out"]
+UNCERTAIN = ["unknown", "execution_unknown", "timed_out", "interrupted"]
 PENDING = "Stop was requested. The agent had not reached cancelled before the wait ended."
 
 
 @pytest.fixture(autouse=True)
 def remote_statuses(monkeypatch):
-    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out"})
+    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out", "interrupted"})
 
 
 def _run(gateway, status="running"):  # noqa: F811
@@ -63,7 +64,7 @@ async def _stop(adapter, gateway, run, key="test-key"):  # noqa: F811
 async def test_an_ended_run_gets_no_stop(gateway, adapter, status, confirmed, message):  # noqa: F811
     result = await _stop(adapter, gateway, _run(gateway, status))
     assert (result.confirmed, result.message) == (confirmed, message)
-    assert not gateway.stops
+    assert result.remote_ended and not gateway.stops
 
 
 @pytest.mark.parametrize(("status", "confirmed", "message"), ENDED)
@@ -100,7 +101,10 @@ async def test_a_run_that_keeps_stopping_is_not_confirmed(gateway, adapter, monk
     run = _run(gateway)
     result = await _stop(adapter, gateway, run)
     assert (result.confirmed, result.message) == (False, PENDING)
+    assert not result.remote_ended
     assert run.status == "stopping" and gateway.stops == [run.id]
+    assert not (await _stop(adapter, gateway, run)).remote_ended
+    assert gateway.stops == [run.id]
 
 
 async def test_a_stop_refused_for_an_unknown_execution_is_not_confirmed(gateway, adapter):  # noqa: F811
@@ -177,3 +181,25 @@ async def test_shutdown_after_a_reported_outcome_contacts_nothing(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert gateway.status_reads == reads and not gateway.stops
+
+
+async def test_dispatch_waits_without_sending_a_second_stop(gateway, adapter, monkeypatch):  # noqa: F811
+    ctx, _, _ = _context(gateway.base_url)
+    checking = asyncio.Event()
+
+    async def owns_stop():
+        checking.set()
+        return True
+
+    async def execute(run):
+        ctx.cancel.set()
+        await checking.wait()
+        await asyncio.sleep(0.2)
+        run.finish("unknown")
+
+    ctx.stop_in_progress = owns_stop
+    monkeypatch.setattr(fake, "_execute", execute)
+    async with asyncio.timeout(5):
+        result = await adapter.dispatch(ctx)
+    assert (result.error_code, result.error, result.remote_ended) == ("stop_unconfirmed", UNKNOWN, True)
+    assert len(gateway.creates) == 1 and not gateway.stops

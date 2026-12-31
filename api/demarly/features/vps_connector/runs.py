@@ -12,7 +12,7 @@ from .schemas import LEASE, Event
 from .service import Device
 
 _ROWS = """
-    SELECT r.*, h.state, h.state_version, h.remote_id, h.lease_expires_at AS handoff_deadline,
+    SELECT r.*, h.state, h.state_version, h.remote_id, h.error, h.lease_expires_at AS handoff_deadline,
            h.answer, h.question_id, r.created_at + interval '24 hours' AS cap_at
     FROM vps_runs r JOIN handoffs h ON h.tenant_id = r.tenant_id AND h.id = r.handoff_id
     JOIN vps_devices d ON d.tenant_id = r.tenant_id AND d.link_id = r.link_id
@@ -23,7 +23,10 @@ _ROWS = """
 async def poll(device: Device, instance: UUID, agent: UUID) -> list[dict]:
     now = service.utcnow()
     rows = await db.fetch(
-        _ROWS + " AND h.state = ANY($3::text[])", device.tenant_id, device.link_id, [*ACTIVE, STOP_REQUESTED]
+        _ROWS + " AND h.state = ANY($3::text[]) AND (h.state <> 'stop_requested' OR h.error IS NULL)",
+        device.tenant_id,
+        device.link_id,
+        [*ACTIVE, STOP_REQUESTED],
     )
     commands = []
     for row in rows:
@@ -118,6 +121,10 @@ async def poll(device: Device, instance: UUID, agent: UUID) -> list[dict]:
 
 
 def live(row: dict, now) -> bool:
+    # Retain the row and sequence for replayed ACKs, but fence new events and heartbeats
+    # once Hermes has supplied a terminal reason for an unconfirmed stop.
+    if row["state"] == STOP_REQUESTED and row["error"] is not None:
+        return False
     return min(row["lease_expires_at"], row["handoff_deadline"]) > now
 
 
@@ -169,6 +176,12 @@ async def renew(tenant_id: UUID, row: dict, now) -> None:
     )
 
 
+def remote_ended(incoming: Event) -> bool:
+    # Only Hermes snapshots carry a boolean settled flag. A connector failure
+    # without a snapshot is not evidence that a remote execution has ended.
+    return incoming.event in TERMINAL_EVENTS and type(incoming.data.get("settled")) is bool
+
+
 async def event(device: Device, instance: UUID, incoming: Event) -> dict:
     tenant_id, run_id = device.tenant_id, incoming.run_id
     row = await db.fetchrow(
@@ -209,15 +222,26 @@ async def event(device: Device, instance: UUID, incoming: Event) -> dict:
             """,
             tenant_id, device.link_id, run_id,
         )
-    await renew(tenant_id, row, now)
+    if not remote_ended(incoming):
+        await renew(tenant_id, row, now)
     return frame("ack", run_id=str(run_id), seq=incoming.seq)
 
 
 async def apply_event(tenant_id: UUID, row: dict, incoming: Event) -> None:
     run_id, kind, data = incoming.run_id, incoming.event, incoming.data
     if row["state"] == STOP_REQUESTED:
-        if kind in TERMINAL_EVENTS and data.get("settled") is True:
+        if not remote_ended(incoming):
+            return
+        if kind == "run.cancelled" and data["settled"]:
             await service.acknowledge_stop(tenant_id, run_id)
+            return
+        if kind == "run.completed":
+            note = "The run completed, so the stop did not cancel it."
+        elif kind == "run.failed" and data["settled"]:
+            note = "The run failed, so the stop did not cancel it."
+        else:
+            note = text_value(data.get("error")).strip() or "Hermes did not confirm cancellation."
+        await service.record_unconfirmed_stop(tenant_id, run_id, note, remote_ended=True)
         return
     if kind == "run.started":
         if row["state"] == ACCEPTED:

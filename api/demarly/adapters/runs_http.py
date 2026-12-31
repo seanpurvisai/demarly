@@ -58,8 +58,8 @@ RUN_TIMEOUT = httpx.Timeout(connect=10.0, read=10.0, write=30.0, pool=10.0)
 STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
 
 TERMINAL_OK = frozenset({"completed"})
-TERMINAL_FAILED = frozenset({"failed", "error", "timed_out"})
-TERMINAL_CANCELLED = frozenset({"cancelled", "canceled", "stopped", "interrupted"})
+TERMINAL_FAILED = frozenset({"failed", "error", "timed_out", "interrupted"})
+TERMINAL_CANCELLED = frozenset({"cancelled", "canceled", "stopped"})
 # Hermes holds an unknown execution for explicit operator resolution. End the local
 # attempt without stopping, resolving, or retrying the uncertain remote execution.
 TERMINAL_UNKNOWN = frozenset({"unknown", "execution_unknown"})
@@ -394,9 +394,10 @@ def _outcome_error(status: str | None, payload: Mapping[str, Any]) -> str | None
         return (
             "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
         )
-    if status == "timed_out":
+    if status in {"timed_out", "interrupted"}:
         detail = payload.get("error")
-        reason = "Hermes reported that the run timed out."
+        ending = "timed out" if status == "timed_out" else "was interrupted"
+        reason = f"Hermes reported that the run {ending}."
         return f"{reason} {detail.strip()}".strip() if isinstance(detail, str) else reason
     return None
 
@@ -1448,9 +1449,12 @@ class RunsHttpAdapter:
                 "The API key was rejected while the run was in progress. It is not submitted again.",
                 "unauthorized",
             )
-        if follow.cancel_requested and (follow.terminal is None or follow.terminal.status not in TERMINAL_OK):
-            if follow.terminal is None:  # A run that already ended must not receive a stop.
-                final = await self._stop_quiet(client, base, key, run_id)
+        if follow.cancel_requested:
+            if follow.terminal is None:
+                # The cancel endpoint sends the stop when it has the remote ID. A cancellation
+                # during submission can beat that write, leaving only this dispatch able to stop.
+                owned = ctx.stop_in_progress is not None and await ctx.stop_in_progress()
+                final = None if owned else await self._stop_quiet(client, base, key, run_id)
                 if final is None:
                     final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
                 if final is not None:
@@ -1470,6 +1474,7 @@ class RunsHttpAdapter:
                 output={"text": text} if text else None,
                 error=None if stopped.confirmed else _redact(stopped.message, key),
                 error_code=None if stopped.confirmed else "stop_unconfirmed",
+                remote_ended=follow.terminal is not None,
                 retryable=False,
                 remote_id=run_id,
                 session_id=_session_to_return(strategy, requested_session, follow.remote_session),
@@ -1541,7 +1546,8 @@ class RunsHttpAdapter:
         if reason := _outcome_error(terminal.status, terminal.payload):
             return self._failed(
                 follow, strategy, requested_session, run_id, _redact(reason, key),
-                "remote_outcome_unknown" if terminal.status in TERMINAL_UNKNOWN else "remote_timed_out", usage=usage,
+                "remote_outcome_unknown" if terminal.status in TERMINAL_UNKNOWN else f"remote_{terminal.status}",
+                usage=usage,
             )
         return self._failed(
             follow,
@@ -1621,8 +1627,12 @@ class RunsHttpAdapter:
             pass
         else:
             payload = await _read_json(response) if response.is_success else None
-            if payload is not None and _norm_status(payload.get("status")) in TERMINAL:
-                return payload, None
+            if payload is not None:
+                status = _norm_status(payload.get("status"))
+                if status in TERMINAL:
+                    return payload, None
+                if status == "stopping":
+                    return None, None
         response = await client.post(_join_url(base, f"/v1/runs/{run_id}/stop"), headers=headers)
         payload = await _read_json(response) or {}
         if not response.is_success:
@@ -1676,7 +1686,8 @@ class RunsHttpAdapter:
         if refusal is not None:
             return StopResult(confirmed=False, message=f"Stop was not acknowledged ({refusal}).")
         outcome = _stop_outcome(final)
-        return StopResult(outcome.confirmed, _redact(outcome.message, key))
+        ended = final is not None and _norm_status(final.get("status")) in TERMINAL
+        return StopResult(outcome.confirmed, _redact(outcome.message, key), remote_ended=ended)
 
 
 def _tool_call(payload: Mapping[str, Any]) -> dict[str, Any]:

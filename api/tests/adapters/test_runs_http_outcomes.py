@@ -11,6 +11,7 @@ from tests.adapters.test_runs_http import _context, adapter, gateway  # noqa: F4
 
 UNKNOWN = "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
 OUTCOMES = [
+    ("interrupted", "Hermes reported that the run was interrupted. Remote detail.", "remote_interrupted"),
     ("unknown", UNKNOWN, "remote_outcome_unknown"),
     ("execution_unknown", UNKNOWN, "remote_outcome_unknown"),
     ("timed_out", "Hermes reported that the run timed out. Remote detail.", "remote_timed_out"),
@@ -19,7 +20,7 @@ OUTCOMES = [
 
 @pytest.fixture(autouse=True)
 def remote_statuses(monkeypatch):
-    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out"})
+    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out", "interrupted"})
 
 
 @pytest.mark.parametrize("source", ["event", "poll"])
