@@ -241,6 +241,7 @@ async def _inbox(tenant, agent):
         ("@all except @Design: report one fact", {"Research", "Ops"}, "report one fact"),
         ("@all except @Research+@Design: report one fact", {"Ops"}, "report one fact"),
         ("@all except @Research /@Design: report one fact", {"Ops"}, "report one fact"),
+        ("@Research /@Design/brief.md needs a summary", {"Research"}, "/@Design/brief.md needs a summary"),
         ("@Research @Ops @research do not publish the draft", {"Research", "Ops"}, "do not publish the draft"),
     ],
 )

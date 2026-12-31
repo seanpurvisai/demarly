@@ -226,6 +226,9 @@ def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
     assert result.brief == "research the market"
     path = decide("@Grok check docs/@Hermes and /@Research", ThreadContext(), cards)
     assert path.agent_id == "grok" and path.brief == "check docs/@Hermes and /@Research"
+    for path in ("/@Research/brief.md", "/@Research/@Hermes/notes", "/@all/notes"):
+        result = decide(f"@Grok {path} needs a summary", ThreadContext(), cards)
+        assert result.agent_id == "grok" and result.brief == f"{path} needs a summary"
     text = "Check Research/@Hermes for typos"
     paths = mentions(text, cards)
     assert not paths.targets and not paths.broadcast and paths.brief == text
