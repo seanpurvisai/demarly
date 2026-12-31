@@ -44,7 +44,9 @@ async def test_pages_tree_index_backlinks_revisions_and_export(client):
     assert conflict.json()["error"]["code"] == "hash_mismatch"
     assert conflict.json()["error"]["details"] == {"current_hash": winner["content_hash"]}
     assert (await client.get(parent_url)).json()["backlinks"] == []
-    assert (await client.get(f"{child_url}/records")).json()[0]["id"] == records[0]["id"]
+    updated = (await client.get(f"{child_url}/records")).json()
+    assert {r["id"] for r in updated}.isdisjoint(r["id"] for r in records)
+    assert {r["citation_id"] for r in updated}.isdisjoint(r["citation_id"] for r in records)
 
     tree = (await client.get(f"{API}/tree")).json()
     index = next(row for row in tree if row["kind"] == "index")
@@ -66,6 +68,19 @@ async def test_pages_tree_index_backlinks_revisions_and_export(client):
         ("page.deleted", "Operating Manual"),
         ("page.updated", "Food Supplies"),
     ]
+
+
+async def test_legacy_citations_survive_first_edit_without_reusing_deleted_ordinals(client, tenant, db):
+    page = (await client.post(f"{API}/pages", json={"title": "Schedule", "body_md": "Monday."})).json()
+    url = f"{API}/pages/{page['id']}"
+    original = (await client.get(f"{url}/records")).json()[0]
+    # Simulate an older installation where P02 was deleted before counters existed.
+    await db.execute("DELETE FROM tenant_counters WHERE tenant_id = $1 AND name = 'kb.page.1.record'", tenant)
+    revision = await client.put(url, json={"expected_hash": page["content_hash"], "body_md": "Friday.\n\nMonday."})
+    assert revision.status_code == 200, revision.text
+    new, retained = (await client.get(f"{url}/records")).json()
+    assert retained == {**original, "ordinal": 2}
+    assert new["citation_id"] != "PG-01-P02"
 
 
 async def test_keyword_ranking_snippet_and_short_prefix(client, tenant):

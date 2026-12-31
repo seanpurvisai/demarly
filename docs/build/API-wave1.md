@@ -129,6 +129,13 @@ interface LogEntry { id: string; action: string; page_id: string | null; page_ti
 | `GET /knowledge/stats` | | `{pages: number, records: number, sources: number, embeddings_enabled: boolean}` |
 | `GET /knowledge/export` | | a zip of all pages as markdown |
 
+Treat citation IDs as opaque references. The ordinal gives the current reading order. An unchanged
+passage keeps its ID when moved within the same heading. Identical passages are matched in occurrence
+order. Removing a passage, rewriting its text, or changing its heading retires the old ID. Reading a
+retired citation returns `not_found`. New IDs on older pages can have long numeric suffixes because the
+original format did not keep a history of deleted records. Use the page UUID for a legacy page whose slug
+looks like a citation.
+
 Events on the `tenant` topic: `kb.source` `{source: Source}` on every status change; `kb.proposal` `{proposal: Proposal}`;
 `kb.page` `{page: PageSummary}`.
 
