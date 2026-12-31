@@ -189,6 +189,25 @@ def test_alternative_recipients_ask_which_one(text, expected):
     assert [item.name for item in result.candidates] == expected and result.brief == "move my 3pm"
 
 
+@pytest.mark.parametrize(
+    "names", ["@Research/@Design", "@Research,\n@Design", "(@Research and @Design)", "(Research, Design)"]
+)
+def test_excluded_list_boundaries(names):
+    cards = [card(name, link="active") for name in ("Research", "Design", "Forge", "Scout")]
+    result = decide(f"@all except {names}: report one fact", ThreadContext(), cards)
+    assert result.agent_ids == ["forge", "scout"] and result.brief == "report one fact"
+
+
+def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
+    cards = [card(name, link="active") for name in ("Grok", "Hermes", "Research")]
+    result = decide("@Grok or @Hermes, research the market", ThreadContext(), cards)
+    assert result.action == "clarify" and not result.suggest_all_agents
+    assert [item.name for item in result.candidates] == ["Grok", "Hermes"]
+    assert result.brief == "research the market"
+    path = decide("@Grok check docs/@Hermes and /@Research", ThreadContext(), cards)
+    assert path.agent_id == "grok" and path.brief == "check docs/@Hermes and /@Research"
+
+
 def test_bare_task_verb_after_an_address_is_not_cut():
     result = decide("@dot not research the market, just write", ThreadContext(), [card("Dot"), card("Research")])
     assert result.agent_name == "Dot" and not result.has_exclusions

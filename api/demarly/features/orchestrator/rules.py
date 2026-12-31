@@ -33,7 +33,7 @@ _CUE = re.compile(
     r"[ \t]*+(?:[,;][ \t]*+)?(?:\b(?:but|and|or)[ \t]+)?"
     rf"(?:(?P<audience>{_AUDIENCE})[ \t]*,?[ \t]*(?:(?:but|and)[ \t]+)?)?"
     r"\b(?:(?P<not>(?:not|no|neither)(?:[ \t]+(?:to|for|with|from|by|via|about))?)"
-    rf"|(?P<except>{_EXCEPT})|(?P<but>but)|(?P<leave>leave))[ \t]+$",
+    rf"|(?P<except>{_EXCEPT})|(?P<but>but)|(?P<leave>leave))[ \t]+(?P<paren>\([ \t]*)?$",
     re.I,
 )
 # "Do not ask @X" and "don't send the draft to @X" name who must not get the work.
@@ -49,7 +49,7 @@ _OUT = re.compile(r"[ \t]+out\b", re.I)
 _NOT_AN_EXCLUSION = re.compile(r"\b(?:why|if|whether or)[ \t]+$", re.I)
 _NEGATED_CLAUSE = re.compile(r"(?:\b(?:not|no|never|nobody|none|cannot)\b|n['\u2019]t\b)[^.,;:!?\r\n]*$", re.I)
 _JOIN = re.compile(
-    r"[ \t]*+(?P<comma>,[ \t]*+)?(?P<word>(?:(?P<either>(?:and/)?or\b)|and\b|nor\b|&|/)"
+    r"[ \t]*+(?P<comma>,\s*+)?(?P<word>(?:(?P<either>(?:and/)?or\b)|and\b|nor\b|&|/)"
     r"[ \t]*+(?:(?:to|with|for|either)[ \t]+)?)?",
     re.I,
 )
@@ -154,12 +154,15 @@ def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
     spellings = [r"[\s_-]+".join(re.escape(part) for part in _NAME_SEPARATOR.split(name.strip())) for name in names]
     order = sorted(range(len(names)), key=lambda index: -len(names[index].strip()))
     known = "|".join([rf"(?P<n{index}>{spellings[index]})" for index in order] + list(_BROADCAST_NAMES))
-    return re.compile(rf"(?<![\w@./+%\-])(?:(?P<at>@)?(?:{known})(?![\w@]|-\w|\.\w)|@[\w-]+)", re.I)
+    return re.compile(rf"(?<![\w@.+%\-])(?:(?P<at>@)?(?:{known})(?![\w@]|-\w|\.\w)|@[\w-]+)", re.I)
 
 
 def _scan(text: str, cards: list[Card]) -> list[_Mention]:
     found = []
     for match in _name_pattern(tuple(card.name for card in cards)).finditer(text):
+        # A slash can join two recipients, but a path segment is not an address.
+        if match.start() and text[match.start() - 1] == "/" and (not found or found[-1].end != match.start() - 1):
+            continue
         everyone = match[0].lstrip("@").casefold() in _BROADCAST_NAMES
         bare = not match[0].startswith("@")
         card = cards[int(match.lastgroup[1:])] if match.lastgroup not in (None, "at") and not everyone else None
@@ -183,6 +186,11 @@ def _name_lists(text: str, found: list[_Mention]) -> Iterator[tuple[list[_Mentio
         either = join["either"] and _ALTERNATIVE.fullmatch(text, join.end(), end)
         if following and either and not _CUE.search(text[max(item.end, end - 200) : end]):
             alternative = True
+            continue
+        # In "@A or @B, research the market", research starts the task even if an agent shares its name.
+        if alternative and following and following.bare and join["comma"] and not join["word"]:
+            yield items, alternative
+            items, alternative = [], False
             continue
         if following and join.end() == end and not following.broadcast and (connected or not following.bare):
             continue
@@ -246,6 +254,8 @@ def _exclusion(
         # The final word might start the task: "@all except @X, research the market".
         if len(items) > 1 and last.bare and not listed:
             return _Exclusion(ambiguous=True)
+    if cue["paren"] and (closing := _CLOSING.match(text, end)):
+        end = closing.end()
     return _Exclusion((start, end) if address and not _POSSESSIVE.match(text, end) else None)
 
 
