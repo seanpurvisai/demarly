@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 from uuid import UUID
 
+import httpx
 import pytest
 
 from demarly import jobs
 from demarly import secrets as secret_store
+from demarly.adapters import runs_http
+from demarly.adapters.base import StopResult
 from demarly.features.handoffs import dispatch, service
 from tests.adapters import runs_http_fake as fake
 from tests.handoffs.support import events_of, make_agent, row_of
@@ -129,3 +132,139 @@ async def test_direct_stop_holds_the_slot_only_until_a_terminal_response(client,
     await service.sweep_leases(row["lease_expires_at"])
     closed = await row_of(tenant, first["id"])
     assert (closed["state"], closed["status_note"]) == ("cancelled", UNKNOWN)
+
+
+@pytest.mark.parametrize("response", ["transient", "persistent", "unknown_execution", "stopping"])
+async def test_dispatch_retries_only_a_failed_endpoint_stop_once(client, tenant, link, gateway, monkeypatch, response):
+    monkeypatch.setattr(runs_http, "STOP_WAIT_SECONDS", 0.5)
+    if response == "unknown_execution":
+        gateway.stop_refusal = response
+    attempts = []
+    post = httpx.AsyncClient.post
+
+    async def stop_request(self, url, **kwargs):
+        if url.endswith("/stop"):
+            attempts.append(url)
+            if response == "persistent" or (response == "transient" and len(attempts) == 1):
+                return httpx.Response(503)
+        return await post(self, url, **kwargs)
+
+    async def execute(run):
+        await run.stop_requested.wait()
+        if response != "stopping":
+            run.finish("cancelled")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", stop_request)
+    monkeypatch.setattr(fake, "_execute", execute)
+    handoff = await _handoff(client, tenant, link, gateway)
+    async with asyncio.timeout(10):
+        dispatching = asyncio.create_task(jobs.drain())
+        while (await row_of(tenant, handoff["id"]))["remote_id"] is None:
+            await asyncio.sleep(0.02)
+        assert (await _cancel(client, handoff))["state"] == "stop_requested"
+        await dispatching
+    row = await row_of(tenant, handoff["id"])
+    assert len(gateway.creates) == 1
+    assert len(attempts) == (2 if response in {"transient", "persistent"} else 1)
+    if response == "transient":
+        assert row["state"] == "cancelled" and gateway.runs[row["remote_id"]].status == "cancelled"
+    else:
+        assert row["state"] == "stop_requested"
+        assert row["error"] == (UNKNOWN if response == "unknown_execution" else None)
+
+
+async def _claim_first(client, tenant, link, gateway):
+    first = await _handoff(client, tenant, link, gateway)
+    agent = await dispatch.load_agent(tenant, (await row_of(tenant, first["id"]))["agent_id"])
+    adapter = dispatch.get_adapter("runs_http")
+    claimed = await dispatch.claim(tenant, agent, link, adapter)
+    second = await service.create_handoff(tenant, agent_id=agent["id"], title="Next", brief="y")
+    return first, second, claimed, agent, adapter
+
+
+@pytest.mark.parametrize(
+    ("submission", "withdrawn"),
+    [
+        ("before", True), ("connect", True), (401, True), (422, True),
+        ("read", False), (408, False), (503, False), (202, False),
+    ],
+)
+async def test_stop_during_submission_releases_only_known_unsent_work(
+    client, tenant, link, gateway, monkeypatch, submission, withdrawn
+):
+    first, second, claimed, agent, adapter = await _claim_first(client, tenant, link, gateway)
+    attempts = []
+
+    async def submit(request):
+        attempts.append(request.url.path)
+        await _cancel(client, first)
+        if submission == "connect":
+            raise httpx.ConnectTimeout("no connection")
+        if submission == "read":
+            raise httpx.ReadTimeout("no reply")
+        return httpx.Response(submission, json={})
+
+    if submission == "before":
+        await _cancel(client, first)
+    monkeypatch.setattr(runs_http, "safe_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(submit)))
+    assert await dispatch.run_adapter(tenant, claimed, agent, link, adapter)
+    assert attempts == ([] if submission == "before" else ["/v1/runs"])
+    row = await row_of(tenant, first["id"])
+    assert row["error"] is None and row["remote_id"] is None
+    next_claim = await dispatch.claim(tenant, agent, link, adapter)
+    if withdrawn:
+        assert row["state"] == "cancelled"
+        assert next_claim["id"] == second["id"]
+    else:
+        assert row["state"] == "stop_requested"
+        assert next_claim is None
+
+
+async def test_stop_before_the_run_id_arrives_still_reaches_the_agent(client, tenant, link, gateway, monkeypatch):
+    first, second, claimed, agent, adapter = await _claim_first(client, tenant, link, gateway)
+    created = adapter._created
+
+    async def stop_before_id(response, key):
+        await _cancel(client, first)
+        return await created(response, key)
+
+    async def execute(run):
+        await run.stop_requested.wait()
+        run.finish("cancelled")
+
+    monkeypatch.setattr(fake, "_execute", execute)
+    monkeypatch.setattr(adapter, "_created", stop_before_id)
+    async with asyncio.timeout(10):
+        assert await dispatch.run_adapter(tenant, claimed, agent, link, adapter)
+    row = await row_of(tenant, first["id"])
+    assert row["state"] == "cancelled" and gateway.stops == [row["remote_id"]]
+    assert (await dispatch.claim(tenant, agent, link, adapter))["id"] == second["id"]
+
+
+@pytest.mark.parametrize(("status", "reason"), [("completed", "completed"), ("failed", "failed"), ("unknown", UNKNOWN)])
+async def test_terminal_result_racing_a_stop_releases_the_slot(
+    client, tenant, link, gateway, monkeypatch, status, reason
+):
+    first, second, claimed, agent, adapter = await _claim_first(client, tenant, link, gateway)
+
+    async def execute(run):
+        run.finish(status)
+
+    async def unavailable(*args):
+        return StopResult(False)
+
+    apply_result = dispatch._apply_result
+
+    async def stop_before_result(*args):
+        await _cancel(client, first)
+        return await apply_result(*args)
+
+    monkeypatch.setattr(fake, "_execute", execute)
+    monkeypatch.setattr(dispatch, "stop_remote", unavailable)
+    monkeypatch.setattr(dispatch, "_apply_result", stop_before_result)
+    assert await dispatch.run_adapter(tenant, claimed, agent, link, adapter)
+    row = await row_of(tenant, first["id"])
+    assert row["state"] == "stop_requested"
+    assert row["error"] and reason in row["error"]
+    assert row["status_note"] == row["error"]
+    assert (await dispatch.claim(tenant, agent, link, adapter))["id"] == second["id"]

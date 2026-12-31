@@ -439,6 +439,13 @@ def _result_payload(output: dict[str, Any] | None) -> dict[str, Any]:
     return payload
 
 
+async def _cancel_unsent(row: dict[str, Any]) -> None:
+    if row["sent_at"] is not None or row["remote_id"] is not None:
+        return  # This attempt was unsent, but a previous one may still be live.
+    note = "Stopped before the agent accepted the run."
+    await service.finalize(row["tenant_id"], row["id"], CANCELLED, reason=note, status_note=note)
+
+
 async def _apply_result(
     tenant_id: UUID, handoff: dict[str, Any], agent: dict[str, Any], adapter: AgentAdapter, result: DispatchResult
 ) -> bool:
@@ -485,32 +492,35 @@ async def _apply_result(
             result.remote_id,
         )
     if result.outcome == "done":
-        await service.finalize(tenant_id, handoff_id, DONE, result=_result_payload(result.output))
+        row, _ = await service.finalize(tenant_id, handoff_id, DONE, result=_result_payload(result.output))
+        if adapter.type == "runs_http" and row["state"] == STOP_REQUESTED:
+            await service.record_unconfirmed_stop(
+                tenant_id, handoff_id, "The run completed, so the stop did not cancel it.", remote_ended=True
+            )
         return True
     if result.outcome == "cancelled":
-        current = await service._require(tenant_id, handoff_id)
-        if current["state"] == STOP_REQUESTED:
+        row, _ = await service.finalize(
+            tenant_id,
+            handoff_id,
+            FAILED,
+            error=result.error or f"{agent['name']} cancelled the run on its side.",
+            reason="Cancelled by the agent.",
+        )
+        if row["state"] == STOP_REQUESTED:
             if result.error_code == "stop_unconfirmed":
                 note = result.error or "The remote agent did not confirm the stop."
                 await service.record_unconfirmed_stop(tenant_id, handoff_id, note, remote_ended=result.remote_ended)
-                return True
-            await service.finalize(
-                tenant_id, handoff_id, CANCELLED, reason="The agent confirmed the stop.", status_note="Stopped."
-            )
-        else:
-            await service.finalize(
-                tenant_id,
-                handoff_id,
-                FAILED,
-                error=result.error or f"{agent['name']} cancelled the run on its side.",
-                reason="Cancelled by the agent.",
-            )
+            elif adapter.type == "runs_http" and result.delivered is False:
+                await _cancel_unsent(row)
+            else:
+                await service.finalize(
+                    tenant_id, handoff_id, CANCELLED, reason="The agent confirmed the stop.", status_note="Stopped."
+                )
         return True
 
     # failed
     error = result.error or f"{agent['name']} could not take this handoff."
-    current = await service._require(tenant_id, handoff_id)
-    if result.retryable and current["state"] == QUEUED and current["dispatch_attempts"] < MAX_DISPATCH_ATTEMPTS:
+    if result.retryable and handoff["dispatch_attempts"] < MAX_DISPATCH_ATTEMPTS:
         # Certain that nothing reached the agent: release the claim; the sweep sends it again.
         note = f"Could not reach {agent['name']}: {error} Trying again shortly."
         async with db.transaction():
@@ -526,9 +536,19 @@ async def _apply_result(
             )
             if released is not None:
                 await service._publish_handoff(released)
-        await service.append_event(tenant_id, handoff_id, "system", {"text": note, "error_code": result.error_code})
-        return False
-    await service.finalize(tenant_id, handoff_id, FAILED, error=error, reason=result.error_code)
+        if released is not None:
+            await service.append_event(tenant_id, handoff_id, "system", {"text": note, "error_code": result.error_code})
+            return False
+        # Stop may have won the race with the retry UPDATE.
+        row = await service._require(tenant_id, handoff_id)
+    else:
+        row, _ = await service.finalize(tenant_id, handoff_id, FAILED, error=error, reason=result.error_code)
+    if adapter.type == "runs_http" and row["state"] == STOP_REQUESTED:
+        if result.retryable or result.delivered is False:
+            await _cancel_unsent(row)
+        elif result.remote_ended:
+            note = "The run failed, so the stop did not cancel it." if result.error_code == "remote_failed" else error
+            await service.record_unconfirmed_stop(tenant_id, handoff_id, note, remote_ended=True)
     return True
 
 
@@ -544,7 +564,10 @@ async def run_adapter(
     handoff_id = handoff["id"]
     cancel = asyncio.Event()
     question_id: str | None = None
-    if (await service._require(tenant_id, handoff_id))["state"] != QUEUED:
+    current = await service._require(tenant_id, handoff_id)
+    if current["state"] != QUEUED:
+        if adapter.type == "runs_http" and current["state"] == STOP_REQUESTED:
+            await _cancel_unsent(current)
         return True
 
     async def on_event(kind: str, data: dict[str, Any]) -> None:
@@ -572,9 +595,11 @@ async def run_adapter(
             return None
         return await _wait_for_answer(tenant_id, handoff_id, current, cancel)
 
-    async def stop_in_progress() -> bool:
+    async def stop_in_progress() -> bool | None:
         row = await service._require(tenant_id, handoff_id)
-        return row["state"] in (STOP_REQUESTED, CANCELLED) and row["remote_id"] is not None
+        if row["state"] == CANCELLED or (row["state"] == STOP_REQUESTED and row["error"] is not None):
+            return None
+        return row["state"] == STOP_REQUESTED and row["remote_id"] is not None
 
     ctx = DispatchContext(
         tenant_id=tenant_id,

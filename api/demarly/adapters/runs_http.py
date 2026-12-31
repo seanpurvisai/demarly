@@ -516,6 +516,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="Could not reach the agent: the connection was refused. Nothing was submitted.",
             error_code="connection_refused",
+            delivered=False,
             retryable=True,
         )
     if kind == "tls":
@@ -523,6 +524,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error=f"The connection failed during TLS. Nothing was submitted. {detail}",
             error_code="tls",
+            delivered=False,
             retryable=False,
         )
     if kind == "dns":
@@ -530,6 +532,7 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="Could not resolve the agent host. Nothing was submitted.",
             error_code="dns",
+            delivered=False,
             retryable=True,
         )
     if kind == "timeout":
@@ -537,12 +540,14 @@ def _connect_result(exc: BaseException, secret: str) -> DispatchResult:
             "failed",
             error="The connection to the agent timed out before the request was accepted. Nothing was submitted.",
             error_code="connection_timeout",
+            delivered=False,
             retryable=True,
         )
     return DispatchResult(
         "failed",
         error=f"Could not connect to the agent. Nothing was submitted. {detail}",
         error_code="connect_failed",
+        delivered=False,
         retryable=True,
     )
 
@@ -795,17 +800,21 @@ class RunsHttpAdapter:
 
     async def dispatch(self, ctx: DispatchContext) -> DispatchResult:
         if ctx.cancel.is_set():
-            return DispatchResult("cancelled", error="Stopped before the run was submitted.")
+            return DispatchResult("cancelled", error="Stopped before the run was submitted.", delivered=False)
         base = _base_url(ctx.config)
         key = _api_key(ctx.config, ctx.secrets)
         if not base:
-            return DispatchResult("failed", error="This agent has no base URL.", error_code="base_url_missing")
+            return DispatchResult(
+                "failed", error="This agent has no base URL.", error_code="base_url_missing", delivered=False
+            )
         if not key:
-            return DispatchResult("failed", error="This agent has no API key.", error_code="api_key_missing")
+            return DispatchResult(
+                "failed", error="This agent has no API key.", error_code="api_key_missing", delivered=False
+            )
         try:
             check_url(base)
         except UnsafeUrlError as exc:
-            return DispatchResult("failed", error=exc.message, error_code="unsafe_url")
+            return DispatchResult("failed", error=exc.message, error_code="unsafe_url", delivered=False)
 
         strategy = _strategy(ctx.config.get("session_strategy"))
         requested_session = _session_for_request(strategy, ctx)
@@ -825,6 +834,8 @@ class RunsHttpAdapter:
                         json=body,
                         headers=_headers(key, accept="application/json", idempotency=idempotency),
                     )
+                except UnsafeUrlError as exc:
+                    return DispatchResult("failed", error=exc.message, error_code="unsafe_url", delivered=False)
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                     return _connect_result(exc, key)
                 except httpx.TimeoutException as exc:
@@ -836,6 +847,7 @@ class RunsHttpAdapter:
                             f"The agent did not answer the submission in time. It was not submitted again. {detail}"
                         ),
                         error_code="timeout",
+                        delivered=False if isinstance(exc, httpx.PoolTimeout) else None,
                         retryable=False,
                     )
                 except httpx.HTTPError as exc:
@@ -879,6 +891,7 @@ class RunsHttpAdapter:
                 "failed",
                 error=f"The API key was rejected (HTTP {response.status_code}).",
                 error_code="unauthorized",
+                delivered=False,
                 retryable=False,
             )
         payload = await _read_json(response)
@@ -888,14 +901,20 @@ class RunsHttpAdapter:
                 "failed",
                 error="The idempotency key was already used with a different request. The run was not submitted again.",
                 error_code="idempotency_conflict",
+                delivered=False,
                 retryable=False,
             )
         if not response.is_success:
-            # A response means the request reached the server. Not a connection refusal.
+            # A gateway error or a timeout can hide an accepted run. Only a definitive
+            # rejection lets a concurrent cancellation withdraw this handoff.
+            rejected = (
+                response.is_client_error and response.status_code != 408 and error.get("code") != "unknown_execution"
+            )
             return DispatchResult(
                 "failed",
                 error=f"The agent rejected the run ({_http_error(response, key)}).",
                 error_code="rejected",
+                delivered=False if rejected else None,
                 retryable=False,
             )
         run_id = ""
@@ -1453,10 +1472,20 @@ class RunsHttpAdapter:
             if follow.terminal is None:
                 # The cancel endpoint sends the stop when it has the remote ID. A cancellation
                 # during submission can beat that write, leaving only this dispatch able to stop.
-                owned = ctx.stop_in_progress is not None and await ctx.stop_in_progress()
-                final = None if owned else await self._stop_quiet(client, base, key, run_id)
-                if final is None:
+                owned = await ctx.stop_in_progress() if ctx.stop_in_progress else False
+                send_stop = owned is False
+                final = None
+                if ctx.stop_in_progress and owned:
                     final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+                    status = _norm_status(final.get("status")) if final else None
+                    if status not in TERMINAL and status != "stopping" and follow.terminal is None:
+                        # The endpoint can settle a stop (e.g. unknown_execution) even
+                        # when polling still says running. Otherwise try once ourselves.
+                        send_stop = await ctx.stop_in_progress() is not None
+                if send_stop and follow.terminal is None:
+                    final = await self._stop_quiet(client, base, key, run_id)
+                    if final is None and follow.terminal is None:
+                        final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
                 if final is not None:
                     _take_session(follow, final)
                     status = _norm_status(final.get("status"))
@@ -1527,6 +1556,7 @@ class RunsHttpAdapter:
         if terminal.status in TERMINAL_OK:
             return DispatchResult(
                 "done",
+                remote_ended=True,
                 output={"text": text},
                 remote_id=run_id,
                 session_id=session_id,
@@ -1538,6 +1568,7 @@ class RunsHttpAdapter:
                 output={"text": text} if text else None,
                 error=_redact(_error_text(terminal.payload, "The agent cancelled the run."), key),
                 error_code="cancelled",
+                remote_ended=True,
                 retryable=False,
                 remote_id=run_id,
                 session_id=session_id,
@@ -1573,6 +1604,7 @@ class RunsHttpAdapter:
             "failed",
             error=error,
             error_code=error_code,
+            remote_ended=follow.terminal is not None,
             retryable=False,
             remote_id=run_id,
             session_id=_session_to_return(strategy, requested_session, follow.remote_session),
