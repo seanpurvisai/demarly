@@ -26,6 +26,12 @@ async def sync_managed_run(job: Job) -> None:
         raise JobRetry("The managed run is still open.", delay=2.0)
 
 
+@job_handler(dispatch.STOP_CHECK_JOB, max_attempts=40, timeout=10, backoff=2.0, backoff_max=30.0)
+async def check_http_stop(job: Job) -> None:
+    if not await dispatch.check_http_stop(job.tenant_id, UUID(job.payload["handoff_id"]), job.payload["scope"]):
+        raise JobRetry("The HTTP stop is still pending.")
+
+
 @job_handler("handoffs.nudge", max_attempts=1, timeout=60)
 async def nudge_agent(job: Job) -> None:
     await dispatch.nudge(job.tenant_id, UUID(job.payload["handoff_id"]), str(job.payload.get("reason") or ""))

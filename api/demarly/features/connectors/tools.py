@@ -279,7 +279,9 @@ async def connectors_result(ctx: McpContext, args: ResultArgs) -> dict:
         "error": found["error"],
         "result": found["result"],
     }
-    if found["result"] is not None:
+    if warning := approvals.write_warning(found):
+        out["note"] = warning
+    elif found["result"] is not None:
         out["note"] = UNTRUSTED_NOTE
     return out
 

@@ -296,6 +296,16 @@ async def resolve_connected_requests(
     return len(resolved)
 
 
+def write_warning(row: dict[str, Any]) -> str | None:
+    """Give agents the same guidance whether they poll a request or read a handoff."""
+    if row["kind"] == "connector_write" and row["status"] in {"approved", "failed"}:
+        return (
+            "No successful result is recorded. The app may have applied the change. "
+            "Do not repeat the write. Ask the owner to check the connected app first."
+        )
+    return None
+
+
 async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:
     if not out.get("handoff_id") or not services.available(HANDOFF_NOTE):
         return
@@ -308,40 +318,48 @@ async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:
         "result": out.get("result"),
         "error": out.get("error"),
     }
+    if warning := write_warning(out):
+        data["note"] = warning
     try:
         await services.call(HANDOFF_NOTE, tenant_id, UUID(out["handoff_id"]), kind="approval", data=data)
     except Exception:
+        if out["status"] == "approved":
+            raise  # Roll back the claim. No provider call has happened yet.
         logger.exception("could not post approval %s to its handoff", out["public_id"])
 
 
 async def decide_approval(tenant_id: UUID, approval_id: UUID, *, approve: bool, decided_by: UUID) -> dict:
     """Approve (and execute) or reject. Raises Conflict when the approval is no longer pending."""
-    claimed = await db.fetchrow(
-        """
-        UPDATE approvals SET status = $3, decided_by = $4, decided_at = now(), updated_at = now()
-        WHERE tenant_id = $1 AND id = $2 AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
-        RETURNING id
-        """,
-        tenant_id,
-        approval_id,
-        "approved" if approve else "rejected",
-        decided_by,
-    )
+    # Commit the warning with the claim, before any provider side effect. An interrupted
+    # process cannot post a final outcome, and a second decision must never rerun the call.
+    async with db.transaction():
+        claimed = await db.fetchrow(
+            """
+            UPDATE approvals SET status = $3, decided_by = $4, decided_at = now(), updated_at = now()
+            WHERE tenant_id = $1 AND id = $2 AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
+            RETURNING id
+            """,
+            tenant_id,
+            approval_id,
+            "approved" if approve else "rejected",
+            decided_by,
+        )
+        row = await _load(tenant_id, approval_id)
+        if claimed and approve and row and row["kind"] == "connector_write":
+            await _post_handoff_note(tenant_id, await _publish(tenant_id, row))
+
+    if row is None:
+        raise NotFound("Approval not found.")
     if claimed is None:
-        current = await _load(tenant_id, approval_id)
-        if current is None:
-            raise NotFound("Approval not found.")
-        if current["status"] == "pending":  # past its expiry
+        if row["status"] == "pending":  # past its expiry
             await expire_overdue(tenant_id)
             raise Conflict("This approval has expired.", code="approval_expired")
         raise Conflict(
-            f"This approval is already {current['status']}.",
+            f"This approval is already {row['status']}.",
             code="already_decided",
-            details={"status": current["status"]},
+            details={"status": row["status"]},
         )
 
-    row = await _load(tenant_id, approval_id)
-    assert row is not None
     if approve:
         if row["kind"] == "connector_write":
             status, result, error = await _run_connector_write(tenant_id, row, decided_by)

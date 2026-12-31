@@ -980,6 +980,10 @@ async def cancel_handoff(tenant_id: UUID, handoff_id: UUID, *, requested_by: UUI
             reason=reason,
             fields={"status_note": reason if withdrawn else STOP_NOTE},
         )
+        if row["state"] == STOP_REQUESTED and row["remote_id"]:
+            # Commit the follow-up with the stop, even if the API exits during the foreground wait.
+            agent = await dispatch.load_agent(tenant_id, row["agent_id"])
+            await dispatch.schedule_stop_check(tenant_id, handoff_id, row["remote_id"], agent)
     await log_activity(
         tenant_id,
         actor_type="user" if requested_by else "system",
@@ -1069,6 +1073,8 @@ async def post_handoff_note(tenant_id: UUID, handoff_id: UUID, *, kind: str, dat
     async with db.transaction():
         event = await append_event(tenant_id, handoff_id, kind, payload)
         if kind == "approval" and event is not None:
+            if payload.get("status") == "approved" and payload.get("kind") == "connector_write":
+                return  # Interim warning for the inbox. Only the outcome gets a Desk card and nudge.
             row = await _require(tenant_id, handoff_id)
             status = str(payload.get("status") or "updated")
             await _thread_message(row, kind="approval", body=f"Approval {status}.", data=payload)
@@ -1080,10 +1086,13 @@ async def read_approvals(tenant_id: UUID, handoff_id: UUID) -> list[dict[str, An
     """Return recent approval outcomes and mark those events seen for inbox notifications."""
     rows = await db.fetch(
         """
-        WITH recent AS (
-            SELECT id, handoff_id, seq, kind, data, created_at FROM handoff_events
+        WITH latest AS (
+            SELECT DISTINCT ON (coalesce(data->>'approval_id', id::text))
+                   id, handoff_id, seq, kind, data, created_at FROM handoff_events
             WHERE tenant_id = $1 AND handoff_id = $2 AND kind = 'approval'
-            ORDER BY seq DESC LIMIT 20
+            ORDER BY coalesce(data->>'approval_id', id::text), seq DESC
+        ), recent AS (
+            SELECT * FROM latest ORDER BY seq DESC LIMIT 20
         ), mark_seen AS (
             UPDATE handoffs SET last_approval_read_seq = latest.seq
             FROM (SELECT max(seq) AS seq FROM recent) latest

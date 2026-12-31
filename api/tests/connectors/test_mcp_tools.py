@@ -161,7 +161,9 @@ async def test_write_with_approval_then_approve(
         decided = await approvals.decide_approval(
             tenant, UUID(needs_you["id"]), approve=True, decided_by=principal.user_id
         )
+        claimed_event = await next_event(sub, "approval")
         decided_event = await next_event(sub, "approval")
+    assert claimed_event.payload["approval"]["status"] == "approved"
     assert decided["status"] == "executed" and decided["error"] is None
     assert decided["result"]["data"]["status"] == "sent" and decided["decided_at"]
     assert decided_event.payload["approval"]["status"] == "executed"
@@ -171,6 +173,125 @@ async def test_write_with_approval_then_approve(
     sent = await connectors_execute(ctx, ExecuteArgs(tool="MAIL_LIST_MESSAGES", arguments={"folder": "sent"}))
     assert "Hello" in [m["subject"] for m in sent["data"]["messages"]]
     assert await approvals.list_pending(tenant) == []
+
+
+async def test_mail_lists_newest_writes_before_seed_messages(connect, make_link, ctx_for, grant, set_write_policy):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"MAIL_{tool}", arguments=arguments)))["data"]
+
+    for folder, tool, id_key in (("sent", "SEND_EMAIL", "message_id"), ("drafts", "CREATE_DRAFT", "draft_id")):
+        seeded = await execute("LIST_MESSAGES", folder=folder)
+        older = await execute(tool, **SEND)
+        newer = await execute(tool, **(SEND | {"subject": "Latest"}))
+        listed = await execute("LIST_MESSAGES", folder=folder)
+        assert [message["id"] for message in listed["messages"]] == [
+            newer[id_key],
+            older[id_key],
+            *(message["id"] for message in seeded["messages"]),
+        ]
+        limited = await execute("LIST_MESSAGES", folder=folder, limit=1)
+        assert limited["messages"] == listed["messages"][:1]
+
+    inbox = await execute("LIST_MESSAGES", limit=2)
+    assert [message["id"] for message in inbox["messages"]] == ["msg_0001", "msg_0002"]
+
+
+async def test_calendar_rejects_invalid_ranges_and_preserves_event(
+    connect, make_link, ctx_for, grant, set_write_policy
+):
+    await connect("calendar")
+    link = await make_link()
+    await grant(link, "calendar", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"CALENDAR_{tool}", arguments=arguments)))["data"]
+
+    day = "2026-04-01"
+    times = {"start": f"{day}T10:00", "end": f"{day}T12:00"}
+    for bad_start in ("2026-02-29T10:00", f"{day}T24:00"):
+        with pytest.raises(McpToolError, match="start must be a valid date and time"):
+            await execute("CREATE_EVENT", title="Meeting", **(times | {"start": bad_start}))
+    created = (await execute("CREATE_EVENT", title="Meeting", **times))["event"]
+    event_id = created["id"]
+    assert created["attendees"] == []
+
+    for changes in ({"end": f"{day}T09:00"}, {"start": times["end"]}):
+        with pytest.raises(McpToolError, match="end must be after start"):
+            await execute("UPDATE_EVENT", event_id=event_id, title="Invalid update", **changes)
+        assert (await execute("LIST_EVENTS", date=day))["events"] == [created]
+
+    results = await asyncio.gather(
+        execute("UPDATE_EVENT", event_id=event_id, start=f"{day}T11:30"),
+        execute("UPDATE_EVENT", event_id=event_id, end=f"{day}T11:00"),
+        return_exceptions=True,
+    )
+    [failed] = [result for result in results if isinstance(result, McpToolError)]
+    [updated] = [result["event"] for result in results if isinstance(result, dict)]
+    assert failed.code == "execution_failed"
+    assert updated["start"] < updated["end"]
+    assert (await execute("LIST_EVENTS", date=day))["events"] == [updated]
+
+
+async def test_calendar_holds_the_event_lock_from_read_to_update(tenant, db, monkeypatch):
+    from demarly.features.connectors import fake_provider as sample
+
+    event = {"title": "Meeting", "start": "2026-04-01T10:00", "end": "2026-04-01T11:00"}
+    created = (await sample.calendar_create_event(tenant, event))["event"]
+    get = sample._get
+
+    async def can_lock():
+        async with db.get_pool().acquire() as other:
+            return await other.fetchval(
+                """SELECT true FROM connector_fake_records
+                   WHERE tenant_id = $1 AND toolkit = 'calendar' AND collection = 'events' AND record_key = $2
+                   FOR UPDATE SKIP LOCKED""",
+                tenant,
+                created["id"],
+            )
+
+    async def read_locked(*args, **kwargs):
+        row = await get(*args, **kwargs)
+        assert await can_lock() is None
+        return row
+
+    monkeypatch.setattr(sample, "_get", read_locked)
+    assert await can_lock()
+    await sample.calendar_update_event(tenant, {"event_id": created["id"], "title": "Updated"})
+    assert await can_lock()
+
+
+async def test_calendar_free_slots_validate_inputs_and_handle_overnight_events(
+    connect, make_link, ctx_for, grant, set_write_policy
+):
+    await connect("calendar")
+    link = await make_link()
+    await grant(link, "calendar", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"CALENDAR_{tool}", arguments=arguments)))["data"]
+
+    day = "2026-04-02"
+    with pytest.raises(McpToolError, match="duration_minutes must be between 1 and 480"):
+        await execute("FIND_FREE_SLOTS", date=day, duration_minutes=0)
+    for tool in ("LIST_EVENTS", "FIND_FREE_SLOTS"):
+        with pytest.raises(McpToolError, match="date must be a valid day"):
+            await execute(tool, date="2026-04-31")
+
+    await execute("CREATE_EVENT", title="Overnight", start="2026-04-01T22:00", end=f"{day}T10:00")
+    await execute("CREATE_EVENT", title="Overnight", start=f"{day}T11:00", end="2026-04-03T08:00")
+    free = await execute("FIND_FREE_SLOTS", date=day)
+    assert free["duration_minutes"] == 30
+    assert free["slots"] == [
+        {"start": f"{day}T10:00", "end": f"{day}T10:30"},
+        {"start": f"{day}T10:30", "end": f"{day}T11:00"},
+    ]
 
 
 async def test_reject(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
@@ -185,6 +306,63 @@ async def test_reject(connect, make_link, ctx_for, grant, principal, tenant, fak
     assert outcome["status"] == "rejected"
     with pytest.raises(Conflict):
         await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+
+
+async def test_lost_write_confirmation_is_visible_but_not_replayed(
+    connect, make_link, ctx_for, grant, principal, tenant, fake_provider, monkeypatch, client
+):
+    from demarly import db, jobs
+    from demarly.features.handoffs import service as handoffs
+    from demarly.features.handoffs.tools import (
+        IdArgs,
+        InboxArgs,
+        ProgressArgs,
+        handoff_inbox,
+        handoff_progress,
+        handoff_read,
+    )
+    from tests.handoffs.support import make_agent
+
+    await connect("tasks")
+    link = await make_link()
+    await grant(link, "tasks", "read_write")
+    ctx = ctx_for(link)
+    agent = await make_agent(tenant, link=link)
+    handoff = await handoffs.create_handoff(tenant, agent_id=agent["id"], title="Review", brief="Check once")
+    await jobs.drain()
+    await handoffs.advance(tenant, handoff["id"], "working")
+    ref = handoff["public_id"]
+    request = await connectors_execute(
+        ctx, ExecuteArgs(tool="TASKS_CREATE_TASK", arguments={"title": "Check once"}, handoff=ref)
+    )
+    [row] = await approvals.list_pending(tenant)
+    original = fake_provider.execute
+
+    async def disconnected(*args, **kwargs):
+        assert not db.in_transaction()
+        await original(*args, **kwargs)
+        raise asyncio.CancelledError
+
+    execute = AsyncMock(side_effect=disconnected)
+    monkeypatch.setattr(fake_provider, "execute", execute)
+    with pytest.raises(asyncio.CancelledError):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+
+    response = await client.get("/api/approvals?status=approved")
+    assert [r["id"] for r in response.json()] == [row["id"]]
+    result = await connectors_result(ctx, ResultArgs(request_id=request["request_id"]))
+    assert result["status"] == "approved" and result["result"] is None
+    assert "Do not repeat" in result["note"]
+    assert [item["kind"] for item in (await handoff_inbox(ctx, InboxArgs()))["items"]] == ["follow_up"]
+    detail = await handoff_read(ctx, IdArgs(id=ref))
+    progress = await handoff_progress(ctx, ProgressArgs(id=ref, message="Checking the result"))
+    for view in (detail, progress):
+        [event] = view["approvals"]
+        assert event["data"]["status"] == "approved" and event["data"]["note"] == result["note"]
+    assert (await handoff_inbox(ctx, InboxArgs()))["items"] == []
+    with pytest.raises(Conflict):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    execute.assert_awaited_once()
 
 
 async def test_double_approve_executes_once(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
@@ -251,6 +429,7 @@ async def test_failed_execution_is_stored(connect, make_link, ctx_for, grant, pr
     assert decided["status"] == "failed" and "task_9999" in decided["error"]
     outcome = await connectors_result(ctx_for(link), ResultArgs(request_id=pending["request_id"]))
     assert outcome["status"] == "failed" and outcome["error"]
+    assert "Do not repeat" in outcome["note"]
 
 
 async def test_execution_failure_on_read_raises(connect, make_link, ctx_for):
@@ -407,7 +586,8 @@ async def test_handoff_outcome_is_posted(connect, make_link, ctx_for, grant, pri
 
     with override_service("demarly.features.handoffs.service.post_handoff_note", fake_note):
         await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
-    [(t, h, kind, data)] = notes
+    [(_, _, _, warning), (t, h, kind, data)] = notes
+    assert warning["status"] == "approved" and "Do not repeat" in warning["note"]
     assert (t, h, kind) == (tenant, handoff_id, "approval")
     assert data["status"] == "executed" and data["request_id"] == pending["request_id"]
 
