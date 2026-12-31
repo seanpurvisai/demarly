@@ -5,6 +5,7 @@ import pytest
 
 from demarly.features.desk import service as desk
 from demarly.features.orchestrator import model
+from demarly.features.orchestrator.rules import ThreadContext
 from demarly.features.orchestrator.service import route_message
 from demarly.testing import override_service
 
@@ -249,8 +250,20 @@ async def test_model_receives_recent_complete_messages_in_a_long_thread(client, 
     assert content.count("</routing_data>") == 3
 
 
-def test_recent_summary_boundaries():
-    assert model._recent_summary("first\nlast", 10) == "first\nlast"
-    assert model._recent_summary("first\nlast", 4) == "last"
-    assert model._recent_summary("first\nlast", 6) == "last"
-    assert model._recent_summary("first and last", 4) == "last"
+@pytest.mark.parametrize(
+    ("recap", "expected"),
+    [
+        ("first\nlast", "first\nlast"),
+        ("first\n" + "x" * 650, "x" * 650),
+        ("x" * 650 + "\nlast", "last"),
+        ("x" * 651 + "!", "x" * 649 + "!"),
+        ("x" * 634 + "</routing_data>!", "x" * 633 + "<\\/routing_data>!"),
+        ("old\n" + "y" * 630 + "</routing_data>!", "y" * 630 + "<\\/routing_data>!"),
+    ],
+)
+def test_recent_summary_boundaries(recap, expected):
+    content = model._input("Hello", ThreadContext(summary=recap), [])
+    summary = content.split("Thread summary:\n<routing_data>\n")[1].split("\n</routing_data>")[0]
+    assert summary == expected
+    assert len(summary) <= 650
+    assert content.count("</routing_data>") == 3

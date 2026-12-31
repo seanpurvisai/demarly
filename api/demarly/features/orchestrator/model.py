@@ -36,19 +36,6 @@ class ModelResult:
     outcome: str = "error"
 
 
-def _recent_summary(summary: str, limit: int) -> str:
-    """The Desk recap is oldest first, one message per line. Keep the newest complete messages."""
-    if len(summary) <= limit:
-        return summary
-    start = len(summary) - limit
-    if summary[start - 1] != "\n":
-        # A single overlong line still contributes its most recent text.
-        boundary = summary.find("\n", start, len(summary) - 1)
-        if boundary >= 0:
-            start = boundary + 1
-    return summary[start:]
-
-
 def _input(text: str, thread: ThreadContext, cards: list[Card]) -> str:
     # Short card fields keep the single call small. Wrapping the whole JSON also delimits names,
     # locations and titles without changing the exact names the model is allowed to return.
@@ -66,11 +53,11 @@ def _input(text: str, thread: ThreadContext, cards: list[Card]) -> str:
     ]
     tag = "routing_data"
     return "\n".join(
-        f"{field}:\n{wrap_untrusted(value, tag=tag, max_length=limit)}"
-        for field, value, limit in [
-            ("User message", text, 1600),
-            ("Thread summary", _recent_summary(thread.summary, 650), 650),
-            ("Agent cards", json.dumps(records, ensure_ascii=False), 8400),
+        f"{field}:\n{wrap_untrusted(value, tag=tag, max_length=limit, keep_recent_lines=recent)}"
+        for field, value, limit, recent in [
+            ("User message", text, 1600, False),
+            ("Thread summary", thread.summary, 650, True),
+            ("Agent cards", json.dumps(records, ensure_ascii=False), 8400, False),
         ]
     )
 
