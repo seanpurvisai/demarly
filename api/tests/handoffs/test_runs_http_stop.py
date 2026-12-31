@@ -1,0 +1,99 @@
+"""Stopping a handoff over REST, with the real runs_http adapter and a fake Hermes gateway."""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import UUID
+
+import pytest
+
+from demarly import jobs
+from demarly import secrets as secret_store
+from demarly.features.handoffs import service
+from tests.adapters import runs_http_fake as fake
+from tests.handoffs.support import events_of, make_agent, row_of
+
+UNKNOWN = "Hermes could not confirm the execution outcome. Resolve the unknown run in Hermes before retrying."
+CONFIRMED = "The agent confirmed that the run was cancelled."
+
+
+@pytest.fixture
+async def gateway(monkeypatch):
+    monkeypatch.setattr(fake, "TERMINAL", fake.TERMINAL | {"execution_unknown", "timed_out"})
+    server = fake.Gateway()
+    await server.start()
+    try:
+        yield server
+    finally:
+        await server.stop()
+
+
+async def _handoff(client, tenant, link, gateway) -> dict:
+    agent = await make_agent(
+        tenant, name="Runner", link=link, adapter_type="runs_http", adapter_config={"base_url": gateway.base_url}
+    )
+    await secret_store.put_secret(tenant, f"agent/{agent['id']}/api_key", gateway.key)
+    created = await client.post("/api/handoffs", json={"agent_id": str(agent["id"]), "title": "Review", "brief": "x"})
+    assert created.status_code == 201, created.text
+    handoff = created.json()
+    return {**handoff, "id": UUID(handoff["id"])}
+
+
+async def _cancel(client, handoff) -> dict:
+    response = await client.post(f"/api/handoffs/{handoff['public_id']}/cancel")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "note"),
+    [
+        ("unknown", "stop_requested", UNKNOWN),
+        ("execution_unknown", "stop_requested", UNKNOWN),
+        ("timed_out", "stop_requested", "Hermes reported that the run timed out."),
+        ("completed", "stop_requested", "The run completed, so the stop did not cancel it."),
+        ("cancelled", "cancelled", CONFIRMED),
+    ],
+)
+async def test_stopping_a_handoff_whose_run_already_ended(client, tenant, link, gateway, status, state, note):
+    handoff = await _handoff(client, tenant, link, gateway)
+    run = fake.Run(session_id=None, task="")
+    run.finish(status)
+    gateway.runs[run.id] = run
+    # The dispatch that sent this run is gone, for example after a restart. Only the row knows the run.
+    await service.transition(tenant, handoff["id"], "sent", fields={"remote_id": run.id})
+
+    stopped = await _cancel(client, handoff)
+    assert (stopped["state"], stopped["status_note"]) == (state, note)
+    assert not gateway.stops and not gateway.creates
+    if state == "stop_requested":
+        assert (await events_of(tenant, handoff["id"]))[-1]["data"] == {"text": note, "stop_confirmed": False}
+
+
+@pytest.mark.parametrize(
+    ("final", "state"), [("cancelled", "cancelled"), ("unknown", "stop_requested"), ("completed", "stop_requested")]
+)
+async def test_stopping_a_live_run_reports_how_it_ended(client, tenant, link, gateway, monkeypatch, final, state):
+    working = asyncio.Event()
+
+    async def execute(run):
+        run.emit("message.delta", delta="Working")
+        working.set()
+        await run.stop_requested.wait()
+        await asyncio.sleep(0.2)
+        run.finish(final)
+
+    monkeypatch.setattr(fake, "_execute", execute)
+    handoff = await _handoff(client, tenant, link, gateway)
+    dispatching = asyncio.create_task(jobs.drain())
+    async with asyncio.timeout(15):
+        await working.wait()
+        while (await row_of(tenant, handoff["id"]))["remote_id"] is None:
+            await asyncio.sleep(0.02)
+        await _cancel(client, handoff)
+        await dispatching
+    row = await row_of(tenant, handoff["id"])
+    assert row["state"] == state
+    assert set(gateway.stops) == set(gateway.runs) == {row["remote_id"]} and len(gateway.creates) == 1
+    unconfirmed = [event for event in await events_of(tenant, handoff["id"]) if "stop_confirmed" in event["data"]]
+    assert bool(unconfirmed) is (state == "stop_requested")

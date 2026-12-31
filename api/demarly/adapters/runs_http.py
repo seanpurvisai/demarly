@@ -50,6 +50,7 @@ PROBE_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 POLL_SECONDS = 0.4
 RECONNECT_SECONDS = 0.3
 STOP_WAIT_SECONDS = 5.0
+STOP_CHECK_SECONDS = 2.0
 SSE_DRAIN_SECONDS = 1.0
 COALESCE_CHARS = 160
 COALESCE_SECONDS = 0.5
@@ -398,6 +399,20 @@ def _outcome_error(status: str | None, payload: Mapping[str, Any]) -> str | None
         reason = "Hermes reported that the run timed out."
         return f"{reason} {detail.strip()}".strip() if isinstance(detail, str) else reason
     return None
+
+
+def _stop_outcome(payload: Mapping[str, Any] | None) -> StopResult:
+    """What the run's last status says about a requested stop. Only a cancelled run confirms it."""
+    status = _norm_status(payload.get("status")) if payload else None
+    if status in TERMINAL_CANCELLED:
+        return StopResult(True, "The agent confirmed that the run was cancelled.")
+    if payload and (reason := _outcome_error(status, payload)):
+        return StopResult(False, reason)
+    if status in TERMINAL_OK:
+        return StopResult(False, "The run completed, so the stop did not cancel it.")
+    if status in TERMINAL_FAILED:
+        return StopResult(False, "The run failed, so the stop did not cancel it.")
+    return StopResult(False, "Stop was requested. The agent had not reached cancelled before the wait ended.")
 
 
 def _question_from(name: str, payload: Mapping[str, Any]) -> _Question | None:
@@ -837,6 +852,7 @@ class RunsHttpAdapter:
                     return created
                 run_id, follow_session = created
                 logger.info("runs_http run %s accepted", run_id)
+                follow = _Follow(deadline=time.monotonic() + timeout, remote_session=follow_session)
                 try:
                     await ctx.on_event("state", {"state": "sent", "remote_id": run_id})
                     return await self._follow(
@@ -845,13 +861,13 @@ class RunsHttpAdapter:
                         base,
                         key,
                         run_id,
-                        time.monotonic() + timeout,
+                        follow,
                         strategy,
                         requested_session,
-                        follow_session,
                     )
                 except asyncio.CancelledError:
-                    await self._stop_quiet(client, base, key, run_id)
+                    if follow.terminal is None:  # A run that already ended must not receive a stop.
+                        await self._stop_quiet(client, base, key, run_id)
                     raise
         except UnsafeUrlError as exc:
             return DispatchResult("failed", error=exc.message, error_code="unsafe_url")
@@ -909,12 +925,11 @@ class RunsHttpAdapter:
         base: str,
         key: str,
         run_id: str,
-        deadline: float,
+        follow: _Follow,
         strategy: str,
         requested_session: str | None,
-        remote_session: str | None,
     ) -> DispatchResult:
-        follow = _Follow(deadline=deadline, remote_session=remote_session)
+        deadline = follow.deadline
         stop = asyncio.Event()
 
         async def watch_cancel() -> None:
@@ -1435,8 +1450,9 @@ class RunsHttpAdapter:
             )
         if follow.cancel_requested and (follow.terminal is None or follow.terminal.status not in TERMINAL_OK):
             if follow.terminal is None:  # A run that already ended must not receive a stop.
-                await self._stop_quiet(client, base, key, run_id)
-                final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+                final = await self._stop_quiet(client, base, key, run_id)
+                if final is None:
+                    final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
                 if final is not None:
                     _take_session(follow, final)
                     status = _norm_status(final.get("status"))
@@ -1445,32 +1461,35 @@ class RunsHttpAdapter:
             usage = parse_usage(follow.terminal.payload if follow.terminal else None)
             await self._report_usage(ctx, usage)
             text = _output_text(follow.terminal.payload if follow.terminal else {}, follow.chunks)
-            confirmed = follow.terminal is not None and follow.terminal.status in TERMINAL_CANCELLED
-            reason = _outcome_error(follow.terminal.status, follow.terminal.payload) if follow.terminal else None
+            # The event payload can lack the status that its name carries.
+            stopped = _stop_outcome(
+                {**follow.terminal.payload, "status": follow.terminal.status} if follow.terminal else None
+            )
             return DispatchResult(
                 "cancelled",
                 output={"text": text} if text else None,
-                error=None
-                if confirmed
-                else _redact(reason, key)
-                if reason
-                else "Stop was requested. The agent had not reached cancelled before the wait ended.",
-                error_code=None if confirmed else "stop_unconfirmed",
+                error=None if stopped.confirmed else _redact(stopped.message, key),
+                error_code=None if stopped.confirmed else "stop_unconfirmed",
                 retryable=False,
                 remote_id=run_id,
                 session_id=_session_to_return(strategy, requested_session, follow.remote_session),
                 usage=usage,
             )
         if follow.timed_out and (follow.terminal is None or follow.terminal.status not in TERMINAL):
-            await self._stop_quiet(client, base, key, run_id)
-            final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
+            final = await self._stop_quiet(client, base, key, run_id)
+            if final is None:
+                final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
             if final is not None:
                 _take_session(follow, final)
             usage = parse_usage(final)
             await self._report_usage(ctx, usage)
             seconds = _timeout_seconds(ctx.config)
-            cancelled = final is not None and _norm_status(final.get("status")) in TERMINAL_CANCELLED
-            stop_detail = "The agent confirmed cancellation." if cancelled else "Remote stop was not confirmed."
+            status = _norm_status(final.get("status")) if final else None
+            if status in TERMINAL_CANCELLED:
+                stop_detail = "The agent confirmed cancellation."
+            else:
+                reason = _outcome_error(status, final) if final else None
+                stop_detail = _redact(reason, key) if reason else "Remote stop was not confirmed."
             return self._failed(
                 follow,
                 strategy,
@@ -1586,16 +1605,44 @@ class RunsHttpAdapter:
             except TimeoutError:
                 pass
 
-    async def _stop_quiet(self, client: httpx.AsyncClient, base: str, key: str, run_id: str) -> bool:
+    async def _request_stop(
+        self, client: httpx.AsyncClient, base: str, key: str, run_id: str
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Stop a run unless it already ended. Returns `(final status, refusal)`.
+
+        Both are None when the agent accepted the stop and the run has yet to end. A run whose status
+        cannot be read may still be live, so it gets the stop.
+        """
+        headers = _headers(key, accept="application/json")
+        try:
+            async with asyncio.timeout(STOP_CHECK_SECONDS):
+                response = await client.get(_join_url(base, f"/v1/runs/{run_id}"), headers=headers)
+        except (TimeoutError, httpx.HTTPError):
+            pass
+        else:
+            payload = await _read_json(response) if response.is_success else None
+            if payload is not None and _norm_status(payload.get("status")) in TERMINAL:
+                return payload, None
+        response = await client.post(_join_url(base, f"/v1/runs/{run_id}/stop"), headers=headers)
+        payload = await _read_json(response) or {}
+        if not response.is_success:
+            error = _as_dict(payload.get("error")) or {}
+            if response.status_code == 409 and error.get("code") == "unknown_execution":
+                return {"status": "execution_unknown"}, None  # It became uncertain after the check.
+            return None, _http_error(response, key)
+        # The run can end between the check and the stop. Hermes then answers with its final status.
+        return (payload if _norm_status(payload.get("status")) in TERMINAL else None), None
+
+    async def _stop_quiet(
+        self, client: httpx.AsyncClient, base: str, key: str, run_id: str
+    ) -> dict[str, Any] | None:
+        """Best-effort stop. Returns the final status when the run is already known to have ended."""
         try:
             async with asyncio.timeout(STOP_WAIT_SECONDS):
-                response = await client.post(
-                    _join_url(base, f"/v1/runs/{run_id}/stop"),
-                    headers=_headers(key, accept="application/json"),
-                )
+                final, _ = await self._request_stop(client, base, key, run_id)
         except (TimeoutError, httpx.HTTPError):
-            return False
-        return response.is_success
+            return None
+        return final
 
     async def stop(self, ctx: StopContext) -> StopResult:
         remote_id = ctx.remote_id or (ctx.handoff or {}).get("remote_id")
@@ -1613,10 +1660,10 @@ class RunsHttpAdapter:
             return StopResult(confirmed=False, message=exc.message)
         try:
             async with safe_client(timeout=PROBE_TIMEOUT) as client:
-                response = await client.post(
-                    _join_url(base, f"/v1/runs/{remote_id.strip()}/stop"),
-                    headers=_headers(key, accept="application/json"),
-                )
+                run_id = remote_id.strip()
+                final, refusal = await self._request_stop(client, base, key, run_id)
+                if final is None and refusal is None:
+                    final = await self._wait_terminal(client, base, key, run_id, STOP_WAIT_SECONDS)
         except httpx.HTTPError as exc:
             kind = _connect_kind(exc)
             if kind == "tls":
@@ -1626,9 +1673,10 @@ class RunsHttpAdapter:
             else:
                 message = f"Stop was not confirmed ({type(exc).__name__})."
             return StopResult(confirmed=False, message=message)
-        if not response.is_success:
-            return StopResult(confirmed=False, message=f"Stop was not acknowledged ({_http_error(response, key)}).")
-        return StopResult(confirmed=True, message="The remote run acknowledged the stop.")
+        if refusal is not None:
+            return StopResult(confirmed=False, message=f"Stop was not acknowledged ({refusal}).")
+        outcome = _stop_outcome(final)
+        return StopResult(outcome.confirmed, _redact(outcome.message, key))
 
 
 def _tool_call(payload: Mapping[str, Any]) -> dict[str, Any]:

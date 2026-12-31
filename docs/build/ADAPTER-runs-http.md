@@ -151,9 +151,11 @@ The adapter coalesces text deltas, preserves tool names and result previews, and
 prompts to the dispatch engine's `question` and `state: needs_input` events. The engine waits
 for a Desk reply using its existing `answer_question` callback. Stop, timeout and remote
 settlement interrupt the wait. A missing callback or malformed local reply stops the run and
-fails the handoff. A user stop is acknowledged separately from confirming a cancelled remote
-status, which the adapter polls for up to five seconds. A timeout attempts remote stop and ends
-the local attempt as failed. The adapter retries only errors known to precede submission, such
+fails the handoff. Before any stop, including on shutdown, the adapter reads the run status and
+sends nothing to a run that has ended. It still sends the stop when the status cannot be read,
+because the run may be live. An accepted stop is not a confirmation: the adapter polls for up to
+five seconds, and only a cancelled remote status confirms the stop. Otherwise the handoff stays
+`stop_requested` with the reason. A timeout attempts remote stop and ends the local attempt as failed. The adapter retries only errors known to precede submission, such
 as connection refused, DNS failure or connect timeout.
 
 For existing compatible agents the adapter still accepts legacy capability maps or lists,
