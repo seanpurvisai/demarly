@@ -980,6 +980,10 @@ async def cancel_handoff(tenant_id: UUID, handoff_id: UUID, *, requested_by: UUI
             reason=reason,
             fields={"status_note": reason if withdrawn else STOP_NOTE},
         )
+        if row["state"] == STOP_REQUESTED and row["remote_id"]:
+            # Commit the follow-up with the stop, even if the API exits during the foreground wait.
+            agent = await dispatch.load_agent(tenant_id, row["agent_id"])
+            await dispatch.schedule_stop_check(tenant_id, handoff_id, row["remote_id"], agent)
     await log_activity(
         tenant_id,
         actor_type="user" if requested_by else "system",
