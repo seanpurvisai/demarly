@@ -258,6 +258,27 @@ test("an uncertain provider outcome never sends a second model request", async (
   }
 });
 
+test("a truncated tool call cannot trigger a second turn in a text-only run", async (t) => {
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    const tool = { index: 0, id: "call_1", type: "function", function: { name: "unexpected", arguments: "{" } };
+    const delta = requests === 1 ? { content: "Partial", tool_calls: [tool] } : { content: "Replaced" };
+    const choices = [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: requests === 1 ? "length" : "stop" }];
+    const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model: MODEL, choices };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const svc = await piService(undefined);
+  try {
+    await svc.handle("start_run", START);
+    const page = await waitFor(svc, START.run_id, ["done", "failed"]);
+    assert.equal(requests, 1);
+    assert.equal(page.events.at(-1).text, INCOMPLETE_NOTICE + "Partial");
+  } finally {
+    await svc.close();
+  }
+});
+
 test("cut-off and refused OpenRouter replies are recognised on the wire", async (t) => {
   const replies = [
     () => {

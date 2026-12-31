@@ -218,6 +218,8 @@ export function piEngine({
             tools: [],
             messages: historyMessages(turns, model),
           },
+          // Runs have no tools. An unexpected tool call must not start another model turn.
+          finishTurn: () => ({ action: "end" }),
           // A lost response can still be billable. Only the owner may request another attempt.
           streamFn: (m, context, options) =>
             streamFn(m, context, { ...options, maxTokens: Math.min(maxOutputTokens, m.maxTokens || maxOutputTokens), timeoutMs: Math.min(runTimeoutMs, 120_000), maxRetries: 0 }),
