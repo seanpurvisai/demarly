@@ -38,6 +38,7 @@ selects one action and uses the existing Desk and handoff services to record it.
   agent is called Research).
 - A group message that may rule an agent out also asks when more words follow the name, as in
   `@all report except X today` or `everyone except X should report`.
+  If formatting makes the list unclear, the group choice omits all named agents.
 - `@X or @Y` in the address asks which of them should take the task.
 - A choice card for either case leaves out the excluded agents and does not offer "All agents". Decisions
   carry `has_exclusions`.

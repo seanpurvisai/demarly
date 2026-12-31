@@ -225,6 +225,13 @@ def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
     assert not paths.targets and not paths.broadcast and paths.brief == text
 
 
+def test_quoted_exclusion_in_named_address_does_not_assign_two_people():
+    cards = [card(name, link="active") for name in ("Research", "Design")]
+    result = decide('Ask @Research, not "@Design", to check the timetable', ThreadContext(), cards)
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+    assert [c.name for c in result.candidates] == ["Research"]
+
+
 def test_bare_task_verb_after_an_address_is_not_cut():
     result = decide("@dot not research the market, just write", ThreadContext(), [card("Dot"), card("Research")])
     assert result.agent_name == "Dot" and not result.has_exclusions
@@ -242,6 +249,10 @@ def test_unclear_end_of_a_named_exclusion_list_also_asks():
     "address",
     [
         "except:\n- @Research\n- @Design",
+        "except:\n- [x] @Research\n- [x] @Design",
+        "except:\n- [ ] @Research\n- [ ] @Design",
+        "except:\n- @Research (offline)\n- @Design",
+        "except:\n- @Research (lead)\n- @Design (also busy)",
         "except:\n* @Research\n* @Design",
         "except:\n1. @Research\n2. @Design",
         'except "@Research", "@Design"',

@@ -223,13 +223,13 @@ def _exclusion(
         return _Exclusion(delivery=True) if not first.bare or delivery["person"] or delivery["to"] else None
     cue = _CUE.search(head)
     if not cue:
-        if group:
+        if group or not first.bare:
             # Quotes, Markdown and list markers can separate a name from its cue. If a name
             # could belong to an exclusion list, ask before delivery and leave it off the card.
-            plain = re.sub(r"^[\W_\d]+|[\W_\d]+$", "", head)
+            plain = re.sub(r"^[\W_\d]+|[\W_\d]+$", "", re.sub(r"\[[xX ]?\]", "", head))
             if _CUE.search(plain + " ") or _NEGATED_DELIVERY.search(plain + " "):
                 return _Exclusion(ambiguous=True)
-            if negated and not first.broadcast and plain.casefold() in {"", "and", "or", "as well as"}:
+            if group and negated and not first.broadcast and plain.casefold() in {"", "and", "or", "as well as"}:
                 return _Exclusion(ambiguous=True)
         return None
     start = window + cue.start()
@@ -315,6 +315,10 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
             targets.update((item.card.agent_id, item.card) for item in recipients if item.card)
             broadcast |= any(item.broadcast for item in recipients)
         previous, negated = last, exclusion is not None
+    # Once a group exclusion is ambiguous, other names in its text may be part of
+    # the same list (e.g. a bullet with a comment). Never suggest those people.
+    if to_all and unresolved and excluded:
+        excluded.extend(found)
     ruled_out = frozenset(item.card.agent_id for item in excluded if item.card)
     return Recipients(
         targets=[card for agent_id, card in targets.items() if agent_id not in ruled_out],
