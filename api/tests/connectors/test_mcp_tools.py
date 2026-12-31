@@ -173,6 +173,97 @@ async def test_write_with_approval_then_approve(
     assert await approvals.list_pending(tenant) == []
 
 
+async def test_mail_lists_newest_writes_before_seed_messages(connect, make_link, ctx_for, grant, set_write_policy):
+    await connect("mail")
+    link = await make_link()
+    await grant(link, "mail", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"MAIL_{tool}", arguments=arguments)))["data"]
+
+    for folder, tool, id_key in (("sent", "SEND_EMAIL", "message_id"), ("drafts", "CREATE_DRAFT", "draft_id")):
+        seeded = await execute("LIST_MESSAGES", folder=folder)
+        older = await execute(tool, **SEND)
+        newer = await execute(tool, **(SEND | {"subject": "Latest"}))
+        listed = await execute("LIST_MESSAGES", folder=folder)
+        assert [message["id"] for message in listed["messages"]] == [
+            newer[id_key],
+            older[id_key],
+            *(message["id"] for message in seeded["messages"]),
+        ]
+        limited = await execute("LIST_MESSAGES", folder=folder, limit=1)
+        assert limited["messages"] == listed["messages"][:1]
+
+    inbox = await execute("LIST_MESSAGES", limit=2)
+    assert [message["id"] for message in inbox["messages"]] == ["msg_0001", "msg_0002"]
+
+
+async def test_calendar_rejects_invalid_ranges_and_preserves_event(
+    connect, make_link, ctx_for, grant, set_write_policy
+):
+    await connect("calendar")
+    link = await make_link()
+    await grant(link, "calendar", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"CALENDAR_{tool}", arguments=arguments)))["data"]
+
+    day = "2026-04-01"
+    times = {"start": f"{day}T10:00", "end": f"{day}T12:00"}
+    for bad_start in ("2026-02-29T10:00", f"{day}T24:00"):
+        with pytest.raises(McpToolError, match="start must be a valid date and time"):
+            await execute("CREATE_EVENT", title="Meeting", **(times | {"start": bad_start}))
+    created = (await execute("CREATE_EVENT", title="Meeting", **times))["event"]
+    event_id = created["id"]
+    assert created["attendees"] == []
+
+    for changes in ({"end": f"{day}T09:00"}, {"start": times["end"]}):
+        with pytest.raises(McpToolError, match="end must be after start"):
+            await execute("UPDATE_EVENT", event_id=event_id, title="Invalid update", **changes)
+        assert (await execute("LIST_EVENTS", date=day))["events"] == [created]
+
+    results = await asyncio.gather(
+        execute("UPDATE_EVENT", event_id=event_id, start=f"{day}T11:30"),
+        execute("UPDATE_EVENT", event_id=event_id, end=f"{day}T11:00"),
+        return_exceptions=True,
+    )
+    [failed] = [result for result in results if isinstance(result, McpToolError)]
+    [updated] = [result["event"] for result in results if isinstance(result, dict)]
+    assert failed.code == "execution_failed"
+    assert updated["start"] < updated["end"]
+    assert (await execute("LIST_EVENTS", date=day))["events"] == [updated]
+
+
+async def test_calendar_free_slots_validate_inputs_and_handle_overnight_events(
+    connect, make_link, ctx_for, grant, set_write_policy
+):
+    await connect("calendar")
+    link = await make_link()
+    await grant(link, "calendar", "read_write")
+    ctx = ctx_for(await set_write_policy(link, "allow"))
+
+    async def execute(tool, **arguments):
+        return (await connectors_execute(ctx, ExecuteArgs(tool=f"CALENDAR_{tool}", arguments=arguments)))["data"]
+
+    day = "2026-04-02"
+    with pytest.raises(McpToolError, match="duration_minutes must be between 1 and 480"):
+        await execute("FIND_FREE_SLOTS", date=day, duration_minutes=0)
+    for tool in ("LIST_EVENTS", "FIND_FREE_SLOTS"):
+        with pytest.raises(McpToolError, match="date must be a valid day"):
+            await execute(tool, date="2026-04-31")
+
+    await execute("CREATE_EVENT", title="Overnight", start="2026-04-01T22:00", end=f"{day}T10:00")
+    await execute("CREATE_EVENT", title="Overnight", start=f"{day}T11:00", end="2026-04-03T08:00")
+    free = await execute("FIND_FREE_SLOTS", date=day)
+    assert free["duration_minutes"] == 30
+    assert free["slots"] == [
+        {"start": f"{day}T10:00", "end": f"{day}T10:30"},
+        {"start": f"{day}T10:30", "end": f"{day}T11:00"},
+    ]
+
+
 async def test_reject(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
     await connect("mail")
     link = await make_link()

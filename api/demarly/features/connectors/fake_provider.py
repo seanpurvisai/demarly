@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -95,18 +96,15 @@ async def _list(tenant_id: UUID, toolkit: str, collection: str) -> list[dict[str
     return [r["data"] for r in rows]
 
 
-async def _get(tenant_id: UUID, toolkit: str, collection: str, key: str) -> dict[str, Any]:
+async def _get(tenant_id: UUID, toolkit: str, collection: str, key: str, *, for_update: bool = False) -> dict[str, Any]:
     await _ensure_seeded(tenant_id, toolkit)
-    data = await db.fetchval(
-        """
+    sql = """
         SELECT data FROM connector_fake_records
         WHERE tenant_id = $1 AND toolkit = $2 AND collection = $3 AND record_key = $4
-        """,
-        tenant_id,
-        toolkit,
-        collection,
-        str(key),
-    )
+        """
+    if for_update:
+        sql += " FOR UPDATE"
+    data = await db.fetchval(sql, tenant_id, toolkit, collection, str(key))
     if data is None:
         raise ToolFailure(f"No {collection[:-1]} with id {key!r}.")
     return data
@@ -142,20 +140,31 @@ async def _insert(tenant_id: UUID, toolkit: str, collection: str, prefix: str, r
     return data
 
 
-async def _update(tenant_id: UUID, toolkit: str, collection: str, key: str, changes: dict[str, Any]) -> dict[str, Any]:
-    current = await _get(tenant_id, toolkit, collection, key)
-    data = {**current, **{k: v for k, v in changes.items() if v is not None}, "id": current["id"]}
-    await db.execute(
-        """
-        UPDATE connector_fake_records SET data = $5, updated_at = now()
-        WHERE tenant_id = $1 AND toolkit = $2 AND collection = $3 AND record_key = $4
-        """,
-        tenant_id,
-        toolkit,
-        collection,
-        str(key),
-        data,
-    )
+async def _update(
+    tenant_id: UUID,
+    toolkit: str,
+    collection: str,
+    key: str,
+    changes: dict[str, Any],
+    *,
+    validate: Callable[[dict[str, Any]], object] | None = None,
+) -> dict[str, Any]:
+    async with db.transaction():
+        current = await _get(tenant_id, toolkit, collection, key, for_update=True)
+        data = {**current, **{k: v for k, v in changes.items() if v is not None}, "id": current["id"]}
+        if validate is not None:
+            validate(data)
+        await db.execute(
+            """
+            UPDATE connector_fake_records SET data = $5, updated_at = now()
+            WHERE tenant_id = $1 AND toolkit = $2 AND collection = $3 AND record_key = $4
+            """,
+            tenant_id,
+            toolkit,
+            collection,
+            str(key),
+            data,
+        )
     return data
 
 
@@ -199,6 +208,8 @@ def _mail_summary(m: dict[str, Any]) -> dict[str, Any]:
 async def mail_list_messages(tenant_id: UUID, args: dict[str, Any]) -> Any:
     folder = args.get("folder") or "inbox"
     rows = [m for m in await _list(tenant_id, "mail", "messages") if m.get("folder") == folder]
+    if folder in ("sent", "drafts"):
+        rows.reverse()  # New messages are stored after the preordered seed messages.
     return {"folder": folder, "messages": [_mail_summary(m) for m in rows[: _limit(args)]]}
 
 
@@ -258,69 +269,92 @@ async def mail_delete_message(tenant_id: UUID, args: dict[str, Any]) -> Any:
 # Calendar
 # --------------------------------------------------------------------------------------------
 
-_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+_DATE = r"\d{4}-\d{2}-\d{2}"
+_TIME = rf"{_DATE}T\d{{2}}:\d{{2}}"
 
 
-def _check_time(value: str, name: str) -> str:
-    if not _TIME.match(value or ""):
-        raise ToolFailure(f"{name} must look like 2026-03-02T14:00.")
-    return value
+def _check_date(value: str) -> date:
+    try:
+        if re.fullmatch(_DATE, value):
+            return date.fromisoformat(value)
+    except ValueError:
+        pass
+    raise ToolFailure("date must be a valid day in YYYY-MM-DD format.")
+
+
+def _check_time(value: str, name: str) -> datetime:
+    try:
+        if re.fullmatch(_TIME, value):
+            return datetime.fromisoformat(value)
+    except ValueError:
+        pass
+    raise ToolFailure(f"{name} must be a valid date and time in YYYY-MM-DDTHH:MM format.")
+
+
+def _event_times(event: dict[str, Any]) -> tuple[datetime, datetime]:
+    start, end = _check_time(event["start"], "start"), _check_time(event["end"], "end")
+    if end <= start:
+        raise ToolFailure("end must be after start.")
+    return start, end
 
 
 async def calendar_list_events(tenant_id: UUID, args: dict[str, Any]) -> Any:
+    day = args.get("date")
+    if day is not None:
+        _check_date(day)
     rows = await _list(tenant_id, "calendar", "events")
-    if args.get("date"):
-        rows = [e for e in rows if str(e.get("start", "")).startswith(args["date"])]
+    if day is not None:
+        rows = [e for e in rows if str(e.get("start", "")).startswith(day)]
     rows.sort(key=lambda e: (e.get("start", ""), e["id"]))
     return {"events": rows[: _limit(args)]}
 
 
 async def calendar_find_free_slots(tenant_id: UUID, args: dict[str, Any]) -> Any:
-    date = args["date"]
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
-        raise ToolFailure("date must look like 2026-03-02.")
-    duration = int(args.get("duration_minutes") or 30)
-    if duration <= 0 or duration > 480:
+    day = _check_date(args["date"])
+    duration = args.get("duration_minutes")
+    if duration is None:
+        duration = 30
+    if not 1 <= duration <= 480:
         raise ToolFailure("duration_minutes must be between 1 and 480.")
     busy = []
-    for e in await _list(tenant_id, "calendar", "events"):
-        if str(e.get("start", "")).startswith(date):
-            start, end = e["start"][11:16], e["end"][11:16]
-            busy.append((int(start[:2]) * 60 + int(start[3:]), int(end[:2]) * 60 + int(end[3:])))
+    for event in await _list(tenant_id, "calendar", "events"):
+        try:
+            busy.append(_event_times(event))
+        except ToolFailure:
+            # Earlier versions could persist invalid timestamps or inverted ranges.
+            continue
     slots = []
-    minute = 9 * 60
-    while minute + duration <= 17 * 60:
-        if all(minute + duration <= b0 or minute >= b1 for b0, b1 in busy):
+    start = datetime.combine(day, time(9))
+    close = datetime.combine(day, time(17))
+    length = timedelta(minutes=duration)
+    step = timedelta(minutes=30)
+    while (end := start + length) <= close:
+        if all(end <= busy_start or start >= busy_end for busy_start, busy_end in busy):
             slots.append(
                 {
-                    "start": f"{date}T{minute // 60:02d}:{minute % 60:02d}",
-                    "end": f"{date}T{(minute + duration) // 60:02d}:{(minute + duration) % 60:02d}",
+                    "start": start.isoformat(timespec="minutes"),
+                    "end": end.isoformat(timespec="minutes"),
                 }
             )
-        minute += 30
-    return {"date": date, "duration_minutes": duration, "slots": slots}
+        start += step
+    return {"date": args["date"], "duration_minutes": duration, "slots": slots}
 
 
 async def calendar_create_event(tenant_id: UUID, args: dict[str, Any]) -> Any:
-    start, end = _check_time(args["start"], "start"), _check_time(args["end"], "end")
-    if end <= start:
-        raise ToolFailure("end must be after start.")
-    row = await _insert(
-        tenant_id,
-        "calendar",
-        "events",
-        "evt",
-        {"title": args["title"], "start": start, "end": end, "attendees": args.get("attendees") or []},
-    )
-    return {"event": row}
+    event = {
+        "title": args["title"],
+        "start": args["start"],
+        "end": args["end"],
+        "attendees": args.get("attendees") or [],
+    }
+    _event_times(event)
+    return {"event": await _insert(tenant_id, "calendar", "events", "evt", event)}
 
 
 async def calendar_update_event(tenant_id: UUID, args: dict[str, Any]) -> Any:
     changes = {k: args.get(k) for k in ("title", "start", "end")}
-    for k in ("start", "end"):
-        if changes[k] is not None:
-            _check_time(changes[k], k)
-    return {"event": await _update(tenant_id, "calendar", "events", args["event_id"], changes)}
+    event = await _update(tenant_id, "calendar", "events", args["event_id"], changes, validate=_event_times)
+    return {"event": event}
 
 
 async def calendar_delete_event(tenant_id: UUID, args: dict[str, Any]) -> Any:
