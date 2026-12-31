@@ -296,6 +296,16 @@ async def resolve_connected_requests(
     return len(resolved)
 
 
+def write_warning(row: dict[str, Any]) -> str | None:
+    """Give agents the same guidance whether they poll a request or read a handoff."""
+    if row["kind"] == "connector_write" and row["status"] in {"approved", "failed"}:
+        return (
+            "No successful result is recorded. The app may have applied the change. "
+            "Do not repeat the write. Ask the owner to check the connected app first."
+        )
+    return None
+
+
 async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:
     if not out.get("handoff_id") or not services.available(HANDOFF_NOTE):
         return
@@ -308,6 +318,8 @@ async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:
         "result": out.get("result"),
         "error": out.get("error"),
     }
+    if warning := write_warning(out):
+        data["note"] = warning
     try:
         await services.call(HANDOFF_NOTE, tenant_id, UUID(out["handoff_id"]), kind="approval", data=data)
     except Exception:

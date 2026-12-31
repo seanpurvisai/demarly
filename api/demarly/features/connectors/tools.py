@@ -279,11 +279,8 @@ async def connectors_result(ctx: McpContext, args: ResultArgs) -> dict:
         "error": found["error"],
         "result": found["result"],
     }
-    if found["kind"] == "connector_write" and found["status"] in {"approved", "failed"}:
-        out["note"] = (
-            "No successful result is recorded. The app may have applied the change. "
-            "Do not repeat the write. Ask the owner to check the connected app first."
-        )
+    if warning := approvals.write_warning(found):
+        out["note"] = warning
     elif found["result"] is not None:
         out["note"] = UNTRUSTED_NOTE
     return out

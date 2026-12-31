@@ -50,7 +50,7 @@ export function refreshApprovals() {
 }
 
 /**
- * Subscribe to the tenant stream and revalidate when an `approval` or `connection` event arrives.
+ * Reload both lists on reconnect or resync. A decision may have been recorded while offline.
  * Mount it once per page; hooks that need live data (usePendingApprovals) mount it for you.
  */
 export function useConnectorEvents(enabled = true) {
@@ -58,10 +58,11 @@ export function useConnectorEvents(enabled = true) {
   return useEventStream(
     "/events",
     (e) => {
-      if (e.type === "approval") void refreshApprovals();
-      else if (e.type === "connection") void refreshConnectors();
+      const reload = e.type === "ready" || e.type === "resync";
+      if (reload || e.type === "approval") void refreshApprovals();
+      if (reload || e.type === "connection") void refreshConnectors();
     },
-    { enabled: enabled && !demo, events: ["approval", "connection"] },
+    { enabled: enabled && !demo, events: ["approval", "connection", "ready", "resync"] },
   );
 }
 
