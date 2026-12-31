@@ -21,7 +21,7 @@ class Decision(BaseModel):
     agent_name: str | None = None
     agent_ids: list[str] = Field(default_factory=list)
     suggest_all_agents: bool = False
-    has_exclusions: bool = False  # The message rules an agent out, so "all agents" is never offered.
+    has_exclusions: bool = False  # Agents are ruled out or "@X or @Y" is asked, so never offer all.
     brief: str
     confidence: float
     reason: Reason

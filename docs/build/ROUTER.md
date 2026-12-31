@@ -28,13 +28,19 @@ selects one action and uses the existing Desk and handoff services to record it.
 
 - `not @X`, `@all except @X` (or `but`, `excluding`, `other than`), `@dot instead of @X`, and
   `do not ask @X` or `do not send this to @X` rule X out, even if X is also mentioned as a recipient.
-  A list such as `not @X, @Y or @Z` rules out every name in it. After `@all`, the second `@` is optional.
+  A list such as `not @X, @Y or @Z` rules out every name in it, with or without the later `@`s.
+- The `@` is also optional after `@all`, `everyone`, `the team` or `all agents`, in `do not ask X`, and in
+  `not X` within the address. These are read before the follow-up rule, so `Ask everyone except X to report`
+  never continues X's open handoff.
 - An exclusion with no recipient (`Do not ask @X to check this`) asks the owner. It never goes to the
   open handoff, the only remaining agent, or the model. `@all except` a name that is not on the roster
-  also asks.
-- A choice card for a message with an exclusion leaves out the excluded agents and does not offer
-  "All agents". Decisions carry `has_exclusions`.
-- Exclusions next to the recipients are removed from the brief. Elsewhere they stay, because they can be
+  also asks, as does a list that could run into the task (`@all except @X, research the market` when an
+  agent is called Research).
+- `@X or @Y` in the address asks which of them should take the task.
+- A choice card for either case leaves out the excluded agents and does not offer "All agents". Decisions
+  carry `has_exclusions`.
+- Exclusions next to the recipients are removed from the brief, with a routing verb before them (`ask @X,
+  not @Y, to`). Verbs after the address belong to the task. Elsewhere exclusions stay, because they can be
   part of the task: `@dot invite the team except @X` reaches only dot, with its wording intact.
 - Other negations are ordinary task text: `do not publish it`, `not only @X`, `don't forget to ask @X`.
 

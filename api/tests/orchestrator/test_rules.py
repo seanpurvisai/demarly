@@ -49,6 +49,21 @@ ROSTER = ["Dot", "Grok", "Hermes", "Prose Editor"]
         ("@everyone but @grok and @Prose Editor, report", ["Dot", "Hermes"], "report"),
         ("Except @grok, @all report", ["Dot", "Hermes", "Prose Editor"], "report"),
         ("@all except Grok and @dot: report", ["Hermes", "Prose Editor"], "report"),
+        ("@all except @grok and Hermes: report", ["Dot", "Prose Editor"], "report"),
+        ("@all except @grok, hermes, and Prose Editor: report", ["Dot"], "report"),
+        ("@all (except Grok, @hermes): report", ["Dot", "Prose Editor"], "report"),
+        ("@all report, but @grok.", ["Dot", "Hermes", "Prose Editor"], "report, but @grok."),
+        ("@all report but leave Grok out", ["Dot", "Hermes", "Prose Editor"], "report but leave Grok out"),
+        ("@all report, except Grok and @hermes.", ["Dot", "Prose Editor"], "report, except Grok and @hermes."),
+        ("@all, no @grok: report", ["Dot", "Hermes", "Prose Editor"], "report"),
+        ("@dot and @hermes, not Grok: compare notes", ["Dot", "Hermes"], "compare notes"),
+        ("@dot or @grok, not @grok: move my 3pm", ["Dot"], "move my 3pm"),
+        # Only a routing verb before the address goes. The task keeps its own verb.
+        ("@dot, not @grok: tell Sam to cancel", ["Dot"], "tell Sam to cancel"),
+        ("ask @dot, not @grok: ask Sam to call me", ["Dot"], "ask Sam to call me"),
+        ("Could you ask @dot, not @grok, to tell Sam?", ["Dot"], "tell Sam?"),
+        ("Not @grok, ask @dot to get the file", ["Dot"], "get the file"),
+        ("@all except @grok: ask Sam for notes", ["Dot", "Hermes", "Prose Editor"], "ask Sam for notes"),
         # Outside the address, the owner's wording is part of the task and stays in the brief.
         ("@dot invite the team except @grok.", ["Dot"], "invite the team except @grok."),
         ("@dot use mine, not @grok's draft", ["Dot"], "use mine, not @grok's draft"),
@@ -76,7 +91,12 @@ def test_exclusions(text, expected, brief):
         ("why not @grok? check this", ["Grok"]),
         ("@all not urgent: report", ROSTER),
         ("@all don't skip @grok: report", ROSTER),
+        ("@all don't leave Grok out", ROSTER),
         ("@all do not mention @competitor in the report", ROSTER),
+        ("@dot and @grok: compare notes", ["Dot", "Grok"]),
+        ("@dot fix this or that with @grok", ["Dot", "Grok"]),
+        ("@grok tell everyone except Grok users", ["Grok"]),
+        ("Ask no one except @grok to check", ["Grok"]),
     ],
 )
 def test_task_negations_keep_every_recipient(text, expected):
@@ -93,25 +113,78 @@ def test_task_negations_keep_every_recipient(text, expected):
         "Ask everyone except @grok to move my 3pm",
         "Ask all agents except Grok to move my 3pm",
         "@missing not @grok: move my 3pm",
+        "Ask everyone except Grok to report",
+        "Can you ask everybody but grok to report?",
+        "Ask everyone, but not Grok, to report",
+        "Ask everyone to report, except Grok",
+        "Do not ask Grok to move my 3pm",
+        "Not Grok: move my 3pm",
+        "Ask Dot, not Grok, to move my 3pm",
     ],
 )
 def test_only_exclusions_ask_without_offering_the_excluded_agent(text):
     # Neither the open handoff nor a single remaining agent is a clear intended recipient.
     for names in (ROSTER, ["Dot", "Grok"]):
-        cards = [card(name, link="active") for name in names]
-        result = decide(text, ThreadContext(open_handoff_agent_id="dot"), cards)
-        assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
-        assert result.candidates and "Grok" not in [item.name for item in result.candidates]
+        for open_handoff in ("dot", "grok"):
+            cards = [card(name, link="active") for name in names]
+            result = decide(text, ThreadContext(open_handoff_agent_id=open_handoff), cards)
+            assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+            assert result.candidates and "Grok" not in [item.name for item in result.candidates]
 
 
-@pytest.mark.parametrize("text", ["@all except @grk: report", "@all except the new one: report"])
-def test_broadcast_with_an_unknown_exclusion_asks(text):
-    result = decide(text, ThreadContext(), [card(name, link="active") for name in ROSTER])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Everyone except Sam is coming, book the table",
+        "Do not ask anyone except Hermes to check",
+        "Compare it with Claude, not Grok",
+        "Skip research and go to drafting",
+        "Never use research from 2010",
+        "Ask everyone except Grok's team to report",
+    ],
+)
+def test_ordinary_follow_ups_continue(text):
+    result = decide(text, ThreadContext(open_handoff_agent_id="grok"), [card(name) for name in [*ROSTER, "Research"]])
+    assert (result.action, result.agent_name, result.reason, result.brief) == ("delegate", "Grok", "follow_up", text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ask @dot or @hermes, not @grok: move my 3pm", ["Dot", "Hermes"]),
+        ("ask either @dot or @hermes to move my 3pm", ["Dot", "Hermes"]),
+        ("Not @grok, ask @dot or maybe @hermes: move my 3pm", ["Dot", "Hermes"]),
+        ("@dot, @hermes or @grok: move my 3pm", ["Dot", "Hermes", "Grok"]),
+    ],
+)
+def test_alternative_recipients_ask_which_one(text, expected):
+    result = decide(text, ThreadContext(open_handoff_agent_id="grok"), [card(name, link="active") for name in ROSTER])
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+    assert [item.name for item in result.candidates] == expected and result.brief == "move my 3pm"
+
+
+def test_negated_group_request_never_suggests_everyone():
+    result = decide("Do not ask all agents to report", ThreadContext(), [card(name, link="active") for name in ROSTER])
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@all except @grk: report",
+        "@all except the new one: report",
+        "@all except @grok and Hermez: report",
+        # Research may be a second excluded agent or the first word of the task.
+        "@all except @grok, research the market",
+    ],
+)
+def test_broadcast_with_an_unclear_exclusion_asks(text):
+    result = decide(text, ThreadContext(), [card(name, link="active") for name in [*ROSTER, "Research"]])
     assert result.action == "clarify" and result.has_exclusions
 
 
 @pytest.mark.parametrize(
-    "text", ["@all" + " " * 19_000 + "x", "@dot not @grok" + " " * 19_000 + "x", ", not @grok" * 1800]
+    "text", ["@all" + " " * 19_000 + "x", "@dot not @grok" + " " * 19_000 + "x", ", not @grok" * 1800, "dot " * 4900]
 )
 def test_long_messages_parse_quickly(text):
     started = perf_counter()
