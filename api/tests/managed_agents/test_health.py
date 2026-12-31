@@ -148,3 +148,27 @@ async def test_health_binding_mismatch_is_immediate(client, db, tenant, monkeypa
     await jobs.check_ready_agents()
     failed = await binding(db, tenant, agent)
     assert failed["state"] == "failed" and failed["error_code"] == "runtime_binding_mismatch"
+
+
+async def test_backoff_beyond_one_sweep_respects_provider_delay(client, db, tenant, monkeypatch, drain_jobs):
+    agent = await create_agent(client, drain_jobs)
+    before = await binding(db, tenant, agent)
+
+    async def throttled(self, sandbox_id):
+        raise ProviderError("rate_limited", status=429, retryable=True, retry_after=60)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeProvider, "status", throttled)
+        await jobs.check_ready_agents()
+        await jobs.check_ready_agents()
+    assert await binding(db, tenant, agent) == before
+    (queued,) = await db.fetch(
+        "SELECT run_at >= created_at + interval '60 seconds' AS delayed FROM jobs "
+        "WHERE tenant_id=$1 AND kind=$2 AND status='queued'",
+        tenant, jobs._RECHECK,
+    )
+    assert queued["delayed"]
+    await due(db, tenant)
+    await drain_jobs()
+    after = await binding(db, tenant, agent)
+    assert after["state"] == "ready" and after["operation_id"] == before["operation_id"]

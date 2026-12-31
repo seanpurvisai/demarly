@@ -289,7 +289,7 @@ async def _observe(row: dict, job: Job | None = None) -> None:
         return
     error = None
     try:
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(40):
             state = await provider.status(sandbox)
             if state != "ready":
                 raise ProviderError("sandbox_" + state, retryable=state in {"stopped", "provisioning"})
@@ -317,9 +317,9 @@ async def _observe(row: dict, job: Job | None = None) -> None:
             await db.execute("UPDATE agents SET last_seen_at=now() WHERE tenant_id=$1 AND id=$2", tenant, agent)
             return
         # A direct 502 can have an ambiguous outcome. Both probes are read-only.
-        # Surface outages requiring a longer wait than the normal sweep interval.
+        # Respect a provider backoff of up to five minutes before surfacing an outage.
         retryable = error.retryable or (error.status == 502 and error.code == "sandbox_unreachable")
-        if retryable and error.code in _TRANSIENT_HEALTH and (error.retry_after or 0) <= 30:
+        if retryable and error.code in _TRANSIENT_HEALTH and (error.retry_after or 0) <= 300:
             delay = max(5 if job is None else 10, error.retry_after or 0)
             if job is None:
                 key = str(row["operation_id"])
