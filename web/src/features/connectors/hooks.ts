@@ -37,7 +37,7 @@ export function useLinks() {
 }
 
 /** Approvals, newest first. `status` of undefined means all. */
-export function useApprovals(status?: "pending") {
+export function useApprovals(status?: "pending" | "approved") {
   return useApi<Approval[]>(paths.approvals(status));
 }
 

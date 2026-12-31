@@ -133,7 +133,10 @@ Statuses: `pending → approved → executed | failed`, `pending → rejected`, 
 4. The agent reads the outcome with `connectors_result(request_id)`; only the link that created the request sees it.
 
 `approved` is transient. If the process dies while the call runs, the row stays `approved` and is never re-run, so a
-write that may have happened is not repeated.
+write that may have happened is not repeated. The Waiting view includes approved writes without a
+result, separately from requests that still need a decision. The owner should check the connected
+app before requesting another change. For approved or failed writes, `connectors_result` includes
+the same guidance. Neither a lost response nor a reported failure proves the app made no change.
 
 `connectors_request` creates a setup card (`connector_request`). Connecting the named app completes
 pending, unexpired cards for that toolkit in the workspace, including cards filed under a legacy alias.
