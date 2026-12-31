@@ -155,13 +155,15 @@ for a Desk reply using its existing `answer_question` callback. Stop, timeout an
 settlement interrupt the wait. A missing callback or malformed local reply stops the run and
 fails the handoff. Before any stop, including on shutdown, the adapter reads the run status and
 sends nothing to a run that has ended. It still sends the stop when the status cannot be read,
-because the run may be live. An accepted stop is not a confirmation: the adapter polls for up to
-five seconds, and only a cancelled remote status confirms the stop. An interrupted run is a
-failure. For both HTTP and VPS, other terminal outcomes release the run slot immediately and
-leave the handoff `stop_requested` with the reason in `status_note` and `error`. The local stop
-sweep preserves that reason. Without a terminal response, the existing stop and lease deadlines
-bound the wait. A timeout attempts remote stop and ends the local attempt as failed.
-The adapter retries only errors known to precede submission, such
+because the run may be live. The adapter polls for up to five seconds in the foreground.
+If a direct HTTP stop is still pending, a durable job checks the same run with one status GET
+per attempt. Checks back off to about 30 seconds and end at the original ten-minute stop
+deadline. They never repeat the stop or submit work. Only a cancelled remote status confirms
+the stop. An interrupted run is a failure. For both HTTP and VPS, other terminal outcomes
+release the run slot immediately and leave the handoff `stop_requested` with the reason in
+`status_note` and `error`. The local stop sweep preserves that reason. Without a terminal response,
+the existing stop and lease deadlines bound the wait. A timeout attempts remote stop and ends
+the local attempt as failed. The adapter retries only errors known to precede submission, such
 as connection refused, DNS failure or connect timeout.
 
 For existing compatible agents the adapter still accepts legacy capability maps or lists,

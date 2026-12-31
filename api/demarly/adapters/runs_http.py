@@ -635,6 +635,26 @@ async def _read_json(response: httpx.Response) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+async def read_stop_status(config: Mapping[str, Any], secrets: Mapping[str, str], run_id: str) -> StopResult:
+    """One read for a pending stop. Never send a stop or follow a different run."""
+    base = _base_url(config)
+    key = _api_key(config, secrets)
+    if not base or not key:
+        return StopResult(False)
+    try:
+        async with safe_client(timeout=PROBE_TIMEOUT) as client:
+            response = await client.get(
+                _join_url(base, f"/v1/runs/{run_id}"), headers=_headers(key, accept="application/json")
+            )
+    except (httpx.HTTPError, UnsafeUrlError):
+        return StopResult(False)
+    payload = await _read_json(response) if response.is_success else None
+    if not payload or payload.get("run_id") != run_id or _norm_status(payload.get("status")) not in TERMINAL:
+        return StopResult(False)
+    outcome = _stop_outcome(payload)
+    return StopResult(outcome.confirmed, _redact(outcome.message, key), remote_ended=True)
+
+
 @register_adapter
 class RunsHttpAdapter:
     type = "runs_http"

@@ -268,3 +268,134 @@ async def test_terminal_result_racing_a_stop_releases_the_slot(
     assert row["error"] and reason in row["error"]
     assert row["status_note"] == row["error"]
     assert (await dispatch.claim(tenant, agent, link, adapter))["id"] == second["id"]
+
+
+async def _check_now(db, tenant):
+    # Advance just the durable check. A fresh worker has no dispatch task or adapter state.
+    (job,) = await db.fetch(
+        "UPDATE jobs SET run_at = now() WHERE tenant_id = $1 AND kind = $2 AND status = 'queued' RETURNING id",
+        tenant,
+        dispatch.STOP_CHECK_JOB,
+    )
+    await jobs.JobWorker(run_recurring=False).run_once()
+    return await jobs.get_job(tenant, job["id"])
+
+
+@pytest.mark.parametrize(
+    ("final", "late_id", "error"),
+    [
+        ("cancelled", False, None),
+        ("cancelled", True, None),
+        ("completed", False, "The run completed, so the stop did not cancel it."),
+    ],
+)
+async def test_slow_stop_releases_slot_after_both_waits_end(
+    client, db, tenant, link, gateway, monkeypatch, final, late_id, error
+):
+    monkeypatch.setattr(runs_http, "STOP_WAIT_SECONDS", 0.1)
+    first, second, claimed, agent, adapter = await _claim_first(client, tenant, link, gateway)
+    created = adapter._created
+
+    async def stop_before_id(response, key):
+        await _cancel(client, first)
+        return await created(response, key)
+
+    async def execute(run):
+        await run.stop_requested.wait()  # Stay in stopping until both foreground observers have left.
+
+    if late_id:
+        monkeypatch.setattr(adapter, "_created", stop_before_id)
+    monkeypatch.setattr(fake, "_execute", execute)
+    async with asyncio.timeout(5):
+        sending = asyncio.create_task(dispatch.run_adapter(tenant, claimed, agent, link, adapter))
+        if not late_id:
+            while (await row_of(tenant, first["id"]))["remote_id"] is None:
+                await asyncio.sleep(0.02)
+            assert (await _cancel(client, first))["state"] == "stop_requested"
+        await sending
+    await jobs.drain()
+    assert await dispatch.claim(tenant, agent, link, adapter) is None
+    before = await row_of(tenant, first["id"])
+    run = gateway.runs[before["remote_id"]]
+    reads = gateway.status_reads
+    pending = await _check_now(db, tenant)
+    assert pending["status"] == "queued" and pending["run_at"] > service.utcnow()
+    assert gateway.status_reads == reads + 1
+    assert (await row_of(tenant, first["id"]))["lease_expires_at"] == before["lease_expires_at"]
+
+    run.finish(final)
+    checked = await _check_now(db, tenant)
+    assert checked["id"] == pending["id"] and checked["status"] == "done"
+    assert gateway.status_reads == reads + 2 and gateway.stops == [run.id] and len(gateway.creates) == 1
+    row = await row_of(tenant, first["id"])
+    assert row["state"] == ("stop_requested" if error else "cancelled")
+    assert row["error"] == error and row["status_note"] == (error or CONFIRMED)
+    assert (await dispatch.claim(tenant, agent, link, adapter))["id"] == second["id"]
+
+
+@pytest.mark.parametrize("change", ["deadline", "gateway", "wrong_run", "replaced", "settled"])
+async def test_stop_check_ignores_stale_results(client, db, tenant, other_tenant, link, gateway, monkeypatch, change):
+    monkeypatch.setattr(runs_http, "STOP_WAIT_SECONDS", 0.05)
+    first = await _handoff(client, tenant, link, gateway)
+    run = fake.Run(session_id=None, task="")
+    gateway.runs[run.id] = run
+    row = await service.transition(tenant, first["id"], "sent", fields={"remote_id": run.id})
+    await _cancel(client, first)
+    await jobs.drain()
+    reads = gateway.status_reads
+    run.finish("cancelled")
+    job = await db.fetchrow("SELECT * FROM jobs WHERE tenant_id = $1 AND kind = $2", tenant, dispatch.STOP_CHECK_JOB)
+    assert await dispatch.check_http_stop(other_tenant, first["id"], job["payload"]["scope"])
+    assert gateway.status_reads == reads
+    if change == "deadline":
+        await db.execute(
+            "UPDATE handoffs SET lease_expires_at = now() WHERE tenant_id = $1 AND id = $2", tenant, first["id"]
+        )
+    elif change == "gateway":
+        await db.execute(
+            "UPDATE agents SET adapter_config = $3 WHERE tenant_id = $1 AND id = $2",
+            tenant,
+            row["agent_id"],
+            {"base_url": gateway.base_url + "/other"},
+        )
+    elif change == "wrong_run":
+        run.final["run_id"] = "another-run"
+    else:
+        get = httpx.AsyncClient.get
+
+        async def race(self, url, **kwargs):
+            response = await get(self, url, **kwargs)
+            if change == "replaced":
+                await db.execute(
+                    "UPDATE handoffs SET remote_id = 'new' WHERE tenant_id = $1 AND id = $2", tenant, first["id"]
+                )
+            else:
+                await service.record_unconfirmed_stop(tenant, first["id"], UNKNOWN, remote_ended=True)
+            return response
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", race)
+    checked = await _check_now(db, tenant)
+    assert checked["status"] == ("queued" if change == "wrong_run" else "done")
+    assert gateway.status_reads == reads + (0 if change in {"deadline", "gateway"} else 1)
+    assert gateway.stops == [run.id] and not gateway.creates
+    after = await row_of(tenant, first["id"])
+    assert after["state"] == "stop_requested"
+    assert after["error"] == (UNKNOWN if change == "settled" else None)
+
+
+async def test_stop_check_survives_interrupted_cancel_request(client, db, tenant, link, gateway):
+    first = await _handoff(client, tenant, link, gateway)
+    run = fake.Run(session_id=None, task="")
+    gateway.runs[run.id] = run
+    await service.transition(tenant, first["id"], "sent", fields={"remote_id": run.id})
+
+    async with asyncio.timeout(5):
+        stopping = asyncio.create_task(_cancel(client, first))
+        await run.stop_requested.wait()
+        stopping.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+    run.finish("cancelled")
+    await _check_now(db, tenant)
+    assert (await row_of(tenant, first["id"]))["status_note"] == CONFIRMED
+    assert gateway.stops == [run.id] and not gateway.creates
