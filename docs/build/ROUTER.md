@@ -11,11 +11,16 @@ selects one action and uses the existing Desk and handoff services to record it.
    message rules out are removed first (see [Exclusions](#exclusions)).
 2. `/status` shows in-flight handoffs and the Needs you list. `/agents` shows the worker roster and its
    statuses. `/ask <question>` and `/kb <question>` search the workspace knowledge base.
-3. A reply continues the open handoff for the selected agent. An unanswered question takes priority
-   over other open handoffs, followed by the most recent open handoff. A mention of a different
-   agent starts a new handoff. Paused or offline targets get a choice card asking for confirmation.
-4. Recognizable roster, handoff status, and knowledge lookups get direct answers. Otherwise, if
-   exactly one agent is routable, that agent receives the brief.
+3. Recognizable roster, handoff status and Knowledge lookups get direct answers. Requests for each
+   agent to do something offer a broadcast for confirmation, including in model mode. With pending
+   replies this requires an explicit request such as "Ask each agent to summarize the release".
+   Wording such as "Use the same template for all agents" remains a reply.
+4. A single mention continues that agent's open work if present. Per agent, the oldest open question
+   takes priority, then the most recent active handoff, then queued work. A plain reply goes to the
+   one agent asking a question, or to the only agent with open work. Multiple waiting agents, or
+   multiple active agents with no question, get a choice card. The router never sends that reply to
+   every agent. Paused or offline targets require confirmation. With no open work, a single routable
+   agent receives the brief.
 5. Rules mode ranks the agent names, titles, and capability text with inverse document frequency.
    A clear lead delegates. Close or weak matches offer up to three candidates. Paused and offline
    agents are excluded from the automatic ranking.
@@ -85,7 +90,9 @@ endpoints use prompt-based JSON with the same parser. Each attempted call record
   appends its standard `handoff` card. Follow-ups and answers to an agent's question stay on that handoff.
 - `orchestrator` answers carry Markdown and `data.citations`, an array of citation IDs.
 - `choice` messages carry `candidates`, `original_message_id`, `brief`, and `reply_to`. Each candidate
-  has `agent_id`, `name`, `title`, `where`, an IDF score, and a reason. Resolving adds
+  has `agent_id`, `name`, `title`, `where` and a reason. Ranked candidates include an IDF score.
+  Reply choices instead record `reply_targets` keyed by agent ID. They bind the original handoff and
+  question, and return 409 if either changed. Resolving adds
   `data.resolved` with the selected agent and public handoff ID. The existing choice is published
   as an unsequenced `message` update for live subscribers and is returned with its new state on reread.
 

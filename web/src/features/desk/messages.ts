@@ -117,18 +117,23 @@ export function handoffFor(entry: Entry, live: Record<string, Handoff>): Handoff
 export function openHandoffs(live: Record<string, Handoff>): Handoff[] {
   return Object.values(live)
     .filter((h) => h.open)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || (b.number ?? 0) - (a.number ?? 0));
 }
 
-/**
- * The open handoff the next plain message would reach, as the API's built-in router decides: the
- * agent that is waiting for an answer (oldest question first), else the newest open handoff.
- * A handoff whose stop was requested takes no follow-up.
- */
-export function replyTarget(live: Record<string, Handoff>): Handoff | null {
-  const open = openHandoffs(live).filter((h) => h.state !== "stop_requested");
-  const asking = open.filter((h) => h.state === "needs_input").sort((a, b) => (a.question?.asked_at ?? "").localeCompare(b.question?.asked_at ?? ""));
-  return asking[0] ?? open[0] ?? null;
+/** Match the Desk router. A question wins over active work, then queued work, per agent. */
+export function replyTargets(live: Record<string, Handoff>, agentId?: string): Handoff[] {
+  const open = openHandoffs(live).filter((h) =>
+    h.agent_id && h.state !== "stop_requested" && (!agentId || h.agent_id === agentId),
+  );
+  const asking = open
+    .filter((h) => h.state === "needs_input")
+    .sort((a, b) => (a.question?.asked_at ?? "").localeCompare(b.question?.asked_at ?? ""));
+  const candidates = asking.length ? asking : open.sort((a, b) => Number(a.state === "queued") - Number(b.state === "queued"));
+  const byAgent = new Map<string, Handoff>();
+  for (const handoff of candidates) {
+    if (handoff.agent_id && !byAgent.has(handoff.agent_id)) byAgent.set(handoff.agent_id, handoff);
+  }
+  return Array.from(byAgent.values());
 }
 
 let counter = 0;
