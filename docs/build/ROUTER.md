@@ -27,6 +27,10 @@ selects one action and uses the existing Desk and handoff services to record it.
 
 ### Exclusions
 
+Exclusions control who receives this handoff. Desk threads still share context. If you later address
+another agent in the same thread, it can receive a recap of recent messages and results. Use a
+separate thread for work that should stay out of that recap.
+
 - `not @X`, `@all except @X` (or `but`, `excluding`, `other than`), `@dot instead of @X`, and
   `do not ask @X` or `do not send this to @X` rule X out, even if X is also mentioned as a recipient.
   A list such as `not @X, @Y or @Z` rules out every name in it, with or without the later `@`s.

@@ -180,7 +180,7 @@ def _scan(text: str, cards: list[Card]) -> list[_Mention]:
             joined
             and text[match.start() - 1] == "/"
             and found[-1].end < match.start() - 1
-            and text.startswith("/", match.end())
+            and text.startswith(("/", "\\"), match.end())
         )
         bare = not match[0].startswith("@") or path or (joined and found[-1].bare)
         card = cards[int(match.lastgroup[1:])] if match.lastgroup not in (None, "at") and not everyone else None
