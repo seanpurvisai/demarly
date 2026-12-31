@@ -64,13 +64,15 @@ def _validate_text(*values: Any) -> None:
 def _validate_required_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
     """Check explicit top-level required keys. The provider interprets their values and flexible schemas."""
     required = schema.get("required")
-    if schema.get("type") != "object" or not isinstance(required, list):
+    # ExecuteArgs already guarantees an object, even if the provider omits "type".
+    if not isinstance(required, list):
         return
     if not all(isinstance(name, str) for name in required):
         return
     missing = [name for name in required if name not in arguments]
     if missing:
-        raise McpToolError("invalid_arguments", f"Missing required connector arguments: {', '.join(missing)}.")
+        names = _one_line(_INVALID_TEXT.sub("", ", ".join(missing)))
+        raise McpToolError("invalid_arguments", f"Missing required connector arguments: {names}.")
 
 
 async def _link(ctx: McpContext) -> dict[str, Any]:

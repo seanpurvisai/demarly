@@ -279,13 +279,21 @@ def test_required_argument_check_preserves_flexible_schemas(schema, arguments):
     _validate_required_arguments(schema, arguments)
 
 
-def test_required_argument_check_names_the_missing_field():
+@pytest.mark.parametrize("extra", [{}, {"type": "object"}, {"type": ["object", "null"]}])
+def test_required_argument_check_names_the_missing_field(extra):
     with pytest.raises(McpToolError) as info:
-        _validate_required_arguments({"type": "object", "required": ["enabled", "title"]}, {"enabled": False})
+        _validate_required_arguments({**extra, "required": ["enabled", "title"]}, {"enabled": False})
     assert info.value.to_dict() == {
         "code": "invalid_arguments",
         "message": "Missing required connector arguments: title.",
     }
+
+
+def test_missing_field_diagnostic_bounds_provider_text():
+    with pytest.raises(McpToolError) as info:
+        _validate_required_arguments({"required": ["bad\x00\ud800\nname", "x" * 300]}, {})
+    assert info.value.message.startswith("Missing required connector arguments: bad name, ")
+    assert len(info.value.message) < 210
 
 
 async def test_missing_required_arguments_never_queue_or_execute(
