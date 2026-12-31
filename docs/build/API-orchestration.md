@@ -41,7 +41,8 @@ interface Handoff {
 }
 type HandoffRef = {handoff_id: Id; handoff: Handoff | null};
 type ChoiceData = {reply_to: Id; original_message_id: Id; brief: string;
-  candidates: {agent_id: Id; name: string; score: number; title: string; where: Agent["where"]; reason: string}[];
+  candidates: {agent_id: Id; name: string; score: number | null; title: string; where: Agent["where"]; reason: string}[];
+  reply_handoffs?: Record<Id, Id>; // agent id → handoff id, when the card asks which open handoff gets a reply
   resolved?: true; agent_id?: Id; handoff_id?: Id; handoff?: Handoff | null};
 type ReviewSource = {agent: string; handoff: string; truncated: boolean; includes_brief?: true; brief_truncated?: boolean};
 type ReviewRequest = {result_id: Id; agent_id: Id; request_id: Id; text: string; include_brief?: boolean};
@@ -89,7 +90,9 @@ interface NeedsYou {
 }
 ```
 
-`Approval` is defined in [API-wave1.md](API-wave1.md). Ordinary user messages have `{}` for `data`. A normal thread reply routed to an open handoff keeps that original payload. Explicit answer and follow-up endpoints add user messages with `answer_to` or `follow_up`, respectively. The fallback supplies `reply_to` and `notice` on orchestrator replies (`unknown_agent`, `empty_brief`, `no_handoffs`, `no_router`). A routing error emits a system message with `reply_to` and `notice: "routing_failed"`. A requeue system message includes a `HandoffRef` and `notice: "requeued"`. Hydration adds the current handoff snapshot to any message with a valid `handoff_id`; a replayed historical card may already show a later state.
+`Approval` is defined in [API-wave1.md](API-wave1.md). Ordinary user messages have `{}` for `data`. A normal thread reply routed to an open handoff keeps that original payload; a reply to an agent that has an open handoff, addressed to it by name or selected from a choice, is still that original user message and does not create a second one. Explicit answer and follow-up endpoints add user messages with `answer_to` or `follow_up`, respectively. The fallback supplies `reply_to` and `notice` on orchestrator replies (`unknown_agent`, `empty_brief`, `no_handoffs`, `choose_agent`, `no_router`). A routing error emits a system message with `reply_to` and `notice: "routing_failed"`. A requeue system message includes a `HandoffRef` and `notice: "requeued"`. Hydration adds the current handoff snapshot to any message with a valid `handoff_id`; a replayed historical card may already show a later state.
+
+A reply choice card is a `choice` message whose `data.reply_handoffs` names the open handoff offered for each candidate. Its candidates have `score: null` and a `reason` that repeats the agent's question or the open handoff title. Resolving it delivers the original message to the chosen handoff — as the answer when the agent is waiting, otherwise as a follow-up — instead of creating a new handoff.
 
 The handoff detail and hydrated thread cards include the stored `context`, with the recap and
 knowledge citation IDs and titles when available. `citation_titles` maps IDs to the page titles at
@@ -119,7 +122,7 @@ The first `state` event has only `state: "queued"`. MCP progress records an `ass
 | `POST /handoffs/{handoff_id}/follow-up` | `{text: string}` (1–20,000) | `Handoff`. Requires an open handoff other than `stop_requested`. |
 | `POST /handoffs/{handoff_id}/acknowledge` | | `Handoff`. Requires a terminal state, otherwise `409 not_finished`. Removes a failed or expired handoff from Needs you. |
 | `GET /needs-you` | | `NeedsYou` |
-| `POST /orchestrator/choices/{message_id}` | `{agent_id: Id}` from the card's candidates | `{handoff: Handoff}`. The optional router owns this route. A repeated selection returns `409 choice_resolved`. |
+| `POST /orchestrator/choices/{message_id}` | `{agent_id: Id}` from the card's candidates (or `"all"` when offered) | `{handoff: Handoff}` for one agent or `{handoffs: Handoff[]}` for all. The optional router owns this route. A repeated selection returns `409 choice_resolved`. On a reply choice card (`data.reply_handoffs`) the chosen agent's open handoff receives the original message as its answer or follow-up. |
 
 Needs you orders pending approvals, unanswered questions, then unacknowledged failures and expirations. Within each group, newest is first. Display the first `visible` items, up to five unless more approvals require additional rows. `hidden` is the number behind the footer. The response includes up to 200 questions and 200 failures or expirations.
 

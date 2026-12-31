@@ -51,7 +51,7 @@ function NewThreadPane({ actions }: { actions?: React.ReactNode }) {
           <Composer
             agents={agents.data}
             agentsError={!!agents.error && !agents.data}
-            openHandoff={null}
+            replyTargets={[]}
             block={null}
             autoFocus
             suggestAgents

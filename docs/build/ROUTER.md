@@ -6,13 +6,19 @@ selects one action and uses the existing Desk and handoff services to record it.
 ## Decision order
 
 1. The first known `@name` wins, including inline mentions. Names match case-insensitively with
-   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins.
+   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins. Mentioning
+   an agent that has an open handoff in the thread delivers the brief to that agent's handoff: as
+   the answer when it is waiting for input, otherwise as a follow-up. Mentioning any other agent
+   starts a new handoff.
 2. `/status` shows in-flight handoffs and the Needs you list. `/agents` shows the worker roster and its
-   statuses. `/ask <question>` and `/kb <question>` search the workspace knowledge base.
-3. A reply continues the open handoff for the selected agent. An unanswered question takes priority
-   over other open handoffs, followed by the most recent open handoff. A mention of a different
-   agent starts a new handoff. Paused or offline targets get a choice card asking for confirmation.
-4. Recognizable roster, handoff status, and knowledge lookups get direct answers. Otherwise, if
+   statuses. `/ask <question>` and `/kb <question>` search the workspace knowledge base. Recognizable
+   status and roster lookups get direct answers and never land on an open handoff.
+3. A reply without a mention continues the thread's open handoff. One agent waiting for an answer
+   takes the reply ahead of any other open handoff; with none waiting, one open handoff takes it.
+   When several agents are waiting, or several other handoffs are open, the reply gets a choice card
+   that names each candidate and its question or handoff, and resolving it delivers the reply to the
+   chosen handoff. Paused or offline targets get a choice card asking for confirmation.
+4. Recognizable knowledge lookups and the remaining direct answers are handled next. Otherwise, if
    exactly one agent is routable, that agent receives the brief.
 5. Rules mode ranks the agent names, titles, and capability text with inverse document frequency.
    A clear lead delegates. Close or weak matches offer up to three candidates. Paused and offline
@@ -22,6 +28,10 @@ selects one action and uses the existing Desk and handoff services to record it.
    text, thread summary, and agent data as untrusted. The recap keeps the newest complete messages
    that fit its 650-character budget. Invalid JSON, an ineligible target, a timeout,
    or confidence below the threshold falls back to the same keyword decision.
+
+The composer hint, `POST /orchestrator/test` (with the thread's id), and the delivered message all
+follow these same rules: a single open handoff is named as the destination, several candidates are
+announced as a choice, and a directed mention answers the named agent's open question.
 
 Handoffs use the user's brief with a leading routing mention removed, the preceding thread summary,
 and knowledge citation IDs with a map of IDs to page titles. Knowledge answers show excerpted

@@ -121,14 +121,25 @@ export function openHandoffs(live: Record<string, Handoff>): Handoff[] {
 }
 
 /**
- * The open handoff the next plain message would reach, as the API's built-in router decides: the
- * agent that is waiting for an answer (oldest question first), else the newest open handoff.
- * A handoff whose stop was requested takes no follow-up.
+ * The open handoffs a plain message would reach, in preference order: agents waiting for an
+ * answer (oldest question first), else the other open handoffs (newest first). More than one
+ * candidate means the router asks the sender which agent should receive the reply.
+ */
+export function replyCandidates(live: Record<string, Handoff>): Handoff[] {
+  const open = openHandoffs(live).filter((h) => h.state !== "stop_requested");
+  const asking = open
+    .filter((h) => h.state === "needs_input")
+    .sort((a, b) => (a.question?.asked_at ?? "").localeCompare(b.question?.asked_at ?? ""));
+  return asking.length ? asking : open;
+}
+
+/**
+ * The open handoff the next plain message reaches, or null when there is none or when several
+ * open handoffs are plausible and the sender has to pick one.
  */
 export function replyTarget(live: Record<string, Handoff>): Handoff | null {
-  const open = openHandoffs(live).filter((h) => h.state !== "stop_requested");
-  const asking = open.filter((h) => h.state === "needs_input").sort((a, b) => (a.question?.asked_at ?? "").localeCompare(b.question?.asked_at ?? ""));
-  return asking[0] ?? open[0] ?? null;
+  const candidates = replyCandidates(live);
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 let counter = 0;

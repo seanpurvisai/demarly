@@ -1,8 +1,10 @@
 """The built-in router, used until `demarly.features.desk.routing` is installed. Rules only:
 
-1. A message that starts with `@agent-name` becomes a handoff to that agent.
-2. A reply in a thread with an open handoff goes to that handoff: as the answer when the agent is
-   waiting for one, otherwise as a follow-up.
+1. A message that starts with `@agent-name` goes to that agent: as the answer or follow-up when
+   that agent has an open handoff in the thread, otherwise as a new handoff.
+2. A reply in a thread with one open handoff goes to that handoff: as the answer when the agent
+   is waiting for one, otherwise as a follow-up. When several open handoffs could take the reply,
+   the owner is asked to name the agent with `@agent-name`.
 3. Anything else gets an orchestrator message saying that no router is installed.
 
 It is safe to run twice for the same message (the routing job may be retried after a crash).
@@ -98,6 +100,47 @@ def _names(agents: list[dict[str, Any]]) -> str:
     return f"Agents you can mention: {shown}{more}."
 
 
+async def _deliver(tenant_id: UUID, handoff: dict[str, Any], text: str, message: dict[str, Any]) -> None:
+    """Answer a waiting question, or add a follow-up to another open handoff."""
+    if handoff["state"] == "needs_input":
+        await services.call(
+            ANSWER_HANDOFF,
+            tenant_id,
+            handoff["id"],
+            text=text,
+            answered_by=message["author_id"],
+            message_id=message["id"],
+            post_to_thread=False,
+        )
+    else:
+        await services.call(
+            ADD_FOLLOW_UP,
+            tenant_id,
+            handoff["id"],
+            text=text,
+            created_by=message["author_id"],
+            message_id=message["id"],
+        )
+
+
+async def _open_handoffs(
+    tenant_id: UUID, thread_id: UUID, *, agent_id: UUID | None = None
+) -> list[dict[str, Any]]:
+    """Open handoffs in the thread, newest first. `agent_id` narrows them to one worker."""
+    return await db.fetch(
+        """
+        SELECT id, state, question_at, idempotency_key FROM handoffs
+        WHERE tenant_id = $1 AND thread_id = $2 AND state = ANY($3::text[])
+          AND ($4::uuid IS NULL OR agent_id = $4)
+        ORDER BY created_at DESC, number DESC
+        """,
+        tenant_id,
+        thread_id,
+        list(_OPEN),
+        agent_id,
+    )
+
+
 async def route_message(tenant_id: UUID, thread_id: UUID, message: dict[str, Any]) -> None:
     text = message["body"].strip()
     agents = await db.fetch(
@@ -108,6 +151,24 @@ async def route_message(tenant_id: UUID, thread_id: UUID, message: dict[str, Any
         tenant_id,
     )
     handoffs_installed = services.available(CREATE_HANDOFF)
+
+    if handoffs_installed:
+        # Already consumed by an earlier run of this job?
+        consumed = await db.fetchval(
+            """
+            SELECT 1 FROM handoffs h
+            WHERE h.tenant_id = $1 AND h.thread_id = $2
+              AND (h.answer_message_id = $3
+                   OR EXISTS (SELECT 1 FROM handoff_follow_ups f
+                              WHERE f.tenant_id = h.tenant_id AND f.handoff_id = h.id AND f.message_id = $3))
+            LIMIT 1
+            """,
+            tenant_id,
+            thread_id,
+            message["id"],
+        )
+        if consumed:
+            return
 
     if text.startswith("@"):
         agent, rest, mention = match_mention(text, agents)
@@ -129,6 +190,13 @@ async def route_message(tenant_id: UUID, thread_id: UUID, message: dict[str, Any
             if not handoffs_installed:
                 await _reply(tenant_id, thread_id, message, "Handoffs are not installed in this build.", "no_handoffs")
                 return
+            mine = await _open_handoffs(tenant_id, thread_id, agent_id=agent["id"])
+            if any(row["idempotency_key"] == f"msg:{message['id']}" for row in mine):
+                return  # this message already created that handoff (retried job)
+            waiting = sorted((row for row in mine if row["state"] == "needs_input"), key=lambda row: row["question_at"])
+            if waiting or mine:
+                await _deliver(tenant_id, waiting[0] if waiting else mine[0], rest, message)
+                return
             await services.call(
                 CREATE_HANDOFF,
                 tenant_id,
@@ -142,52 +210,31 @@ async def route_message(tenant_id: UUID, thread_id: UUID, message: dict[str, Any
             return
 
     if handoffs_installed:
-        # Already consumed by an earlier run of this job?
-        consumed = await db.fetchval(
-            """
-            SELECT 1 FROM handoffs h
-            WHERE h.tenant_id = $1 AND h.thread_id = $2
-              AND (h.answer_message_id = $3
-                   OR EXISTS (SELECT 1 FROM handoff_follow_ups f
-                              WHERE f.tenant_id = h.tenant_id AND f.handoff_id = h.id AND f.message_id = $3))
-            LIMIT 1
-            """,
-            tenant_id,
-            thread_id,
-            message["id"],
-        )
-        if consumed:
-            return
-        open_handoffs = await db.fetch(
-            """
-            SELECT id, state, question_at FROM handoffs
-            WHERE tenant_id = $1 AND thread_id = $2 AND state = ANY($3::text[])
-            ORDER BY created_at DESC, number DESC
-            """,
-            tenant_id,
-            thread_id,
-            list(_OPEN),
-        )
+        open_handoffs = await _open_handoffs(tenant_id, thread_id)
         asking = sorted((h for h in open_handoffs if h["state"] == "needs_input"), key=lambda h: h["question_at"])
-        if asking:  # the oldest unanswered question gets the reply
-            await services.call(
-                ANSWER_HANDOFF,
+        if len(asking) == 1:
+            await _deliver(tenant_id, asking[0], text, message)
+            return
+        if len(asking) > 1:
+            await _reply(
                 tenant_id,
-                asking[0]["id"],
-                text=text,
-                answered_by=message["author_id"],
-                message_id=message["id"],
-                post_to_thread=False,
+                thread_id,
+                message,
+                "More than one agent is waiting for an answer. "
+                "Start your reply with @agent-name to answer the right one.",
+                "choose_agent",
             )
             return
-        if open_handoffs:  # the most recent open handoff gets the follow-up
-            await services.call(
-                ADD_FOLLOW_UP,
+        if len(open_handoffs) == 1:
+            await _deliver(tenant_id, open_handoffs[0], text, message)
+            return
+        if open_handoffs:
+            await _reply(
                 tenant_id,
-                open_handoffs[0]["id"],
-                text=text,
-                created_by=message["author_id"],
-                message_id=message["id"],
+                thread_id,
+                message,
+                "Several handoffs are open. Start your reply with @agent-name to continue the right one.",
+                "choose_agent",
             )
             return
 

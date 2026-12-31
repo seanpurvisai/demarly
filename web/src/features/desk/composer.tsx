@@ -37,7 +37,7 @@ export type ComposerBlock = { title: string; body: string; action?: { label: str
 export function Composer({
   agents,
   agentsError,
-  openHandoff,
+  replyTargets,
   block,
   onSend,
   autoFocus = false,
@@ -45,8 +45,8 @@ export function Composer({
 }: {
   agents: Agent[] | undefined;
   agentsError?: boolean;
-  /** The thread's open handoff that the next message would go to, if any. */
-  openHandoff: Handoff | null;
+  /** Open handoffs a plain reply could reach, in preference order. More than one asks the sender to choose. */
+  replyTargets: Handoff[];
   block: ComposerBlock;
   onSend: (text: string) => void | Promise<void>;
   autoFocus?: boolean;
@@ -78,7 +78,9 @@ export function Composer({
   const disabled = !!block || noAgents || !!agentsError;
   const shortcuts = suggestAgents && !text && !disabled && !sending && !uploading ? suggestedAgents(workers) : [];
   const target = leadingMention(text, workers);
-  const recipient = target ?? workers.find((a) => a.id === openHandoff?.agent_id);
+  const replyTarget = replyTargets.length === 1 ? replyTargets[0] : null;
+  const ambiguousReply = replyTargets.length > 1;
+  const recipient = target ?? workers.find((a) => a.id === replyTarget?.agent_id);
   const broadcast = hasBroadcastMention(text);
   const mentionedUnknown = !target && !broadcast && /^\s*@\S/.test(text) && !picking;
 
@@ -137,12 +139,22 @@ export function Composer({
 
   const hint = (() => {
     if (sample) return text.trim() ? "Messages here stay in this tab. No agents will be contacted." : null;
-    if (broadcast) return "Sends a separate handoff to every connected, unpaused agent.";
-    if (target && /\s@\S/.test(text)) return "Sends a separate handoff to each agent you mention.";
-    if (target) return `Starts a new handoff to ${target.name}.`;
-    if (openHandoff) {
-      const who = openHandoff.agent_name ?? "that agent";
-      return openHandoff.state === "needs_input"
+    if (broadcast) return "Sends this to every connected, unpaused agent; an open handoff takes it as a reply.";
+    if (target && /\s@\S/.test(text)) return "Sends this to each agent you mention; an open handoff takes it as a reply.";
+    if (target) {
+      const open = replyTargets.find((h) => h.agent_id === target.id);
+      if (open?.state === "needs_input") return `${target.name} is waiting for an answer. This message answers that question.`;
+      if (open) return `${target.name} has an open handoff. This message goes to it as a follow-up.`;
+      return `Starts a new handoff to ${target.name}.`;
+    }
+    if (ambiguousReply) {
+      return replyTargets.some((h) => h.state === "needs_input")
+        ? "More than one agent is waiting for an answer. Your next message will ask which one it is for."
+        : "Several handoffs are open. Your next message will ask which one it is for.";
+    }
+    if (replyTarget) {
+      const who = replyTarget.agent_name ?? "that agent";
+      return replyTarget.state === "needs_input"
         ? `${who} is waiting for an answer. Your next message goes to ${who} as the answer.`
         : `${who} has an open handoff. Your next message goes to ${who} as a follow-up. Start with @agent to hand something else off.`;
     }
@@ -177,7 +189,7 @@ export function Composer({
     >
       {!disabled && (hint || mentionedUnknown) ? (
         <p className="mb-2 flex items-center gap-2 px-1 text-small text-foreground" role="status">
-          {target ? <AgentLogo {...target} size={18} /> : openHandoff ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" /> : null}
+          {target ? <AgentLogo {...target} size={18} /> : replyTarget || ambiguousReply ? <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" /> : null}
           <span>{mentionedUnknown ? `No connected agent has that name. ${ORCHESTRATOR_NAME} will say who you can mention.` : hint}</span>
         </p>
       ) : null}
@@ -227,7 +239,7 @@ export function Composer({
             dragging && "border-ring bg-selected",
           )}
         >
-          {sending || uploading || openHandoff?.state === "working" ? <ComposerLoader /> : null}
+          {sending || uploading || replyTarget?.state === "working" ? <ComposerLoader /> : null}
           {picking ? (
             <ul
               id={listId}

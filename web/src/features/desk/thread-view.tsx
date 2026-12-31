@@ -17,7 +17,7 @@ import { deskPaths } from "./api";
 import { Composer, type ComposerBlock } from "./composer";
 import { EntryView } from "./entries";
 import { useDeskClient, useLiveThread } from "./hooks";
-import { replyTarget } from "./messages";
+import { replyCandidates } from "./messages";
 import { preparedConversation, replayDelay } from "./replay";
 import { ResultReview } from "./result-review";
 import { NEW_THREAD_HREF } from "./routes";
@@ -230,7 +230,7 @@ function LiveThread({ thread, initial, actions }: { thread: Thread; initial: Mes
       <Composer
         agents={agents.data}
         agentsError={!!agents.error && !agents.data}
-        openHandoff={replyTarget(state.handoffs)}
+        replyTargets={replyCandidates(state.handoffs)}
         block={block}
         autoFocus={!prepared}
         onSend={(text) => {

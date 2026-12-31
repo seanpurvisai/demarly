@@ -287,7 +287,9 @@ function TryMessage() {
               {d.candidates.map((c) => (
                 <li key={c.agent_id} className="flex items-center gap-3 border-b border-rule py-2 text-small">
                   <span className="min-w-0 flex-1 truncate font-semibold">{c.name}</span>
-                  <span className="tabular text-muted-foreground">{c.score <= 1 ? thresholdText(c.score) : c.score}</span>
+                  {typeof c.score === "number" ? (
+                    <span className="tabular text-muted-foreground">{c.score <= 1 ? thresholdText(c.score) : c.score}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>

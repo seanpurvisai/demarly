@@ -138,7 +138,9 @@ export interface RouteDecision {
   brief: string;
   confidence: number;
   reason: string;
-  candidates: { agent_id: string; name: string; score: number }[];
+  candidates: { agent_id: string; name: string; score: number | null }[];
+  /** A clarify decision whose candidates are open handoffs a reply can be delivered to. */
+  reply?: boolean;
 }
 
 export interface RouteTest {

@@ -283,6 +283,50 @@ async def test_a_reply_while_the_agent_waits_is_the_answer(tenant, thread, link,
     assert question["data"]["handoff"]["question"]["answer"] == "EU only."
 
 
+async def test_a_directed_reply_answers_the_named_agents_open_question_once(tenant, thread, link, agent, new_agent):
+    editor = await new_agent(name="Editor", link=link)
+    await _say(tenant, thread, "@Hermes draft the post")
+    await _say(tenant, thread, "@Editor check the copy")
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert [row["agent_id"] for row in rows] == [agent["id"], editor["id"]]
+    ctx = link_ctx(link)
+    for row, question in zip(rows, ("Which region?", "Which tone?"), strict=True):
+        await handoff_ask(ctx, AskArgs(id=row["public_id"], question=question))
+
+    reply = await _say(tenant, thread, "@Editor Use the short one.")
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert rows[0]["state"] == "needs_input" and rows[0]["answer"] is None
+    assert rows[1]["state"] == "working" and rows[1]["answer"] == "Use the short one."
+    assert rows[1]["answer_message_id"] == reply["id"] and rows[1]["follow_up_count"] == 0
+    await desk.run_routing(tenant, thread["id"], reply["id"])  # retried job: still once
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert rows[1]["follow_up_count"] == 0
+    assert await handoffs.db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 2
+    assert await handoffs.db.fetchval("SELECT count(*) FROM handoff_follow_ups WHERE tenant_id = $1", tenant) == 0
+
+
+async def test_an_unaddressed_reply_with_two_open_questions_asks_for_a_name(tenant, thread, link, agent, new_agent):
+    await new_agent(name="Editor", link=link)
+    await _say(tenant, thread, "@Hermes draft the post")
+    await _say(tenant, thread, "@Editor check the copy")
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    ctx = link_ctx(link)
+    for row, question in zip(rows, ("Which region?", "Which tone?"), strict=True):
+        await handoff_ask(ctx, AskArgs(id=row["public_id"], question=question))
+
+    await _say(tenant, thread, "The short one.")
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert [(row["state"], row["answer"]) for row in rows] == [("needs_input", None), ("needs_input", None)]
+    last = (await desk.list_messages(tenant, thread["id"]))[-1]
+    assert last["kind"] == "orchestrator" and last["data"]["notice"] == "choose_agent"
+    assert "@agent-name" in last["body"]
+
+    await _say(tenant, thread, "@Hermes EU only.")
+    rows = await handoffs.db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert rows[0]["state"] == "working" and rows[0]["answer"] == "EU only."
+    assert rows[1]["state"] == "needs_input" and rows[1]["answer"] is None
+
+
 async def test_the_first_message_names_the_thread(tenant, agent):
     thread = await desk.create_thread(tenant)
     await _say(tenant, thread, "@Hermes " + "write a very long brief " * 10)

@@ -12,7 +12,7 @@ Reason = Literal["mention", "follow_up", "single_agent", "command", "model", "ke
 class Candidate(BaseModel):
     agent_id: str
     name: str
-    score: float
+    score: float | None = None
 
 
 class Decision(BaseModel):
@@ -25,6 +25,8 @@ class Decision(BaseModel):
     confidence: float
     reason: Reason
     candidates: list[Candidate] = Field(default_factory=list)
+    # A clarify decision whose candidates are open handoffs the reply can be delivered to.
+    reply: bool = False
 
 
 class ModelInfo(BaseModel):

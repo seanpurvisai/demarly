@@ -8,7 +8,7 @@ from demarly.errors import NotFound
 from demarly.events import subscription, thread_topic
 from demarly.features.desk import fallback
 from demarly.features.desk import service as desk
-from demarly.features.handoffs.tools import AskArgs, handoff_ask
+from demarly.features.handoffs.tools import AskArgs, IdArgs, handoff_ask, handoff_read
 from demarly.features.orchestrator.service import route_message
 from demarly.testing import make_mcp_context
 
@@ -93,6 +93,170 @@ async def test_retry_preserves_legacy_handoff_and_answers_the_open_question(db, 
     assert updated["state"] == "working"
     assert updated["answer"] == "Staging only" and updated["answer_message_id"] == reply["id"]
     assert updated["follow_up_count"] == 0
+
+
+async def test_directed_reply_answers_the_named_agents_question_once(client, db, tenant, create_agent):
+    ops = await create_agent("Server Ops", "Docker daemon")
+    editor = await create_agent("Editor", "Newsletter copy")
+    thread = await desk.create_thread(tenant, title="Two questions")
+    thread_id = thread["id"]
+    for text in ("@server ops: Check Docker", "@editor: Check copy"):
+        message = await desk.append_message(tenant, thread_id, kind="user", author_type="user", body=text)
+        await route_message(tenant, thread_id, message)
+    rows = await db.fetch(
+        "SELECT * FROM handoffs WHERE tenant_id = $1 AND thread_id = $2 ORDER BY number", tenant, thread_id
+    )
+    assert [str(row["agent_id"]) for row in rows] == [ops["id"], editor["id"]]
+    contexts = {}
+    for row, agent, question in zip(rows, (ops, editor), ("Staging or production?", "Which tone?"), strict=True):
+        contexts[agent["name"]] = make_mcp_context(
+            tenant, link_id=UUID(agent["link_id"]), scopes=["handoffs:work"]
+        )
+        await handoff_ask(contexts[agent["name"]], AskArgs(id=row["public_id"], question=question))
+
+    preview = await client.post(
+        f"{API}/test", json={"message": "@editor Use the short one.", "thread_id": str(thread_id)}
+    )
+    assert preview.status_code == 200, preview.text
+    decision = preview.json()["decision"]
+    assert (decision["action"], decision["agent_id"], decision["reason"]) == ("delegate", editor["id"], "follow_up")
+
+    reply = await desk.append_message(
+        tenant, thread_id, kind="user", author_type="user", body="@editor Use the short one."
+    )
+    await route_message(tenant, thread_id, reply)
+    await route_message(tenant, thread_id, reply)  # a retried job must not deliver it again
+    rows = await db.fetch(
+        "SELECT * FROM handoffs WHERE tenant_id = $1 AND thread_id = $2 ORDER BY number", tenant, thread_id
+    )
+    assert len(rows) == 2
+    ops_row, editor_row = rows
+    assert ops_row["state"] == "needs_input" and ops_row["answer"] is None
+    assert editor_row["state"] == "working"
+    assert editor_row["answer"] == "Use the short one." and editor_row["answer_message_id"] == reply["id"]
+    assert editor_row["follow_up_count"] == 0
+    assert await db.fetchval("SELECT count(*) FROM handoff_follow_ups WHERE tenant_id = $1", tenant) == 0
+    answer = (await handoff_read(contexts["Editor"], IdArgs(id=editor_row["public_id"])))["answer"]
+    assert answer == "Use the short one."
+    messages = await desk.list_messages(tenant, thread_id)
+    (ack,) = [row for row in messages if row["data"].get("reply_to") == str(reply["id"])]
+    assert ack["body"].startswith("Added your reply to Editor ")
+    assert ack["data"]["handoff_id"] == str(editor_row["id"])
+    assert not [row for row in messages if row["kind"] == "choice"]
+
+
+async def test_an_unaddressed_reply_asks_which_waiting_agent_should_get_it(client, db, tenant, create_agent):
+    ops = await create_agent("Server Ops", "Docker daemon")
+    editor = await create_agent("Editor", "Newsletter copy")
+    thread = await desk.create_thread(tenant, title="Two questions")
+    thread_id = thread["id"]
+    for text in ("@server ops: Check Docker", "@editor: Check copy"):
+        message = await desk.append_message(tenant, thread_id, kind="user", author_type="user", body=text)
+        await route_message(tenant, thread_id, message)
+    rows = await db.fetch(
+        "SELECT * FROM handoffs WHERE tenant_id = $1 AND thread_id = $2 ORDER BY number", tenant, thread_id
+    )
+    for row, agent, question in zip(rows, (ops, editor), ("Staging or production?", "Which tone?"), strict=True):
+        ctx = make_mcp_context(tenant, link_id=UUID(agent["link_id"]), scopes=["handoffs:work"])
+        await handoff_ask(ctx, AskArgs(id=row["public_id"], question=question))
+
+    reply = await desk.append_message(
+        tenant, thread_id, kind="user", author_type="user", body="The short one, please."
+    )
+    await route_message(tenant, thread_id, reply)
+    await route_message(tenant, thread_id, reply)
+    messages = await desk.list_messages(tenant, thread_id)
+    choices = [row for row in messages if row["kind"] == "choice"]
+    assert len(choices) == 1  # rerunning the job does not add another card
+    choice = choices[0]
+    assert choice["body"] == "Which agent should receive this reply?"
+    assert choice["data"]["reply_to"] == str(reply["id"])
+    candidates = {item["agent_id"]: item for item in choice["data"]["candidates"]}
+    assert set(candidates) == {ops["id"], editor["id"]}
+    assert candidates[ops["id"]]["reason"] == "Waiting for an answer: Staging or production?"
+    assert candidates[editor["id"]]["reason"] == "Waiting for an answer: Which tone?"
+    assert all(item["score"] is None for item in candidates.values())
+    assert choice["data"]["reply_handoffs"] == {ops["id"]: str(rows[0]["id"]), editor["id"]: str(rows[1]["id"])}
+    assert choice["data"]["offer_all_agents"] is False
+
+    preview = await client.post(
+        f"{API}/test", json={"message": "The short one, please.", "thread_id": str(thread_id)}
+    )
+    assert preview.status_code == 200, preview.text
+    decision = preview.json()["decision"]
+    assert (decision["action"], decision["reply"]) == ("clarify", True)
+    assert {item["agent_id"] for item in decision["candidates"]} == {ops["id"], editor["id"]}
+
+    current = await db.fetch("SELECT id, state, answer FROM handoffs WHERE tenant_id = $1 ORDER BY number", tenant)
+    assert [(row["state"], row["answer"]) for row in current] == [("needs_input", None), ("needs_input", None)]
+
+    response = await client.post(f"{API}/choices/{choice['id']}", json={"agent_id": editor["id"]})
+    assert response.status_code == 200, response.text
+    chosen = response.json()["handoff"]
+    assert chosen["id"] == str(current[1]["id"])
+    assert chosen["state"] == "working" and chosen["question"]["answer"] == "The short one, please."
+    after = await db.fetch(
+        "SELECT state, answer, answer_message_id, follow_up_count FROM handoffs WHERE tenant_id = $1 ORDER BY number",
+        tenant,
+    )
+    assert (after[0]["state"], after[0]["answer"]) == ("needs_input", None)
+    assert (after[1]["state"], after[1]["answer"]) == ("working", "The short one, please.")
+    assert after[1]["answer_message_id"] == reply["id"] and after[1]["follow_up_count"] == 0
+    assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 2
+    assert await db.fetchval("SELECT count(*) FROM handoff_follow_ups WHERE tenant_id = $1", tenant) == 0
+
+    resolved = await desk.get_message(tenant, choice["id"])
+    assert resolved["data"]["resolved"] == {
+        "agent_id": editor["id"],
+        "agent_name": "Editor",
+        "handoff_id": chosen["public_id"],
+    }
+    assert resolved["data"]["handoff_id"] == str(current[1]["id"])
+    messages = await desk.list_messages(tenant, thread_id)
+    acks = [
+        row
+        for row in messages
+        if row["kind"] == "orchestrator" and row["data"].get("reply_to") == str(choice["id"])
+    ]
+    assert len(acks) == 1 and acks[0]["body"].startswith("Added your reply to Editor ")
+    # A retried routing job after the choice leaves everything as it is.
+    await route_message(tenant, thread_id, reply)
+    assert await db.fetchval("SELECT count(*) FROM handoffs WHERE tenant_id = $1", tenant) == 2
+    assert await db.fetchval("SELECT count(*) FROM handoff_follow_ups WHERE tenant_id = $1", tenant) == 0
+    assert (await client.post(f"{API}/choices/{choice['id']}", json={"agent_id": ops["id"]})).status_code == 409
+
+
+async def test_status_and_roster_lookups_leave_the_open_question_open(client, db, tenant, create_agent):
+    agent = await create_agent("Server Ops", "Docker daemon")
+    thread = await desk.create_thread(tenant, title="Waiting")
+    thread_id = thread["id"]
+    message = await desk.append_message(
+        tenant, thread_id, kind="user", author_type="user", body="@server ops: Check Docker"
+    )
+    await route_message(tenant, thread_id, message)
+    (handoff,) = await db.fetch("SELECT * FROM handoffs WHERE tenant_id = $1", tenant)
+    ctx = make_mcp_context(tenant, link_id=UUID(agent["link_id"]), scopes=["handoffs:work"])
+    await handoff_ask(ctx, AskArgs(id=handoff["public_id"], question="Staging or production?"))
+    lookups = []
+    for text in ("/status", "who's connected?", "what are the agents doing?"):
+        message = await desk.append_message(tenant, thread_id, kind="user", author_type="user", body=text)
+        await route_message(tenant, thread_id, message)
+        lookups.append(str(message["id"]))
+    row = await db.fetchrow("SELECT state, answer FROM handoffs WHERE tenant_id = $1", tenant)
+    assert (row["state"], row["answer"]) == ("needs_input", None)
+    replies = [
+        m
+        for m in await desk.list_messages(tenant, thread_id)
+        if m["kind"] == "orchestrator" and m["data"].get("reply_to") in lookups
+    ]
+    assert len(replies) == 3
+    assert "In flight" in replies[0]["body"] and "Needs you" in replies[0]["body"]
+    assert "Server Ops" in replies[1]["body"]
+    assert "In flight" in replies[2]["body"]
+    preview = await client.post(
+        f"{API}/test", json={"message": "who's connected?", "thread_id": str(thread_id)}
+    )
+    assert preview.json()["decision"]["action"] == "answer"
 
 
 async def test_choice_is_atomic_and_tenant_scoped(client, db, tenant, other_tenant, create_agent):

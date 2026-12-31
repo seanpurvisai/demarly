@@ -63,9 +63,34 @@ _STOP = frozenset(
 
 
 @dataclass(frozen=True)
+class OpenHandoff:
+    """One open handoff in the thread. `waiting` is true while its agent is waiting for an answer."""
+
+    handoff_id: str
+    agent_id: str
+    state: str
+    title: str = ""
+    question: str = ""
+
+    @property
+    def waiting(self) -> bool:
+        return self.state == "needs_input"
+
+
+@dataclass(frozen=True)
 class ThreadContext:
     summary: str = ""
     open_handoff_agent_id: str | None = None
+    open_handoffs: tuple[OpenHandoff, ...] = ()
+
+
+def _open_handoffs(thread: ThreadContext) -> tuple[OpenHandoff, ...]:
+    if thread.open_handoffs:
+        return thread.open_handoffs
+    if thread.open_handoff_agent_id:
+        # A context built with only the single-agent field carries no state: treat it as a follow-up.
+        return (OpenHandoff("", thread.open_handoff_agent_id, "working"),)
+    return ()
 
 
 @dataclass(frozen=True)
@@ -201,18 +226,39 @@ def _target(card: Card, brief: str, reason: Reason, confidence: float) -> Decisi
     )
 
 
+def _for_agent(thread: ThreadContext, card: Card, reason: Reason) -> Reason:
+    """A selected agent with an open handoff takes the brief as a reply, not as a new task."""
+    if any(handoff.agent_id == card.agent_id for handoff in _open_handoffs(thread)):
+        return "follow_up"
+    return reason
+
+
+def _reply_choice(text: str, handoffs: list[OpenHandoff], cards: list[Card]) -> Decision | None:
+    by_id = {card.agent_id: card for card in cards}
+    candidates = [
+        Candidate(agent_id=handoff.agent_id, name=by_id[handoff.agent_id].name, score=None)
+        for handoff in handoffs
+        if handoff.agent_id in by_id
+    ]
+    if not candidates:
+        return None
+    return Decision(action="clarify", brief=text, confidence=0.5, reason="follow_up", candidates=candidates, reply=True)
+
+
 def fixed_decision(
     text: str, thread: ThreadContext, cards: list[Card], *, suggest_broadcast: bool = True
 ) -> Decision | None:
     text = text.strip()
     targets, broadcast, brief = mentions(text, cards)
+    open_handoffs = _open_handoffs(thread)
     if targets or broadcast:
         if not brief:
             return Decision(action="clarify", brief="", confidence=0.99, reason="mention")
         if broadcast:
             targets = [card for card in cards if card.broadcast_eligible]
         elif len(targets) == 1:
-            return _target(targets[0], brief, "mention", 0.99)
+            card = targets[0]
+            return _target(card, brief, _for_agent(thread, card, "mention"), 0.99)
         if not targets:
             return Decision(action="clarify", brief=brief, confidence=0.99, reason="mention")
         return Decision(
@@ -223,8 +269,9 @@ def fixed_decision(
             reason="mention",
         )
     intent = answer_intent(text)
-    if intent and _SLASH.match(text):
-        return Decision(action="answer", brief=text, confidence=1.0, reason="command")
+    if intent and (_SLASH.match(text) or intent[0] in {"status", "agents"}):
+        # Status and roster lookups read the workspace and leave open questions untouched.
+        return Decision(action="answer", brief=text, confidence=1.0 if _SLASH.match(text) else 0.9, reason="command")
     if _LEADING_UNKNOWN.match(text):
         return Decision(
             action="clarify",
@@ -242,10 +289,22 @@ def fixed_decision(
             candidates=[item.candidate() for item in rank(text, cards)[:3]],
             suggest_all_agents=True,
         )
-    if thread.open_handoff_agent_id:
-        for card in cards:
-            if card.agent_id == thread.open_handoff_agent_id:
+    if open_handoffs:
+        waiting = [handoff for handoff in open_handoffs if handoff.waiting]
+        if len(waiting) == 1:
+            card = next((card for card in cards if card.agent_id == waiting[0].agent_id), None)
+            if card is not None:
                 return _target(card, text, "follow_up", 0.95)
+        elif len(waiting) > 1:
+            if (choice := _reply_choice(text, waiting, cards)) is not None:
+                return choice
+        elif len(open_handoffs) == 1:
+            card = next((card for card in cards if card.agent_id == open_handoffs[0].agent_id), None)
+            if card is not None:
+                return _target(card, text, "follow_up", 0.95)
+        else:
+            if (choice := _reply_choice(text, list(open_handoffs), cards)) is not None:
+                return choice
     if intent:
         return Decision(action="answer", brief=text, confidence=0.9, reason="command")
     eligible = [card for card in cards if card.routable]
@@ -274,7 +333,9 @@ def decide(
             offered = ranked[:5] if len(cards) > 8 else ranked
             for match in offered:
                 if match.card.name.casefold() == (recommendation.agent or "").strip().casefold():
-                    return _target(match.card, text, "model", recommendation.confidence)
+                    return _target(
+                        match.card, text, _for_agent(thread, match.card, "model"), recommendation.confidence
+                    )
         elif not recommendation.agent and (
             recommendation.action == "clarify" or any(query.strip() for query in recommendation.kb_queries)
         ):
@@ -291,5 +352,6 @@ def decide(
     # Two distinctive terms are sufficient even in a two-card roster, where IDF is lower.
     minimum = 2 * math.log(3 / 2) if len(ranked) == 2 else 1.0
     if best >= minimum and runner_up < best * 0.67:
-        return _target(ranked[0].card, text, reason, round(0.55 + 0.35 * (1 - runner_up / best), 2))
+        card = ranked[0].card
+        return _target(card, text, _for_agent(thread, card, reason), round(0.55 + 0.35 * (1 - runner_up / best), 2))
     return Decision(action="clarify", brief=text, confidence=0.34, reason=reason, candidates=choices)
