@@ -6,6 +6,9 @@ executes a write once. On approve Demarly runs the stored call synchronously thr
 the agent never retries. The outcome is stored, published as `approval` on the `tenant` topic, and
 posted to the handoff when the approval has one.
 
+A `connector_request` needs no decision once its app is connected: it moves straight from
+`pending` to `executed` (`resolve_connected_requests`). Nothing runs and nothing is granted.
+
 `approved` is a transient state while the call runs. If the process dies in between, the row stays
 `approved` and is never re-run automatically (a write that may have happened is not repeated).
 """
@@ -24,7 +27,7 @@ from demarly.errors import BadRequest, Conflict, NotFound
 from demarly.events import TOPIC_TENANT, publish
 from demarly.ids import new_public_id
 
-from . import service
+from . import catalog, service
 
 logger = logging.getLogger("demarly.connectors.approvals")
 
@@ -220,6 +223,65 @@ async def _connector_request_outcome(tenant_id: UUID, row: dict[str, Any]) -> tu
         {"acknowledged": True, "toolkit": toolkit, "connected": bool(conn and conn["status"] == "active")},
         None,
     )
+
+
+async def lock_requests(tenant_id: UUID) -> None:
+    """Serialise filing and resolving a tenant's connector requests (needs an open transaction)."""
+    await db.advisory_xact_lock(f"connector_request:{tenant_id}")
+
+
+async def resolve_connected_requests(
+    tenant_id: UUID | None = None,
+    toolkit: str | None = None,
+    *,
+    decided_by: UUID | None = None,
+    just_connected: bool = False,
+) -> int:
+    """Close pending connector requests whose app is now connected (one tenant, or all when None).
+
+    With `just_connected` every waiting request for the app is answered. Otherwise only requests
+    filed before the connection are, so a later ask about a connected app (to enable a tool) stays.
+    """
+    async with db.transaction():
+        if tenant_id is not None:
+            await lock_requests(tenant_id)
+        rows = await db.fetch(
+            """
+            UPDATE approvals a SET status = 'executed', decided_by = $3, decided_at = now(), updated_at = now(),
+                result = jsonb_build_object('acknowledged', true, 'toolkit', c.provider, 'connected', true)
+            FROM tenant_connections c
+            WHERE a.kind = 'connector_request' AND a.status = 'pending'
+              AND (a.expires_at IS NULL OR a.expires_at > now())
+              AND c.tenant_id = a.tenant_id AND c.status = 'active'
+              AND c.provider = coalesce($4::jsonb ->> (a.payload ->> 'toolkit'), a.payload ->> 'toolkit')
+              AND ($1::uuid IS NULL OR a.tenant_id = $1)
+              AND ($2::text IS NULL OR c.provider = $2)
+              AND ($5 OR a.created_at <= c.connected_at)
+            RETURNING a.id, a.tenant_id
+            """,
+            tenant_id,
+            toolkit,
+            decided_by,
+            catalog.ALIASES,
+            just_connected,
+        )
+        resolved = []
+        for r in rows:
+            full = await _load(r["tenant_id"], r["id"])
+            assert full is not None
+            await log_activity(
+                r["tenant_id"],
+                actor_type="user" if decided_by else "system",
+                actor_id=decided_by,
+                action="approval.executed",
+                entity_type="approval",
+                entity_id=full["public_id"],
+                details={"kind": full["kind"], "toolkit": (full.get("result") or {}).get("toolkit")},
+            )
+            resolved.append((r["tenant_id"], await _publish(r["tenant_id"], full)))
+    for owner, out in resolved:
+        await _post_handoff_note(owner, out)
+    return len(resolved)
 
 
 async def _post_handoff_note(tenant_id: UUID, out: dict[str, Any]) -> None:

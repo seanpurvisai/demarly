@@ -171,6 +171,18 @@ async def list_toolkits(tenant_id: UUID, query: str | None) -> list[dict[str, An
     ]
 
 
+async def _resolve_requests(tenant_id: UUID, toolkit: str, *, user_id: UUID | None, just_connected: bool) -> None:
+    from . import approvals  # approvals imports this module
+
+    try:
+        await approvals.resolve_connected_requests(
+            tenant_id, toolkit, decided_by=user_id, just_connected=just_connected
+        )
+    except Exception:
+        # The connection itself succeeded; the recurring sweep closes the requests later.
+        logger.exception("could not resolve connector requests for %s", toolkit)
+
+
 async def start_connection(
     tenant_id: UUID, toolkit: str, return_url: str, *, user_id: UUID | None = None
 ) -> tuple[dict[str, Any], str | None]:
@@ -261,6 +273,8 @@ async def start_connection(
         entity_id=row["id"],
         details={"toolkit": toolkit},
     )
+    if started.status == "active":
+        await _resolve_requests(tenant_id, toolkit, user_id=user_id, just_connected=True)
     return connection_out(row), started.redirect_url
 
 
@@ -301,6 +315,10 @@ async def confirm_connection(tenant_id: UUID, connection_id: UUID, *, user_id: U
                 entity_id=connection_id,
                 details={"toolkit": updated["provider"]},
             )
+    if updated["status"] == "active":
+        await _resolve_requests(
+            tenant_id, updated["provider"], user_id=user_id, just_connected=row["status"] != "active"
+        )
     return connection_out(updated)
 
 
