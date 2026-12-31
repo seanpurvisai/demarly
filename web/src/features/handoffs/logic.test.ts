@@ -123,7 +123,13 @@ describe("a stop that did not take", () => {
     expect(stopResultMessage(pending)).toBe(STOP_NOTE);
     const confirmed = h({ ...ended, state: "cancelled", status_note: "Stopped. The agent acknowledged." });
     expect(settledStopOutcome(confirmed)).toBeNull();
-    expect(stopResultMessage(confirmed)).toBe("HO-0001 stopped");
+    expect(stopResultMessage(confirmed)).toBe("Stopped. The agent acknowledged.");
+  });
+
+  it("keeps the timeout warning if a stop dialog outlives the acknowledgement window", () => {
+    const status_note = "Stopped. The agent did not acknowledge, so it may still be working in its own app.";
+    const closed = h({ display_id: "HO-0001", state: "cancelled", error: null, status_note });
+    expect(stopResultMessage(closed)).toBe(status_note);
   });
 
   it("does not claim to have stopped work that had already ended", () => {

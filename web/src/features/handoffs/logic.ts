@@ -31,6 +31,8 @@ export function stopResultMessage(handoff: Pick<Handoff, "state" | "error" | "st
   if (outcome) return outcome;
   const { state, display_id: id } = handoff;
   if (state === "stop_requested") return STOP_NOTE;
+  // A stale dialog can receive a handoff that closed when its acknowledgement window expired.
+  if (state === "cancelled" && handoff.status_note) return handoff.status_note;
   if (state === "done") return `${id} had already finished`;
   if (state === "failed") return `${id} had already failed`;
   if (state === "expired") return `${id} had already expired`;

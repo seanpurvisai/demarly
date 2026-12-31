@@ -36,4 +36,12 @@ describe("a ticket whose stop was requested", () => {
     expect(screen.getByText(STOP_NOTE)).toBeTruthy();
     expect(screen.getByText("Stopping")).toBeTruthy();
   });
+
+  it("retains an unconfirmed outcome after the handoff closes", () => {
+    const error = "The run completed, so the stop did not cancel it.";
+    render(<HandoffTicket handoff={handoff({ state: "cancelled", error, status_note: error })} />);
+    expect(screen.getAllByText(error)).toHaveLength(1);
+    expect(screen.getByText("Stop unconfirmed")).toBeTruthy();
+    expect(screen.queryByText(STOP_NOTE)).toBeNull();
+  });
 });
