@@ -162,18 +162,24 @@ async def ingest(job: Job) -> None:
                     job.tenant_id,
                     source_id,
                 )
-                patch = {"body": body} if current else {"title": source["title"], "body": body}
-                page = await pages.save(
-                    job.tenant_id,
-                    patch,
-                    source=source,
-                    current=current,
-                    actor_type="system",
-                    actor_id=None,
-                    prepared=prepared,
-                    embeddings=vectors,
-                    model=model,
-                )
+                # Only imports write as "system". Anything else is a reviewed revision, which the original
+                # must not replace, however long ago this job was queued.
+                keep = current is not None and current["author_type"] != "system"
+                if keep:
+                    page = current
+                else:
+                    patch = {"body": body} if current else {"title": source["title"], "body": body}
+                    page = await pages.save(
+                        job.tenant_id,
+                        patch,
+                        source=source,
+                        current=current,
+                        actor_type="system",
+                        actor_id=None,
+                        prepared=prepared,
+                        embeddings=vectors,
+                        model=model,
+                    )
                 await db.execute(
                     "UPDATE kb_sources SET status = 'ready', error = NULL WHERE tenant_id = $1 AND id = $2",
                     job.tenant_id,
@@ -185,6 +191,7 @@ async def ingest(job: Job) -> None:
                     actor_type="system",
                     source_id=source_id,
                     page_id=page["id"],
+                    note="Kept the reviewed page. The original was not applied." if keep else "",
                 )
                 await sources.emit(job.tenant_id, source_id)
     except InvalidSource as exc:

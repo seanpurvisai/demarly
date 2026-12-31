@@ -79,6 +79,7 @@ class ToolSpec:
     input_schema: dict[str, Any]
     title: str | None = None
     read_only: bool | None = None  # hint for clients; None = not stated
+    discovery_filter: DiscoveryFilter | None = None
 
     def descriptor(self) -> dict[str, Any]:
         """The shape MCP `tools/list` wants."""
@@ -89,6 +90,8 @@ class ToolSpec:
             out["annotations"] = {"readOnlyHint": self.read_only}
         return out
 
+
+DiscoveryFilter = Callable[[LinkContext, list[ToolSpec]], Awaitable[set[str]]]
 
 _TOOLS: dict[str, ToolSpec] = {}
 
@@ -113,6 +116,7 @@ def mcp_tool(
     description: str,
     title: str | None = None,
     read_only: bool | None = None,
+    discovery_filter: DiscoveryFilter | None = None,
 ) -> Callable[[ToolHandler], ToolHandler]:
     """Register an MCP tool. Raises at import time on a bad name, unknown scope or duplicate."""
 
@@ -143,6 +147,7 @@ def mcp_tool(
             input_schema=schema,
             title=title,
             read_only=read_only,
+            discovery_filter=discovery_filter,
         )
         return handler
 
@@ -158,9 +163,20 @@ def all_tools() -> list[ToolSpec]:
 
 
 def list_tools(scopes: Iterable[str]) -> list[ToolSpec]:
-    """Tools a credential holding `scopes` may see and call, sorted by name."""
+    """Tools that pass the scope check, sorted by name."""
     held = frozenset(scopes)
     return [tool for tool in all_tools() if tool.scope is None or tool.scope in held]
+
+
+async def discover_tools(link: LinkContext) -> list[ToolSpec]:
+    """Apply each feature filter once to its scope-eligible tools."""
+    tools = list_tools(link.scopes)
+    groups: dict[DiscoveryFilter, list[ToolSpec]] = {}
+    for tool in tools:
+        if tool.discovery_filter is not None:
+            groups.setdefault(tool.discovery_filter, []).append(tool)
+    allowed = {filter_tools: await filter_tools(link, candidates) for filter_tools, candidates in groups.items()}
+    return [tool for tool in tools if tool.discovery_filter is None or tool.name in allowed[tool.discovery_filter]]
 
 
 def unregister_tool(name: str) -> None:
