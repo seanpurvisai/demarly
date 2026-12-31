@@ -202,6 +202,33 @@ def test_unclear_end_of_a_named_exclusion_list_also_asks():
     assert [item.name for item in result.candidates] == ["Dot"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@all report, but not Grok this time",
+        "@all report except Grok today",
+        "@Dot @Grok report, not Grok today",
+        "@all report without Grok and Hermes this week",
+        "everyone except Grok should report",
+        "all agents except Grok should report",
+        "Can everyone except Grok report?",
+        "everyone but Grok should report",
+        "The team, but not Grok, should report",
+        "Ask all agents to report, but not Grok this time",
+        "Except Grok today, @all report",
+        "Except Grok everyone should report",
+    ],
+)
+def test_group_exclusion_with_unclear_trailing_text_asks(text):
+    cards = [card(name, link="active") for name in ROSTER]
+    result = decide(text, ThreadContext(open_handoff_agent_id="grok"), cards)
+    assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents
+    offered = [item.name for item in result.candidates]
+    assert offered and "Grok" not in offered
+    if "Hermes" in text:
+        assert "Hermes" not in offered
+
+
 def test_negated_group_request_never_suggests_everyone():
     result = decide("Do not ask all agents to report", ThreadContext(), [card(name, link="active") for name in ROSTER])
     assert result.action == "clarify" and result.has_exclusions and not result.suggest_all_agents

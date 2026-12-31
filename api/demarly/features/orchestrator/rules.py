@@ -202,7 +202,7 @@ class _Exclusion:
 
 
 def _exclusion(
-    text: str, items: list[_Mention], previous: _Mention | None, negated: bool, addressed: bool
+    text: str, items: list[_Mention], previous: _Mention | None, negated: bool, addressed: bool, group: bool
 ) -> _Exclusion | None:
     first, last = items[0], items[-1]
     base = previous.end if previous else 0
@@ -235,6 +235,13 @@ def _exclusion(
         if cue["but"] and not (after_all or cue["audience"] or (addressed and listed)):
             return None
         if first.bare and not ((adjacent and addressed) or (listed and (address or addressed))):
+            # "Everyone except X today" may rule X out, so ask before a group message can reach X.
+            opens_with_audience = previous is None and (
+                cue["audience"] or (address and _GROUP_ADDRESS.match(text, last.end))
+            )
+            # A named recipient can also be withdrawn later in the same request.
+            if group or opens_with_audience or (addressed and not cue["audience"]):
+                return _Exclusion(ambiguous=True)
             return None
         # The final word might start the task: "@all except @X, research the market".
         if len(items) > 1 and last.bare and not listed:
@@ -256,7 +263,7 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
     for items, either in _name_lists(text, found):
         first, last = items[0], items[-1]
         addressed = group or (first.card is not None and first.card.agent_id in targets)
-        exclusion = _exclusion(text, items, previous, negated, addressed)
+        exclusion = _exclusion(text, items, previous, negated, addressed, group)
         known = [item for item in items if item.card or item.broadcast]
         if exclusion:
             # "Do not mention @competitor" may be task content.

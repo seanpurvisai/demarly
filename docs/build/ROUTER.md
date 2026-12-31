@@ -36,6 +36,8 @@ selects one action and uses the existing Desk and handoff services to record it.
   open handoff, the only remaining agent, or the model. `@all except` a name that is not on the roster
   also asks, as does a list that could run into the task (`@all except @X, research the market` when an
   agent is called Research).
+- A group message that may rule an agent out also asks when more words follow the name, as in
+  `@all report except X today` or `everyone except X should report`.
 - `@X or @Y` in the address asks which of them should take the task.
 - A choice card for either case leaves out the excluded agents and does not offer "All agents". Decisions
   carry `has_exclusions`.
