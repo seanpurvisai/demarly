@@ -267,8 +267,11 @@ async def test_exclusions_match_the_preview_and_never_reach_the_inbox(
     ("address", "allowed"),
     [
         ('Ask @Research, not "@Design", to check the timetable', "Research"),
+        ('Ask @Research, not "@Design" or "@Ops", to check the timetable', "Research"),
+        ('Ask @Research, not "@Design", "@Ops", to check the timetable', "Research"),
         ("@all except:\n- [x] @Research\n- [x] @Design\n\nReport one fact", "Ops"),
         ("@all except:\n- @Research (offline)\n- @Design\n\nReport one fact", "Ops"),
+        ("Ask everyone except:\n- @Research (offline)\n- @Design\n\nReport one fact", "Ops"),
     ],
 )
 async def test_formatted_exclusion_choices_keep_work_out_of_other_inboxes(

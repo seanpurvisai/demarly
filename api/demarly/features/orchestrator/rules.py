@@ -229,7 +229,7 @@ def _exclusion(
             plain = re.sub(r"^[\W_\d]+|[\W_\d]+$", "", re.sub(r"\[[xX ]?\]", "", head))
             if _CUE.search(plain + " ") or _NEGATED_DELIVERY.search(plain + " "):
                 return _Exclusion(ambiguous=True)
-            if group and negated and not first.broadcast and plain.casefold() in {"", "and", "or", "as well as"}:
+            if negated and not first.broadcast and plain.casefold() in {"", "and", "or", "nor", "as well as"}:
                 return _Exclusion(ambiguous=True)
         return None
     start = window + cue.start()
@@ -317,7 +317,7 @@ def mentions(text: str, cards: list[Card]) -> Recipients:
         previous, negated = last, exclusion is not None
     # Once a group exclusion is ambiguous, other names in its text may be part of
     # the same list (e.g. a bullet with a comment). Never suggest those people.
-    if to_all and unresolved and excluded:
+    if group and unresolved and excluded:
         excluded.extend(found)
     ruled_out = frozenset(item.card.agent_id for item in excluded if item.card)
     return Recipients(
