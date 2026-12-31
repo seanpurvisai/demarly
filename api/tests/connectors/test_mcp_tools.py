@@ -161,7 +161,9 @@ async def test_write_with_approval_then_approve(
         decided = await approvals.decide_approval(
             tenant, UUID(needs_you["id"]), approve=True, decided_by=principal.user_id
         )
+        claimed_event = await next_event(sub, "approval")
         decided_event = await next_event(sub, "approval")
+    assert claimed_event.payload["approval"]["status"] == "approved"
     assert decided["status"] == "executed" and decided["error"] is None
     assert decided["result"]["data"]["status"] == "sent" and decided["decided_at"]
     assert decided_event.payload["approval"]["status"] == "executed"
@@ -306,6 +308,63 @@ async def test_reject(connect, make_link, ctx_for, grant, principal, tenant, fak
         await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
 
 
+async def test_lost_write_confirmation_is_visible_but_not_replayed(
+    connect, make_link, ctx_for, grant, principal, tenant, fake_provider, monkeypatch, client
+):
+    from demarly import db, jobs
+    from demarly.features.handoffs import service as handoffs
+    from demarly.features.handoffs.tools import (
+        IdArgs,
+        InboxArgs,
+        ProgressArgs,
+        handoff_inbox,
+        handoff_progress,
+        handoff_read,
+    )
+    from tests.handoffs.support import make_agent
+
+    await connect("tasks")
+    link = await make_link()
+    await grant(link, "tasks", "read_write")
+    ctx = ctx_for(link)
+    agent = await make_agent(tenant, link=link)
+    handoff = await handoffs.create_handoff(tenant, agent_id=agent["id"], title="Review", brief="Check once")
+    await jobs.drain()
+    await handoffs.advance(tenant, handoff["id"], "working")
+    ref = handoff["public_id"]
+    request = await connectors_execute(
+        ctx, ExecuteArgs(tool="TASKS_CREATE_TASK", arguments={"title": "Check once"}, handoff=ref)
+    )
+    [row] = await approvals.list_pending(tenant)
+    original = fake_provider.execute
+
+    async def disconnected(*args, **kwargs):
+        assert not db.in_transaction()
+        await original(*args, **kwargs)
+        raise asyncio.CancelledError
+
+    execute = AsyncMock(side_effect=disconnected)
+    monkeypatch.setattr(fake_provider, "execute", execute)
+    with pytest.raises(asyncio.CancelledError):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+
+    response = await client.get("/api/approvals?status=approved")
+    assert [r["id"] for r in response.json()] == [row["id"]]
+    result = await connectors_result(ctx, ResultArgs(request_id=request["request_id"]))
+    assert result["status"] == "approved" and result["result"] is None
+    assert "Do not repeat" in result["note"]
+    assert [item["kind"] for item in (await handoff_inbox(ctx, InboxArgs()))["items"]] == ["follow_up"]
+    detail = await handoff_read(ctx, IdArgs(id=ref))
+    progress = await handoff_progress(ctx, ProgressArgs(id=ref, message="Checking the result"))
+    for view in (detail, progress):
+        [event] = view["approvals"]
+        assert event["data"]["status"] == "approved" and event["data"]["note"] == result["note"]
+    assert (await handoff_inbox(ctx, InboxArgs()))["items"] == []
+    with pytest.raises(Conflict):
+        await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    execute.assert_awaited_once()
+
+
 async def test_double_approve_executes_once(connect, make_link, ctx_for, grant, principal, tenant, fake_provider):
     await connect("mail")
     link = await make_link()
@@ -370,6 +429,7 @@ async def test_failed_execution_is_stored(connect, make_link, ctx_for, grant, pr
     assert decided["status"] == "failed" and "task_9999" in decided["error"]
     outcome = await connectors_result(ctx_for(link), ResultArgs(request_id=pending["request_id"]))
     assert outcome["status"] == "failed" and outcome["error"]
+    assert "Do not repeat" in outcome["note"]
 
 
 async def test_execution_failure_on_read_raises(connect, make_link, ctx_for):
@@ -526,7 +586,8 @@ async def test_handoff_outcome_is_posted(connect, make_link, ctx_for, grant, pri
 
     with override_service("demarly.features.handoffs.service.post_handoff_note", fake_note):
         await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
-    [(t, h, kind, data)] = notes
+    [(_, _, _, warning), (t, h, kind, data)] = notes
+    assert warning["status"] == "approved" and "Do not repeat" in warning["note"]
     assert (t, h, kind) == (tenant, handoff_id, "approval")
     assert data["status"] == "executed" and data["request_id"] == pending["request_id"]
 

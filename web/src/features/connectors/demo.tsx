@@ -54,6 +54,7 @@ export function demoFetcher(data: ConnectorsDemoData) {
     [paths.grants, data.grants],
     [paths.approvals(), data.approvals],
     [paths.approvals("pending"), data.approvals.filter((a) => a.status === "pending")],
+    [paths.approvals("approved"), data.approvals.filter((a) => a.status === "approved")],
     ...connections.map((c) => [paths.tools(c.id), data.tools[c.toolkit] ?? []] as const),
   ]);
   return async (path: string) => {
