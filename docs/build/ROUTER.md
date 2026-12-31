@@ -19,7 +19,8 @@ selects one action and uses the existing Desk and handoff services to record it.
    agents are excluded from the automatic ranking.
 6. Model mode classifies the remaining messages in one request. Above eight cards, it uses the
    top five routable cards from the keyword ranking. The system prompt identifies wrapped user
-   text, thread summary, and agent data as untrusted. Invalid JSON, an ineligible target, a timeout,
+   text, thread summary, and agent data as untrusted. The recap keeps the newest complete messages
+   that fit its 650-character budget. Invalid JSON, an ineligible target, a timeout,
    or confidence below the threshold falls back to the same keyword decision.
 
 Handoffs use the user's brief with a leading routing mention removed, the preceding thread summary,

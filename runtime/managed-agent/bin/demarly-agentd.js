@@ -27,6 +27,12 @@ const service = await new RuntimeService({
   maxActive: config.maxActive,
   agentId: config.agentId,
   configErrors: config.errors,
+  onStorageError() {
+    // Leave time for the failing request and health probes, then let systemd
+    // restart and replay even if an aborted engine never settles.
+    console.error("demarly-agentd journal_unavailable, exiting in 2 seconds");
+    setTimeout(() => process.exit(1), 2_000);
+  },
 }).open();
 const server = await listen(service, config.socketPath);
 const health = service.health();
@@ -43,7 +49,7 @@ async function shutdown(signal) {
   console.log(`demarly-agentd stopping on ${signal}`);
   server.close();
   await service.close();
-  process.exit(0);
+  process.exit(service.storageError ? 1 : 0);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));

@@ -53,11 +53,11 @@ def _input(text: str, thread: ThreadContext, cards: list[Card]) -> str:
     ]
     tag = "routing_data"
     return "\n".join(
-        f"{field}:\n{wrap_untrusted(value, tag=tag, max_length=limit)}"
-        for field, value, limit in [
-            ("User message", text, 1600),
-            ("Thread summary", thread.summary, 650),
-            ("Agent cards", json.dumps(records, ensure_ascii=False), 8400),
+        f"{field}:\n{wrap_untrusted(value, tag=tag, max_length=limit, keep_recent_lines=recent)}"
+        for field, value, limit, recent in [
+            ("User message", text, 1600, False),
+            ("Thread summary", thread.summary, 650, True),
+            ("Agent cards", json.dumps(records, ensure_ascii=False), 8400, False),
         ]
     )
 

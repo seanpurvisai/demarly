@@ -211,21 +211,39 @@ async def test_long_result_is_marked_when_shortened(client, tenant, drain_jobs, 
     assert [e["data"]["text"] for e in events if e["kind"] == "result"] == [summary]
 
 
+async def test_run_input_carries_the_whole_brief(client, db, tenant, drain_jobs, monkeypatch):
+    monkeypatch.setenv("DEMARLY_MANAGED_AGENTS_PROVIDER", "fake")
+    monkeypatch.setenv(FAKE_STEP_ENV, "0")
+    agent = await create_agent(client, drain_jobs)
+    brief = "x" * 39_980 + " Final instruction."
+    response = await client.post("/api/handoffs", json={"agent_id": agent, "title": "Long", "brief": brief})
+    assert response.status_code == 201, response.text
+    handoff = UUID(response.json()["id"])
+    await dispatch.run_dispatch(tenant, handoff)
+    stored = await db.fetchval(
+        "SELECT input FROM managed_agent_runs WHERE tenant_id=$1 AND handoff_id=$2", tenant, handoff
+    )
+    assert brief in stored
+    await drain_jobs()
+    assert (await client.get(f"/api/handoffs/{handoff}")).json()["state"] == "done"
+
+
+# 4-byte and 2-byte characters: both are under every character limit and over the runtime's byte limit.
+@pytest.mark.parametrize(("brief", "summary"), [("\U0001f600" * 16_000, "\U0001f600" * 1_000), ("\u00e9" * 40_000, "")])
 async def test_oversized_handoff_fails_at_once_and_frees_the_queue(
-    client, db, tenant, other_tenant, drain_jobs, monkeypatch
+    client, db, tenant, other_tenant, drain_jobs, monkeypatch, brief, summary
 ):
     monkeypatch.setenv("DEMARLY_MANAGED_AGENTS_PROVIDER", "fake")
     monkeypatch.setenv(FAKE_STEP_ENV, "0")
     agent = await create_agent(client, drain_jobs)
-    emoji = "\U0001f600"  # 4 bytes each: under every character limit, over the runtime's byte limit
-    response = await client.post("/api/handoffs", json={"agent_id": agent, "title": "Large", "brief": emoji * 16_000})
+    response = await client.post("/api/handoffs", json={"agent_id": agent, "title": "Large", "brief": brief})
     assert response.status_code == 201, response.text
     large = UUID(response.json()["id"])
     await db.execute(
         "UPDATE handoffs SET context=$3 WHERE tenant_id=$1 AND id=$2",
         tenant,
         large,
-        {"thread_summary": emoji * 1_000},
+        {"thread_summary": summary},
     )
     follower = await queue_handoff(client, agent)
     await dispatch.run_dispatch(tenant, large)
