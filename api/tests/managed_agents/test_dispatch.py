@@ -142,3 +142,145 @@ async def test_managed_cancel_when_start_reply_is_lost(client, db, tenant, drain
     )
     assert receipt["acknowledged_at"] is None and receipt["finished_at"] is not None
     await drain_jobs()
+
+
+async def reply_with(client, drain_jobs, monkeypatch, tenant, events):
+    """Run one handoff whose runtime journal is exactly `events` ((kind, text), ...)."""
+    monkeypatch.setenv("DEMARLY_MANAGED_AGENTS_PROVIDER", "fake")
+    monkeypatch.setenv(FAKE_STEP_ENV, "0")
+    agent = await create_agent(client, drain_jobs)
+    handoff = await queue_handoff(client, agent)
+    await dispatch.run_dispatch(tenant, handoff)
+    original = FakeProvider.command
+    starts = []
+
+    async def command(self, sandbox_id, operation, payload):
+        if operation == "start_run":
+            starts.append(payload["run_id"])
+        if operation != "read_run_events":
+            return await original(self, sandbox_id, operation, payload)
+        frames = [{"seq": i, "kind": kind, "text": text} for i, (kind, text) in enumerate(events, 1)]
+        return {"found": True, "events": frames, "state": "done"}
+
+    monkeypatch.setattr(FakeProvider, "command", command)
+    assert await managed_runs.sync_once(tenant, handoff)
+    assert await managed_runs.sync_once(tenant, handoff)
+    assert len(starts) == 1, "a finished run is never started again"
+    detail = (await client.get(f"/api/handoffs/{handoff}")).json()
+    return detail, (await client.get(f"/api/handoffs/{handoff}/events")).json()
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("model_auth_failed: 401 <b>private detail</b>", "API key"),
+        ("model_credits_exhausted: 402 private detail", "out of credits"),
+        ("model_content_refused: private detail", "content filter"),
+        ("model_output_limit: private detail", "output limit"),
+        ("model_error: private detail", "may still have been billed"),
+        ("interrupted by a runtime restart", "restarted during the run"),
+        ("unknown_code: private detail", managed_runs._RUN_FAILED),
+    ],
+)
+async def test_failed_run_explains_itself_without_provider_text(
+    client, tenant, drain_jobs, monkeypatch, failure, expected
+):
+    detail, events = await reply_with(
+        client, drain_jobs, monkeypatch, tenant, [("assistant", "Useful start"), ("failed", failure)]
+    )
+    assert detail["state"] == "failed" and detail["result"] is None
+    assert expected in detail["error"]
+    assert "private detail" not in str(detail) + str(events)
+    assert [e["data"]["text"] for e in events if e["kind"] == "assistant"] == ["Useful start"]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+async def test_long_result_is_marked_when_shortened(client, tenant, drain_jobs, monkeypatch, extra):
+    limit = managed_runs.TEXT_LIMIT
+    text = "[Incomplete: cut off]\n\n".ljust(limit + extra, "x")
+    detail, events = await reply_with(
+        client, drain_jobs, monkeypatch, tenant, [("assistant", text[:20_000]), ("result", text)]
+    )
+    summary = detail["result"]["summary"]
+    assert detail["state"] == "done"
+    assert len(summary) == limit
+    if extra:
+        assert summary.startswith(managed_runs.SHORTENED_RESULT + "[Incomplete: cut off]")
+    else:
+        assert summary == text
+    assert [e["data"]["text"] for e in events if e["kind"] == "result"] == [summary]
+
+
+async def test_oversized_handoff_fails_at_once_and_frees_the_queue(
+    client, db, tenant, other_tenant, drain_jobs, monkeypatch
+):
+    monkeypatch.setenv("DEMARLY_MANAGED_AGENTS_PROVIDER", "fake")
+    monkeypatch.setenv(FAKE_STEP_ENV, "0")
+    agent = await create_agent(client, drain_jobs)
+    emoji = "\U0001f600"  # 4 bytes each: under every character limit, over the runtime's byte limit
+    response = await client.post("/api/handoffs", json={"agent_id": agent, "title": "Large", "brief": emoji * 16_000})
+    assert response.status_code == 201, response.text
+    large = UUID(response.json()["id"])
+    await db.execute(
+        "UPDATE handoffs SET context=$3 WHERE tenant_id=$1 AND id=$2",
+        tenant,
+        large,
+        {"thread_summary": emoji * 1_000},
+    )
+    follower = await queue_handoff(client, agent)
+    await dispatch.run_dispatch(tenant, large)
+    assert await managed_runs.sync_once(other_tenant, large)
+    assert (await client.get(f"/api/handoffs/{large}")).json()["state"] == "queued"
+    assert await managed_runs.sync_once(tenant, large)
+    detail = (await client.get(f"/api/handoffs/{large}")).json()
+    assert detail["state"] == "failed"
+    assert "too large" in detail["error"] and "64 KB" in detail["error"]
+    assert await db.fetchval("SELECT count(*) FROM usage_events WHERE tenant_id=$1", tenant) == 0
+    await drain_jobs()
+    assert (await client.get(f"/api/handoffs/{follower}")).json()["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("error", "ends"),
+    [
+        (ProviderError("model_not_allowed"), True),
+        (ProviderError("credential_missing"), True),
+        (ProviderError("credential_missing", retryable=True), False),
+        (ProviderError("config_invalid", ambiguous=True), False),
+        (ProviderError("runtime_draining"), False),
+        (ProviderError("run_conflict"), False),
+        (ProviderError("billing_required"), False),
+        (ProviderError("network_error", retryable=True, ambiguous=True), False),
+    ],
+)
+async def test_only_a_definite_refusal_ends_the_handoff_early(client, db, tenant, drain_jobs, monkeypatch, error, ends):
+    monkeypatch.setenv("DEMARLY_MANAGED_AGENTS_PROVIDER", "fake")
+    monkeypatch.setenv(FAKE_STEP_ENV, "0")
+    agent = await create_agent(client, drain_jobs)
+    handoff = await queue_handoff(client, agent)
+    await dispatch.run_dispatch(tenant, handoff)
+    original = FakeProvider.command
+
+    async def command(self, sandbox_id, operation, payload):
+        if operation == "start_run":
+            raise error
+        return await original(self, sandbox_id, operation, payload)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeProvider, "command", command)
+        if ends:
+            assert await managed_runs.sync_once(tenant, handoff)
+        else:
+            with pytest.raises(ProviderError):
+                await managed_runs.sync_once(tenant, handoff)
+    finished = await db.fetchval(
+        "SELECT finished_at FROM managed_agent_runs WHERE tenant_id=$1 AND handoff_id=$2", tenant, handoff
+    )
+    detail = (await client.get(f"/api/handoffs/{handoff}")).json()
+    if ends:
+        assert finished is not None and detail["state"] == "failed"
+        assert detail["error"] == managed_runs._REFUSALS[error.code]
+        return
+    assert finished is None and detail["state"] == "queued"
+    await managed_runs.sync_once(tenant, handoff)  # The same receipt still completes once the fault clears.
+    assert (await client.get(f"/api/handoffs/{handoff}")).json()["state"] == "done"
