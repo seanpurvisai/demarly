@@ -270,3 +270,17 @@ async def test_retry_keeps_approved_edit(
     assert (source["status"], source["error"]) == ("ready", None)
     foreign_pages = "SELECT count(*) FROM kb_pages WHERE tenant_id = $1 AND kind <> 'index'"
     assert await db.fetchval(foreign_pages, other_tenant) == 0
+
+
+async def test_retry_preserves_direct_owner_edit(client, drain_jobs):
+    source = (await client.post(f"{API}/sources", json={"title": "Pickup", "text": "Dock two."})).json()[0]
+    await drain_jobs()
+    url = f"{API}/sources/{source['id']}"
+    page_url = f"{API}/pages/{(await client.get(url)).json()['page_id']}"
+    original = (await client.get(page_url)).json()
+    assert (await client.post(f"{url}/retry")).json()["status"] == "pending"
+    edited = await client.put(page_url, json={"expected_hash": original["content_hash"], "body_md": "Dock five."})
+    assert edited.status_code == 200
+    await drain_jobs()
+    assert (await client.get(page_url)).json() == edited.json()
+    assert (await client.get(url)).json()["status"] == "ready"
