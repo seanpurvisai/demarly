@@ -135,8 +135,17 @@ Statuses: `pending → approved → executed | failed`, `pending → rejected`, 
 `approved` is transient. If the process dies while the call runs, the row stays `approved` and is never re-run, so a
 write that may have happened is not repeated.
 
-`connector_request` (from `connectors_request`) is a setup card: approving marks it `executed` with
-`{acknowledged, toolkit, connected}`; nothing runs.
+`connectors_request` creates a setup card (`connector_request`). Connecting the named app completes
+pending, unexpired cards for that toolkit in the workspace, including cards filed under a legacy alias.
+The agent can read the `executed` result `{acknowledged: true, toolkit, connected: true}` with
+`connectors_result`. A periodic sweep also closes cards that predate activation. Completing a card
+grants no access, changes no tool settings and executes no write.
+
+If the app is already connected and the agent omits the description, the response is
+`{status: "connected", toolkit, message}` with no card or `request_id`. Use `connectors_search` to see
+available tools. Include a description to request a specific capability on a connected app. That card
+stays pending on repeated confirmation, as do description-only requests without a toolkit. The owner
+can still approve a card manually to record `{acknowledged, toolkit, connected}` or reject it.
 
 ## 5. MCP tools
 
@@ -145,7 +154,7 @@ write that may have happened is not repeated.
 | `connectors_search` | `connectors:read` | `{query, toolkit?, limit?}` | `{tools: [{slug, toolkit, description, risk, needs_approval, arguments: {properties, required}}], connected}`; only tools this link may call |
 | `connectors_execute` | `connectors:read` (+ `connectors:write` for writes, checked inside) | `{tool, arguments, handoff?}` | `{status: "executed", tool, note, data, truncated}` or `{status: "pending_approval", request_id, message}` |
 | `connectors_result` | `connectors:read` | `{request_id}` | `{request_id, kind, status, tool, decided_at, error, result}` |
-| `connectors_request` | `connectors:read` | `{toolkit? or description?, reason}` | `{status: "pending", request_id}` (an identical pending request is reused) |
+| `connectors_request` | `connectors:read` | `{toolkit? or description?, reason}` | `{status: "pending", request_id}` (reused cards include `duplicate: true`) or `{status: "connected", toolkit, message}` without a request id |
 
 Results are third-party content: returned as data with a `note` saying so, capped at 16,000 characters of JSON
 (over the cap: `data_text` ending in `…[truncated]`, `truncated: true`, `original_chars`). Every execution writes

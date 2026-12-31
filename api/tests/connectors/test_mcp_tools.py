@@ -302,7 +302,7 @@ async def test_handoff_outcome_is_posted(connect, make_link, ctx_for, grant, pri
     assert info.value.code == "unknown_handoff"
 
 
-async def test_connector_request(make_link, ctx_for, principal, tenant, connect):
+async def test_connector_request(make_link, ctx_for, tenant, connect):
     link = await make_link()
     ctx = ctx_for(link)
     created = await connectors_request(ctx, RequestArgs(toolkit="CRM", reason="To log the call with Dana."))
@@ -317,7 +317,7 @@ async def test_connector_request(make_link, ctx_for, principal, tenant, connect)
         await connectors_request(ctx, RequestArgs(reason="nothing named"))
 
     await connect("crm")
-    decided = await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    decided = await approvals.get_approval(tenant, UUID(row["id"]))
     assert decided["status"] == "executed" and decided["result"]["connected"] is True
     status = await connectors_result(ctx, ResultArgs(request_id=created["request_id"]))
     assert status["status"] == "executed"
