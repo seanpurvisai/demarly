@@ -4,7 +4,8 @@ scope and grant refusals, and isolation between links and tenants."""
 from __future__ import annotations
 
 import asyncio
-from uuid import UUID
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -15,6 +16,7 @@ from demarly.features.connectors.tools import (
     RequestArgs,
     ResultArgs,
     SearchArgs,
+    _validate_required_arguments,
     connectors_execute,
     connectors_request,
     connectors_result,
@@ -255,8 +257,121 @@ async def test_execution_failure_on_read_raises(connect, make_link, ctx_for):
     await connect("mail")
     link = await make_link()
     with pytest.raises(McpToolError) as info:
-        await connectors_execute(ctx_for(link), ExecuteArgs(tool="MAIL_GET_MESSAGE", arguments={}))
+        await connectors_execute(
+            ctx_for(link), ExecuteArgs(tool="MAIL_GET_MESSAGE", arguments={"message_id": "msg_9999"})
+        )
     assert info.value.code == "execution_failed"
+
+
+@pytest.mark.parametrize(
+    ("schema", "arguments"),
+    [
+        ({}, {}),
+        ({"type": "object", "required": "title"}, {}),
+        ({"type": "object", "oneOf": [{"required": ["title"]}, {"required": ["name"]}]}, {"name": "Task"}),
+        (
+            {"type": "object", "required": ["count", "enabled", "nullable"]},
+            {"count": 0, "enabled": False, "nullable": None, "extra": ""},
+        ),
+    ],
+)
+def test_required_argument_check_preserves_flexible_schemas(schema, arguments):
+    _validate_required_arguments(schema, arguments)
+
+
+@pytest.mark.parametrize("extra", [{}, {"type": "object"}, {"type": ["object", "null"]}])
+def test_required_argument_check_names_the_missing_field(extra):
+    with pytest.raises(McpToolError) as info:
+        _validate_required_arguments({**extra, "required": ["enabled", "title"]}, {"enabled": False})
+    assert info.value.to_dict() == {
+        "code": "invalid_arguments",
+        "message": "Missing required connector arguments: title.",
+    }
+
+
+def test_missing_field_diagnostic_bounds_provider_text():
+    with pytest.raises(McpToolError) as info:
+        _validate_required_arguments({"required": ["bad\x00\ud800\nname", "x" * 300]}, {})
+    assert info.value.message.startswith("Missing required connector arguments: bad name, ")
+    assert len(info.value.message) < 210
+
+
+async def test_missing_required_arguments_never_queue_or_execute(
+    connect, make_link, ctx_for, grant, set_write_policy, fake_provider, monkeypatch, db, tenant, principal
+):
+    await connect("tasks")
+    link = await make_link()
+    await grant(link, "tasks", "read_write")
+    execute = AsyncMock(wraps=fake_provider.execute)
+    monkeypatch.setattr(fake_provider, "execute", execute)
+    ctx = ctx_for(link)
+
+    for policy in ("require_approval", "allow"):
+        await set_write_policy(link, policy)
+        with pytest.raises(McpToolError) as info:
+            await registry.call_tool(ctx, "connectors_execute", {"tool": "TASKS_CREATE_TASK"})
+        assert info.value.code == "invalid_arguments"
+        assert "title" in info.value.message
+
+    execute.assert_not_awaited()
+    assert await db.fetchval("SELECT count(*) FROM approvals WHERE tenant_id = $1", tenant) == 0
+
+    await set_write_policy(link, "require_approval")
+    arguments = {"title": r"Review the launch checklist for \u0000 handling"}
+    pending = await registry.call_tool(ctx, "connectors_execute", {"tool": "TASKS_CREATE_TASK", "arguments": arguments})
+    assert pending["status"] == "pending_approval"
+    [row] = await approvals.list_pending(tenant)
+    assert row["payload"]["arguments"] == arguments
+    execute.assert_not_awaited()
+
+    decided = await approvals.decide_approval(tenant, UUID(row["id"]), approve=True, decided_by=principal.user_id)
+    assert decided["status"] == "executed"
+    assert decided["result"]["data"]["task"]["title"] == arguments["title"]
+    execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("connectors_search", {"query": "marker\x00"}),
+        ("connectors_search", {"toolkit": "marker\x00"}),
+        ("connectors_execute", {"tool": "marker\x00"}),
+        ("connectors_execute", {"tool": "TASKS_LIST_TASKS", "handoff": "marker\x00"}),
+        ("connectors_result", {"request_id": "marker\x00"}),
+        ("connectors_request", {"toolkit": "marker\x00", "reason": "Needed for a task"}),
+        ("connectors_request", {"description": "marker\x00", "reason": "Needed for a task"}),
+        ("connectors_request", {"toolkit": "tasks", "reason": "marker\x00"}),
+    ],
+)
+async def test_invalid_connector_text_is_rejected_before_lookup(name, arguments):
+    ctx = make_mcp_context(uuid4(), scopes=["connectors:read"])
+    with pytest.raises(McpToolError) as info:
+        await registry.call_tool(ctx, name, arguments)
+    assert info.value.code == "invalid_arguments"
+    assert "marker" not in str(info.value.to_dict())
+
+
+async def test_nested_invalid_connector_text_never_queues_or_executes(
+    connect, make_link, ctx_for, grant, fake_provider, monkeypatch, db, tenant
+):
+    await connect("tasks")
+    link = await make_link()
+    await grant(link, "tasks", "read_write")
+    execute = AsyncMock(wraps=fake_provider.execute)
+    monkeypatch.setattr(fake_provider, "execute", execute)
+
+    for notes in ([{"label": "marker\x00"}], [{"marker\x00": "label"}], [{"label": "marker\ud800"}]):
+        with pytest.raises(McpToolError) as info:
+            await registry.call_tool(
+                ctx_for(link),
+                "connectors_execute",
+                {"tool": "TASKS_CREATE_TASK", "arguments": {"title": "Task", "notes": notes}},
+            )
+        assert info.value.code == "invalid_arguments"
+        assert "marker" not in str(info.value.to_dict())
+
+    execute.assert_not_awaited()
+    assert await db.fetchval("SELECT count(*) FROM approvals WHERE tenant_id = $1", tenant) == 0
 
 
 async def test_large_results_are_truncated(connect, make_link, ctx_for, monkeypatch):
