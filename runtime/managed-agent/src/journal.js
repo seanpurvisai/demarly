@@ -142,6 +142,32 @@ function restartFailure(text, seq, allowEngineError = false) {
 
 const KINDS = ["assistant", "result", "failed", "cancelled"];
 
+function usageNumber(value, cost, partial) {
+  // Pi clamps token counts to finite nonnegative values. Only cost can be
+  // negative or overflow during rounding (JSON.stringify writes null).
+  // At most 17 significant digits, plus "-0." and five leading zeros.
+  if (!value || value.length > 25 || (!cost && value.startsWith("-"))) return false;
+  if (cost && (partial ? "null".startsWith(value) : value === "null")) return true;
+  const matches = (candidate) => {
+    const n = Number(candidate);
+    if (!Number.isFinite(n)) return false;
+    const written = JSON.stringify(n);
+    return partial ? written.startsWith(value) : written === value;
+  };
+  if (matches(value)) return true;
+  if (!partial) return false;
+
+  // Only accept a prefix we can reproduce. Try the next digit (unless the
+  // exponent has started) and the possible decimal scales of a JS number.
+  const [digits, exponent] = value.split("e");
+  const endings = exponent === undefined ? ["", ..."0123456789"] : [""];
+  if (endings.some((d) => matches(digits + d))) return true;
+  for (let e = -324; e <= 308; e++) {
+    if (endings.some((d) => matches(`${digits}${d}e${e}`))) return true;
+  }
+  return false;
+}
+
 // Only a result may carry fields after the text. Accept prefixes of the usage
 // object written by the engine, never an arbitrary extra field on a torn line.
 function partialUsage(rest) {
@@ -149,11 +175,12 @@ function partialUsage(rest) {
     if (key.startsWith(rest)) return true;
     if (!rest.startsWith(key)) return false;
     rest = rest.slice(key.length);
-    const n = /^[0-9]+(?:\.[0-9]*)?(?:e[+-]?[0-9]*)?/.exec(rest);
-    if (!n) return false;
-    rest = rest.slice(n[0].length);
-    if (!rest) return true;
-    if (rest === "}") return key === ',"total_tokens":' || key === ',"cost_usd":';
+    const end = rest.search(/[,}]/);
+    const cost = key === ',"cost_usd":';
+    if (end === -1) return usageNumber(rest, cost, true);
+    if (!usageNumber(rest.slice(0, end), cost, false)) return false;
+    rest = rest.slice(end);
+    if (rest === "}") return key === ',"total_tokens":' || cost;
   }
   return false;
 }
@@ -170,8 +197,11 @@ function tornEvent(text, error, seq, tombstone) {
     if (header.startsWith(text)) return true;
     if (!text.startsWith(header)) return false;
     const rest = text.slice(header.length);
-    if ('"at":'.startsWith(rest) || /^"at":\d+$/.test(rest)) return true;
-    const field = rest.replace(/^"at":\d+,/, "");
+    if ('"at":'.startsWith(rest)) return true;
+    const at = /^"at":(\d+)(,|$)/.exec(rest);
+    if (at && !Number.isSafeInteger(Number(at[1]))) return false;
+    if (at && !at[2]) return true;
+    const field = at ? rest.slice(at[0].length) : rest;
     const start = '"text":"';
     if (start.startsWith(field)) return true;
     if (!field.startsWith(start)) return false;

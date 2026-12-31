@@ -299,18 +299,46 @@ test("legacy missing newline and short disk writes preserve the first failed out
 });
 
 test("a legacy result may tear anywhere in its escaped text and usage record", async () => {
-  const line = JSON.stringify({
-    seq: 1, kind: "result", at: 120, text: 'Notes "one" and two',
-    usage: { input: 4, output: 6, total_tokens: 10, cost_usd: 1e-7 },
-  });
   const dir = tempDir();
   const file = await interruptedJournal(dir);
-  for (let cut = 1; cut < line.length; cut++) {
-    writeFileSync(file, line.slice(0, cut) + restartLine(1));
-    const svc = await service(dir);
-    assert.equal(svc.health().ready, true, line.slice(0, cut));
-    assert.equal((await read(svc)).state, "failed");
-    await svc.close();
+  const failure = Buffer.from(restartLine(1));
+  for (const usage of [
+    { input: 4, output: 6, total_tokens: 10, cost_usd: 1e-7 },
+    { input: 1e-7, output: 1e21, total_tokens: Number.MAX_VALUE, cost_usd: -0.01 },
+    { input: Number.MIN_VALUE, output: 0.000001, total_tokens: 1e20, cost_usd: -1.2e25 },
+    { input: 0, output: 0, total_tokens: 0, cost_usd: Infinity }, // Pi cost rounding overflow writes null
+  ]) {
+    const line = Buffer.from(JSON.stringify({ seq: 1, kind: "result", at: 120, text: 'Notes "one" and two', usage }));
+    for (let cut = 1; cut < line.length; cut++) {
+      const prefix = line.subarray(0, cut);
+      writeFileSync(file, Buffer.concat([prefix, failure]));
+      const svc = await service(dir);
+      assert.equal(svc.health().ready, true, prefix.toString());
+      assert.equal((await read(svc)).state, "failed");
+      assert.deepEqual(readFileSync(file), failure);
+      await svc.close();
+    }
+  }
+});
+
+test("impossible usage prefixes leave both torn tails and joined failures untouched", async () => {
+  const dir = tempDir();
+  const file = await interruptedJournal(dir);
+  const start = '{"seq":1,"kind":"result","at":120,"text":"ok","usage":{"input":';
+  for (const value of [
+    "1e999", "1e+309", "1e-325", "1e+0", "1e-0", "1.0e", "0.000000", "-1", "null",
+    '1e+2,"output":', '1,"output":1e999', '1,"output":2,"total_tokens":-',
+    '1,"output":2,"total_tokens":3,"cost_usd":-1e999',
+    '1,"output":2,"total_tokens":3,"cost_usd":-0.010}',
+  ]) {
+    for (const suffix of ["", restartLine(1)]) {
+      const bytes = Buffer.from(start + value + suffix);
+      writeFileSync(file, bytes);
+      const svc = await service(dir);
+      assert.equal(svc.health().reason, "journal_unavailable", value);
+      assert.deepEqual(readFileSync(file), bytes);
+      await svc.close();
+    }
   }
 });
 
@@ -352,6 +380,7 @@ test("corruption blocks work without rewriting the journal", async () => {
     first + '{"seq":3,"kind":"assi' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","text":42' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"bad":' + restartLine(2),
+    first + '{"seq":2,"kind":"result","at":9999999999999999999999' + restartLine(2),
     first + '{"seq":2,"kind":"result"}' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"text":"valid"}' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"text":"valid","extra":true}' + restartLine(3),
