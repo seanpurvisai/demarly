@@ -154,7 +154,8 @@ async def kb_search(ctx: McpContext, args: KbSearchArgs) -> dict:
     return {"records": hits}
 ```
 
-`tools/list` shows a tool only when the credential holds its `scope` (`None` = every link).
+`tools/list` and `demarly_whoami` show tools allowed by the credential's scopes. For Knowledge tools,
+both also apply the current link grant.
 `tools/call` checks the scope again, validates arguments against the pydantic model, runs the
 handler under the per-call timeout and writes the audit row. Grant checks (`link_grants`) are the
 tool's own job: use `ctx.link_id` and `ctx.tenant_id`.
