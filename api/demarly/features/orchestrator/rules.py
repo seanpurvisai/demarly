@@ -1,9 +1,9 @@
 import math
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import pairwise
 from typing import Literal
 
 from .cards import Card
@@ -33,28 +33,31 @@ _CUE = re.compile(
     r"[ \t]*+(?:[,;][ \t]*+)?(?:\b(?:but|and|or)[ \t]+)?"
     rf"(?:(?P<audience>{_AUDIENCE})[ \t]*,?[ \t]*(?:(?:but|and)[ \t]+)?)?"
     r"\b(?:(?P<not>(?:not|no|neither)(?:[ \t]+(?:to|for|with|from|by|via|about))?)"
-    rf"|(?P<except>{_EXCEPT})|(?P<but>but))[ \t]+$",
+    rf"|(?P<except>{_EXCEPT})|(?P<but>but)|(?P<leave>leave))[ \t]+$",
     re.I,
 )
 # "Do not ask @X" and "don't send the draft to @X" name who must not get the work.
 _NEGATED_DELIVERY = re.compile(
     r"\b(?:(?:do|does|should|must|can|will)[ \t]+not|cannot|(?:do|does|should|must|ca|wo)n['\u2019]?t|never)[ \t]+"
-    r"(?:(?P<person>(?:ask|tell|message|notify|contact|ping|email|bother)[ \t]+)|(?:(?:ask|tell|send|message|notify"
-    r"|include|involve|contact|cc|copy|assign|give|share|forward|route|delegate|hand|use|email|mention)[ \t]+"
+    r"(?:(?P<person>(?:ask|tell|message|notify|contact|ping|email|bother|include|involve|cc)[ \t]+)"
+    r"|(?:(?:ask|tell|send|message|notify|include|involve|contact|cc|copy|assign|give|share|forward|route|delegate"
+    r"|hand|use|email|mention)[ \t]+"
     r"(?P<to>(?:(?!(?:and|but|or|then|just|only|instead|without)\b)[\w'\u2019-]+[ \t]+){0,5}(?:to|with)[ \t]+)?))?$",
     re.I,
 )
-_LEAVE = re.compile(r"\bleave[ \t]+$", re.I)
 _OUT = re.compile(r"[ \t]+out\b", re.I)
 _NOT_AN_EXCLUSION = re.compile(r"\b(?:why|if|whether or)[ \t]+$", re.I)
 _NEGATED_CLAUSE = re.compile(r"(?:\b(?:not|no|never|nobody|none|cannot)\b|n['\u2019]t\b)[^.,;:!?\r\n]*$", re.I)
 _JOIN = re.compile(
-    r"[ \t]*+(?P<comma>,[ \t]*+)?(?P<word>(?:and|or|nor|&|/)[ \t]*+(?:(?:to|with|for|either)[ \t]+)?)?", re.I
+    r"[ \t]*+(?P<comma>,[ \t]*+)?(?P<word>(?:(?P<either>(?:and/)?or\b)|and\b|nor\b|&|/)"
+    r"[ \t]*+(?:(?:to|with|for|either)[ \t]+)?)?",
+    re.I,
 )
-_ALTERNATIVE = re.compile(r"[ \t]*+(?:,[ \t]*+)?(?:and/)?or\b(?:[ \t]+[\w',\u2019-]+){0,3}+[ \t]+", re.I)
-_LISTED = re.compile(r"[ \t]*+(?:[,:;.!?)\r\n]|$|(?:and|or|nor|to)\b|&)", re.I)
+_ALTERNATIVE = re.compile(r"(?:[\w',\u2019-]+[ \t]+){0,3}")
+_ADDRESS_GAP = re.compile(r"[ \t(]*+")
+_LIST_END = re.compile(r"[ \t]*+(?:[,:;.!?)\r\n]|$|to\b)", re.I)
 _EXCEPT_AHEAD = re.compile(rf"[ \t]*+(?:[,(][ \t]*+)?(?:(?:but|and)[ \t]+)?{_EXCEPT}[ \t]+(?=\w)", re.I)
-_UNKNOWN_ITEM = re.compile(r"(?:the[ \t]+(?:[\w'\u2019-]+[ \t]+){0,2})?[\w'\u2019-]+[ \t]*:", re.I)
+_UNKNOWN_ITEM = re.compile(r"(?:the[ \t]+(?:[\w'\u2019-]+[ \t]+){0,2})?[\w'\u2019-]+(?=[ \t]*:|[ \t]+out\b)", re.I)
 _POSSESSIVE = re.compile(r"['\u2019]s\b", re.I)
 _MENTION_TAIL = re.compile(r"[ \t]*[:,;]?[ \t]*")
 _CLOSING = re.compile(r"[ \t]*\)")
@@ -142,7 +145,7 @@ class _Mention:
     end: int
     card: Card | None
     broadcast: bool
-    bare: bool  # Written without an @. It can rule an agent out but never select one.
+    bare: bool  # A name without @ can exclude an agent or offer a choice, never assign work.
 
 
 @lru_cache(maxsize=64)
@@ -165,138 +168,131 @@ def _scan(text: str, cards: list[Card]) -> list[_Mention]:
     return found
 
 
+def _name_lists(text: str, found: list[_Mention]) -> Iterator[tuple[list[_Mention], bool]]:
+    """Group connected names before interpreting the cue. A bare task word needs an explicit join."""
+    items: list[_Mention] = []
+    alternative = False
+    for index, item in enumerate(found):
+        items.append(item)
+        following = found[index + 1] if index + 1 < len(found) else None
+        end = following.start if following else len(text)
+        join = _JOIN.match(text, item.end, end)
+        assert join is not None
+        connected = join["comma"] or join["word"]
+        # "or maybe @X" is a choice. "or not @X" starts a new exclusion.
+        either = join["either"] and _ALTERNATIVE.fullmatch(text, join.end(), end)
+        if following and either and not _CUE.search(text[max(item.end, end - 200) : end]):
+            alternative = True
+            continue
+        if following and join.end() == end and not following.broadcast and (connected or not following.bare):
+            continue
+        # Keep a misspelled final name in the list so it cannot silently widen a broadcast.
+        if connected and (unknown := _UNKNOWN_ITEM.match(text, join.end(), end)):
+            items.append(_Mention(*unknown.span(), None, False, True))
+            alternative |= bool(join["either"])
+        yield items, alternative
+        items, alternative = [], False
+
+
 @dataclass(frozen=True)
 class _Exclusion:
-    start: int | None  # Where to cut the brief, or None to keep the owner's wording.
-    negated_delivery: bool = False
+    cut: tuple[int, int] | None = None  # Only the address is removed. Keep instructions in the task.
+    delivery: bool = False
+    ambiguous: bool = False
 
 
 def _exclusion(
-    text: str, mention: _Mention, previous: _Mention | None, previous_excluded: bool, group: bool
+    text: str, items: list[_Mention], previous: _Mention | None, negated: bool, addressed: bool
 ) -> _Exclusion | None:
-    """Read the words before a mention. Only an exclusion in the address itself is cut from the brief."""
+    first, last = items[0], items[-1]
     base = previous.end if previous else 0
-    window = max(base, mention.start - 200)
-    head = text[window : mention.start]
+    window = max(base, first.start - 200)
+    head = text[window:first.start]
     if delivery := _NEGATED_DELIVERY.search(head):
-        # "Do not use research" is a task, so a name without an @ needs a verb that addresses someone.
-        addressed = not mention.bare or delivery["person"] or delivery["to"]
-        return _Exclusion(None, negated_delivery=True) if addressed else None
-    leaving = _LEAVE.search(head)
-    if leaving and _OUT.match(text, mention.end) and not _NEGATED_CLAUSE.search(head[: leaving.start()]):
-        return _Exclusion(None)
-    match = _CUE.search(head)
-    if match is None:
+        # "Do not use research" is a task. A bare name needs a verb that addresses someone.
+        return _Exclusion(delivery=True) if not first.bare or delivery["person"] or delivery["to"] else None
+    cue = _CUE.search(head)
+    if not cue:
         return None
-    before = text[base : window + match.start()]
-    adjacent = previous is not None and not before.strip(" \t(")
-    after_group = match["audience"] or (adjacent and previous.broadcast)
-    if match["not"]:
-        if _NOT_AN_EXCLUSION.search(head[: match.start("not")]):
+    start = window + cue.start()
+    adjacent = previous is not None and _ADDRESS_GAP.fullmatch(text, base, start) is not None
+    address = adjacent or (previous is None and _ADDRESS_LEAD.fullmatch(text, 0, start) is not None)
+    after_all = previous is not None and previous.broadcast and adjacent
+    end = last.end
+    if cue["not"]:
+        if _NOT_AN_EXCLUSION.search(head[: cue.start("not")]):
             return None
+    elif (negated and after_all) or _NEGATED_CLAUSE.search(head[: cue.start()]):
+        return None  # "Do not ask anyone except @X" selects X.
+    if cue["leave"]:
+        out = _OUT.match(text, end)
+        if not out:
+            return None
+        end = out.end()
     else:
-        if match["but"] and not (after_group or (group and _is_listed(text, mention))):
+        listed = _LIST_END.match(text, end)
+        # Trailing "but X and Y." excludes both. "but X and Y should go first" excludes neither.
+        if cue["but"] and not (after_all or cue["audience"] or (addressed and listed)):
             return None
-        # "Do not ask anyone except @X" and "do not ask @all except @X" both select X.
-        if previous_excluded if adjacent else _NEGATED_CLAUSE.search(head[: match.start()]):
+        if first.bare and not ((adjacent and addressed) or (listed and (address or addressed))):
             return None
-    in_address = adjacent or (previous is None and _ADDRESS_LEAD.fullmatch(before) is not None)
-    if mention.bare and not after_group:
-        if not (_is_exact(text, mention) or _is_listed(text, mention)):
-            return None
-        if not (group or (match["not"] and in_address)):
-            return None
-    return _Exclusion(window + match.start() if in_address else None)
-
-
-def _is_exact(text: str, mention: _Mention) -> bool:
-    return mention.card is not None and text[mention.start : mention.end] == mention.card.name
-
-
-def _is_listed(text: str, mention: _Mention) -> bool:
-    return _LISTED.match(text, mention.end) is not None
-
-
-def _joined(text: str, previous: _Mention, mention: _Mention) -> bool | None:
-    """Whether a name continues the list before it. None means the text supports both readings."""
-    join = _JOIN.fullmatch(text, previous.end, mention.start)
-    if join is None or previous.broadcast or mention.broadcast:
-        return False
-    if not mention.bare:
-        return True
-    if not (join["comma"] or join["word"]):
-        return False
-    # "@all except @X, research the market" may name Research or start the task.
-    return True if _is_listed(text, mention) or (join["word"] and _is_exact(text, mention)) else None
-
-
-def _names_unknown(text: str, mention: _Mention, excluded: bool, following: int | None) -> bool:
-    """Whether an exclusion next to this mention names somebody who is not on the roster."""
-    if not excluded:
-        ahead = _EXCEPT_AHEAD.match(text, mention.end) if mention.broadcast else None
-        return ahead is not None and ahead.end() != following
-    ahead = _JOIN.match(text, mention.end)
-    listed = ahead and (ahead["comma"] or ahead["word"]) and _UNKNOWN_ITEM.match(text, ahead.end())
-    return bool(listed) and ahead.end() != following
+        # The final word might start the task: "@all except @X, research the market".
+        if len(items) > 1 and last.bare and not listed:
+            return _Exclusion(ambiguous=True)
+    return _Exclusion((start, end) if address and not _POSSESSIVE.match(text, end) else None)
 
 
 def mentions(text: str, cards: list[Card]) -> Recipients:
     found = _scan(text, cards)
+    starts = {item.start for item in found}
     to_all = any(item.broadcast for item in found)
     group = to_all or _GROUP_ADDRESS.match(text) is not None
-    selected: list[_Mention] = []
+    targets: dict[str, Card] = {}
+    broadcast = False
     excluded: list[_Mention] = []
     cuts: list[tuple[int, int, bool]] = []
-    unresolved = False
+    unresolved = alternatives = negated = False
     previous: _Mention | None = None
-    current: _Exclusion | None = None
-    for index, mention in enumerate(found):
-        joined = _joined(text, previous, mention) if previous and current else False
-        unresolved = unresolved or joined is None
-        if not joined:
-            exclusion = None
-            # After a named recipient, a name without an @ is usually part of the task.
-            in_task = mention.bare and selected and not to_all
-            if not in_task or (_is_exact(text, mention) and _is_listed(text, mention)):
-                exclusion = _exclusion(text, mention, previous, current is not None, group)
-            if mention.bare and exclusion is None:
-                lead = None if previous else _ADDRESS_LEAD.fullmatch(text, 0, mention.start)
+    for items, either in _name_lists(text, found):
+        first, last = items[0], items[-1]
+        addressed = group or (first.card is not None and first.card.agent_id in targets)
+        exclusion = _exclusion(text, items, previous, negated, addressed)
+        known = [item for item in items if item.card or item.broadcast]
+        if exclusion:
+            # "Do not mention @competitor" may be task content.
+            excluded.extend(known if exclusion.delivery else items)
+            missing = not exclusion.delivery and len(known) != len(items)
+            unresolved |= exclusion.ambiguous or (missing and to_all)
+            if exclusion.cut and not missing:
+                cuts.append((*exclusion.cut, True))
+        else:
+            explicit = [item for item in known if not item.bare]
+            if not explicit:
+                lead = None if previous else _ADDRESS_LEAD.fullmatch(text, 0, first.start)
                 if lead and lead["verb"]:
-                    previous = mention  # "Ask X, not Y" is an address even without an @.
+                    previous = last  # "Ask X, not Y" can be an address without an @.
                 continue
-            current = exclusion
-        previous = mention
-        known = mention.broadcast or mention.card is not None
-        if current is None:
-            if known:
-                selected.append(mention)
-        elif known or not current.negated_delivery:  # "do not mention @competitor" is part of the task.
-            excluded.append(mention)
-            if joined and cuts and current.start is not None:
-                cuts.pop()
-            if current.start is None or not known or _POSSESSIVE.match(text, mention.end):
-                current = _Exclusion(None)
-            else:
-                cuts.append((current.start, mention.end, True))
-        following = found[index + 1].start if index + 1 < len(found) else None
-        unresolved = unresolved or _names_unknown(text, mention, current is not None, following)
-
-    alternatives = False
-    joined_from = [item.start for item in selected]
-    for index, (first, second) in enumerate(pairwise(selected), 1):
-        either = _ALTERNATIVE.fullmatch(text, first.end, second.start)
-        if not either and not _JOIN.fullmatch(text, first.end, second.start):
-            break
-        alternatives = alternatives or either is not None
-        joined_from[index] = first.end
-    cuts += [(start, item.end, False) for start, item in zip(joined_from, selected, strict=True)]
-    unresolved = unresolved or any(not item.card and not item.broadcast for item in excluded)
+            if first.broadcast and (ahead := _EXCEPT_AHEAD.match(text, last.end)) and ahead.end() not in starts:
+                unresolved = True
+            choice = either and not (targets or broadcast)
+            if choice:
+                alternatives = True
+                unresolved |= len(explicit) != len(items)
+            # Preserve references in a broadcast's task, e.g. "but @X and @Y should go first".
+            if not broadcast or first.broadcast:
+                if choice or len(explicit) == len(items):
+                    cuts.append((first.start, last.end, False))
+                else:
+                    cuts.extend((item.start, item.end, False) for item in explicit)
+            recipients = known if choice else explicit
+            targets.update((item.card.agent_id, item.card) for item in recipients if item.card)
+            broadcast |= any(item.broadcast for item in recipients)
+        previous, negated = last, exclusion is not None
     ruled_out = frozenset(item.card.agent_id for item in excluded if item.card)
-    targets = {item.card.agent_id: item.card for item in selected if item.card}
     return Recipients(
         targets=[card for agent_id, card in targets.items() if agent_id not in ruled_out],
-        broadcast=any(item.broadcast for item in selected) and not any(item.broadcast for item in excluded),
-        brief=_brief(text, sorted(cuts), alternatives),
+        broadcast=broadcast and not any(item.broadcast for item in excluded),
+        brief=_brief(text, cuts, alternatives),
         excluded=ruled_out,
         has_exclusions=bool(excluded) or unresolved,
         unresolved=unresolved,
@@ -309,10 +305,10 @@ def _brief(text: str, cuts: list[tuple[int, int, bool]], alternatives: bool) -> 
         return _cut(text, cuts)
     # "Ask @X, not @Y, to check this" addresses the Desk. The agent only needs "check this".
     base = 0
-    for start, end, exclusion in cuts:
+    for index, (start, end, exclusion) in enumerate(cuts):
         lead = _ADDRESS_LEAD.fullmatch(text, base, start)
         if lead and lead["verb"]:
-            brief = _cut(text, [(*lead.span("verb"), False), *cuts])
+            brief = _cut(text, [*cuts[:index], (*lead.span("verb"), False), *cuts[index:]])
             return _cut(text, cuts) if _VERB_OBJECT.match(brief) else re.sub(r"^to\s+", "", brief, flags=re.I)
         if not lead or not exclusion:
             break
@@ -323,7 +319,7 @@ def _brief(text: str, cuts: list[tuple[int, int, bool]], alternatives: bool) -> 
 def _cut(text: str, cuts: list[tuple[int, int, bool]]) -> str:
     parts = []
     cursor = 0
-    for start, end, exclusion in sorted(cuts):
+    for start, end, exclusion in cuts:
         kept = text[cursor : max(cursor, start)].rstrip(" \t")
         if exclusion and kept.endswith("(") and (closing := _CLOSING.match(text, end)):
             kept = kept[:-1].rstrip(" \t")
@@ -437,7 +433,7 @@ def _mention_decision(to: Recipients, cards: list[Card]) -> Decision:
         return decision
     allowed = [card for card in cards if card.agent_id not in to.excluded]
     targets = to.targets
-    if to.alternatives and (to.broadcast or len(targets) > 1):
+    if (to.unresolved and targets) or (to.alternatives and (to.broadcast or len(targets) > 1)):
         return decision.model_copy(
             update={"candidates": [Candidate(agent_id=card.agent_id, name=card.name, score=0.0) for card in targets]}
         )
