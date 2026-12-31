@@ -10,6 +10,7 @@ import { formatRelative } from "@/lib/format";
 
 import { useHandoffs, useTenantEvents } from "./hooks";
 import { LoadError } from "./load-error";
+import { STOP_UNCONFIRMED_LABEL, settledStopOutcome } from "./logic";
 
 /** `empty` replaces the default one-line note when the agent has no handoffs yet. */
 export function RecentHandoffs({ agentId, agentName = "this agent", limit = 5, empty }: { agentId: string; agentName?: string; limit?: number; empty?: ReactNode }) {
@@ -29,7 +30,7 @@ export function RecentHandoffs({ agentId, agentName = "this agent", limit = 5, e
           <Link href={`/handoffs/${h.public_id}`} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 py-2 hover:bg-hover">
             <IdTag id={h.display_id} />
             <span className="min-w-0 flex-1 truncate text-small">{h.title}</span>
-            <StatusPill status={h.state} variant="plain" />
+            <StatusPill status={h.state} label={settledStopOutcome(h) ? STOP_UNCONFIRMED_LABEL : undefined} animate={!settledStopOutcome(h)} variant="plain" />
             <span className="tabular text-caption text-muted-foreground">{formatRelative(h.updated_at)}</span>
           </Link>
         </li>

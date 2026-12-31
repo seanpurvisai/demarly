@@ -10,7 +10,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { ApprovalCard } from "@/features/connectors";
 import type { Approval } from "@/features/connectors/types";
 import { ReplyBox } from "@/features/handoffs/answer-box";
-import { costLabel, isTerminal } from "@/features/handoffs/logic";
+import { STOP_UNCONFIRMED_LABEL, costLabel, isTerminal } from "@/features/handoffs/logic";
 import { RichText } from "@/features/handoffs/markdown";
 import type { Handoff } from "@/features/handoffs/types";
 import { AgentLogo } from "@/features/agents/agent-logo";
@@ -148,6 +148,8 @@ function ResultEntry({ entry, handoff, onReview }: ResultProps) {
   const done = outcome === "done";
   const cost = handoff && isTerminal(handoff.state) ? costLabel(handoff) : "cost not reported";
   const failed = outcome === "failed" || outcome === "expired";
+  // This entry is a snapshot: a closed handoff whose note is its error never confirmed the stop.
+  const stopUnconfirmed = outcome === "cancelled" && !!entry.data.error && entry.data.error === entry.body;
   return (
     <EntryFrame
       kind="result"
@@ -160,7 +162,7 @@ function ResultEntry({ entry, handoff, onReview }: ResultProps) {
             via <AgentRef agentId={handoff?.agent_id} name={handoff?.agent_name ?? "the agent"} size={16} />
           </span>
           {handoff ? <IdTag id={handoff.display_id} /> : null}
-          {!done ? <StatusPill status={outcome} variant="plain" /> : null}
+          {!done ? <StatusPill status={outcome} label={stopUnconfirmed ? STOP_UNCONFIRMED_LABEL : undefined} variant="plain" /> : null}
         </>
       }
     >

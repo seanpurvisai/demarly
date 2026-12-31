@@ -25,7 +25,7 @@ import { handoffPaths, handoffsApi } from "./api";
 import { ReplyBox } from "./answer-box";
 import { refreshHandoffs, useNow } from "./hooks";
 import { LoadError, errorText } from "./load-error";
-import { STOP_NOTE, allowedActions, costLabel, elapsedLabel, isOpen, mergeEvents, resultCitations, resultText } from "./logic";
+import { STOP_NOTE, STOP_UNCONFIRMED_LABEL, allowedActions, costLabel, elapsedLabel, isOpen, mergeEvents, resultCitations, resultText, settledStopOutcome } from "./logic";
 import { RichText } from "./markdown";
 import { SentDetails } from "./sent-details";
 import { StopButton } from "./stop-button";
@@ -126,6 +126,8 @@ function LiveHandoff({ initial, initialEvents }: { initial: Handoff; initialEven
   const text = resultText(handoff);
   const cites = resultCitations(handoff);
   const finished = !open;
+  const stopOutcome = settledStopOutcome(handoff);
+  const pill = <StatusPill status={handoff.state} label={stopOutcome ? STOP_UNCONFIRMED_LABEL : undefined} animate={!stopOutcome} />;
   const [ackBusy, setAckBusy] = useState(false);
   const [ackError, setAckError] = useState<string | null>(null);
 
@@ -154,7 +156,7 @@ function LiveHandoff({ initial, initialEvents }: { initial: Handoff; initialEven
               Handed to <span className="font-semibold text-foreground">{name}</span>
               {where ? <span> · {where}</span> : null}
             </span>
-            <StatusPill status={handoff.state} />
+            {pill}
           </span>
         }
         actions={
@@ -178,7 +180,7 @@ function LiveHandoff({ initial, initialEvents }: { initial: Handoff; initialEven
           </span>
         </Fact>
         <Fact label="State">
-          <StatusPill status={handoff.state} />
+          {pill}
         </Fact>
         <Fact label="Started">
           <span className="tabular" title={formatDateTime(handoff.created_at)}>
@@ -204,7 +206,11 @@ function LiveHandoff({ initial, initialEvents }: { initial: Handoff; initialEven
       </dl>
 
       <div className="flex max-w-[52rem] flex-col gap-10">
-        {actions.showStopNote ? (
+        {actions.showStopNote && stopOutcome ? (
+          <Notice tone="attention" title={STOP_UNCONFIRMED_LABEL}>
+            {stopOutcome}
+          </Notice>
+        ) : actions.showStopNote ? (
           <Notice tone="attention" title={STOP_NOTE}>
             This handoff ends when the agent confirms, or after it stays silent for ten minutes.
           </Notice>
