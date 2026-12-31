@@ -12,6 +12,7 @@
 //
 // Run contract: text deltas are coalesced into `assistant` events, the final text becomes the
 // `result` event (with token usage), and failures end in one `failed` event "<code>: <detail>".
+// An answer cut off by the output limit is still a `result`, opening with INCOMPLETE_NOTICE.
 // Cancellation aborts the in-flight HTTP request. Completed turns extend the session history.
 //
 // Tests inject `streamFn` (a fake Pi stream) and `env`; production passes neither.
@@ -25,6 +26,11 @@ export const SYSTEM_PROMPT =
   "You are an AI agent managed by Demarly, running in your own private machine. " +
   "Answer the request you are given directly and concisely. " +
   "You have no tools in this release: do not claim to have browsed, run code or changed files.";
+
+// First, not last: consumers that shorten a result (reviews, thread recaps, routines) keep its start.
+export const INCOMPLETE_NOTICE =
+  "[Incomplete: the model reached its output limit, so this answer stops early. " +
+  "Ask the agent to continue in the same thread, or ask for a shorter answer.]\n\n";
 
 const KEY_RE = /^[\x21-\x7e]{8,512}$/;
 const OPENROUTER_URL = "https://openrouter.ai/api/v1";
@@ -51,8 +57,10 @@ export function redact(text, key) {
 
 export function classifyError(message) {
   const m = String(message ?? "").toLowerCase();
-  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|no auth credentials|user not found/.test(m)) return "model_auth_failed";
+  // OpenRouter also answers 403 for a spent key limit and for moderated input, so check those first.
   if (/\b402\b|insufficient (credits|balance)|payment required|credit limit|key limit/.test(m)) return "model_credits_exhausted";
+  if (/requires moderation|input was flagged|finish_reason: content_filter/.test(m)) return "model_content_refused";
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|no auth credentials|user not found/.test(m)) return "model_auth_failed";
   if (/\b429\b|rate.?limit|too many requests/.test(m)) return "model_rate_limited";
   if (/\b404\b|no endpoints found|model not found|not a valid model/.test(m)) return "model_not_found";
   if (/timed? ?out|timeout|etimedout|econnreset|socket hang up|\b(502|503|504)\b/.test(m)) return "model_timeout";
@@ -210,13 +218,15 @@ export function piEngine({
             tools: [],
             messages: historyMessages(turns, model),
           },
+          // Runs have no tools. An unexpected tool call must not start another model turn.
+          finishTurn: () => ({ action: "end" }),
+          // A lost response can still be billable. Only the owner may request another attempt.
           streamFn: (m, context, options) =>
-            streamFn(m, context, { ...options, maxTokens: Math.min(maxOutputTokens, m.maxTokens || maxOutputTokens), timeoutMs: Math.min(runTimeoutMs, 120_000), maxRetries: 1 }),
+            streamFn(m, context, { ...options, maxTokens: Math.min(maxOutputTokens, m.maxTokens || maxOutputTokens), timeoutMs: Math.min(runTimeoutMs, 120_000), maxRetries: 0 }),
           getApiKey: (providerId) => (providerId === "openrouter" && key ? key : undefined),
           // Provider cache affinity without exposing Demarly's session identifier.
           sessionId: createHash("sha256").update(`demarly:${run.session_id}`, "utf8").digest("hex").slice(0, 32),
           identity: { attribution: null },
-          maxRetryDelayMs: 10_000,
         });
 
         let buffer = "";
@@ -273,12 +283,18 @@ export function piEngine({
           return;
         }
         const text = textOf(final);
+        const cutOff = final.stopReason === "length";
+        if (cutOff && !text.trim()) {
+          await emit("failed", "model_output_limit: the model reached its output limit before writing an answer");
+          return;
+        }
         if (!text.trim()) {
           await emit("failed", "model_empty_reply: the model returned no text");
           return;
         }
-        const recorded = await emit("result", text, { usage: usageOf(final, Boolean(knownModel)) });
+        const recorded = await emit("result", cutOff ? INCOMPLETE_NOTICE + text : text, { usage: usageOf(final, Boolean(knownModel)) });
         if (recorded) {
+          // The partial answer is remembered without the notice, so the agent can continue it.
           await history.append(run.session_id, { user: run.input, assistant: text, model: model.id, at: now() });
         }
       });
