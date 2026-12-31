@@ -142,6 +142,22 @@ function restartFailure(text, seq, allowEngineError = false) {
 
 const KINDS = ["assistant", "result", "failed", "cancelled"];
 
+// Only a result may carry fields after the text. Accept prefixes of the usage
+// object written by the engine, never an arbitrary extra field on a torn line.
+function partialUsage(rest) {
+  for (const key of [',"usage":{"input":', ',"output":', ',"total_tokens":', ',"cost_usd":']) {
+    if (key.startsWith(rest)) return true;
+    if (!rest.startsWith(key)) return false;
+    rest = rest.slice(key.length);
+    const n = /^[0-9]+(?:\.[0-9]*)?(?:e[+-]?[0-9]*)?/.exec(rest);
+    if (!n) return false;
+    rest = rest.slice(n[0].length);
+    if (!rest) return true;
+    if (rest === "}") return key === ',"total_tokens":' || key === ',"cost_usd":';
+  }
+  return false;
+}
+
 function tornEvent(text, error, seq, tombstone) {
   // V8 reports an incomplete token or the position where input ran out.
   const incomplete = /^(Unexpected end|Unterminated)/.test(error.message) ||
@@ -156,7 +172,16 @@ function tornEvent(text, error, seq, tombstone) {
     const rest = text.slice(header.length);
     if ('"at":'.startsWith(rest) || /^"at":\d+$/.test(rest)) return true;
     const field = rest.replace(/^"at":\d+,/, "");
-    return '"text":"'.startsWith(field) || field.startsWith('"text":"');
+    const start = '"text":"';
+    if (start.startsWith(field)) return true;
+    if (!field.startsWith(start)) return false;
+    for (let i = start.length; i < field.length; i++) {
+      if (field[i] === "\\") i++;
+      else if (field[i] === '"') {
+        return i === field.length - 1 || (kind === "result" && partialUsage(field.slice(i + 1)));
+      }
+    }
+    return true;
   });
 }
 

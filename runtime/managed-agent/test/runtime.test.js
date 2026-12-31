@@ -298,6 +298,22 @@ test("legacy missing newline and short disk writes preserve the first failed out
   }
 });
 
+test("a legacy result may tear anywhere in its escaped text and usage record", async () => {
+  const line = JSON.stringify({
+    seq: 1, kind: "result", at: 120, text: 'Notes "one" and two',
+    usage: { input: 4, output: 6, total_tokens: 10, cost_usd: 1e-7 },
+  });
+  const dir = tempDir();
+  const file = await interruptedJournal(dir);
+  for (let cut = 1; cut < line.length; cut++) {
+    writeFileSync(file, line.slice(0, cut) + restartLine(1));
+    const svc = await service(dir);
+    assert.equal(svc.health().ready, true, line.slice(0, cut));
+    assert.equal((await read(svc)).state, "failed");
+    await svc.close();
+  }
+});
+
 test("only the exact legacy restart failure can end a cancellation tombstone as failed", async () => {
   const dir = tempDir();
   const svc = await service(dir);
@@ -339,6 +355,10 @@ test("corruption blocks work without rewriting the journal", async () => {
     first + '{"seq":2,"kind":"result"}' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"text":"valid"}' + restartLine(2),
     first + '{"seq":2,"kind":"assistant","at":110,"text":"valid","extra":true}' + restartLine(3),
+    torn + '","extra":true' + restartLine(2).replace("interrupted by a runtime restart", "engine_error"),
+    torn + '","extra":true' + restartLine(2),
+    torn + '","usage":{' + restartLine(2),
+    first + '{"seq":2,"kind":"result","at":110,"text":"ok","usage":{"unknown":' + restartLine(2),
     torn + restartLine(3),
     torn + restartLine(2).replace("restart", "failure"),
     torn + restartLine(2) + '{"seq":3,"kind":"result"}\n',
