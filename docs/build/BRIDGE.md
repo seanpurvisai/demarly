@@ -79,8 +79,10 @@ unfinished run held by its prior instance expires. No CLI is restarted automatic
 
 The existing `POST /api/handoffs/{id}/cancel` moves active work to `stop_requested`. The API sends
 `stop` to its owning process until the bridge confirms with `run.cancelled` after ending the local
-process tree or removing a pending clarification. If there is no confirmation, the handoff engine
-applies its usual 10-minute unconfirmed stop timeout.
+process tree or removing a pending clarification. If completion or failure wins the race, the API
+keeps the late report in the event log, records usage, revokes the run token and frees the slot.
+The handoff retains the reason cancellation was unconfirmed through its usual 10-minute stop timeout.
+A repeated terminal event receives the same acknowledgement. Later events cannot change the outcome.
 
 ## Clarification
 
