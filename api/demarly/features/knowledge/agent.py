@@ -16,9 +16,8 @@ _RECORD_LIMIT = 8
 _CITATION = re.compile(r"(?:SRC|PG)-[0-9]+-P[0-9]+", re.IGNORECASE)
 
 
-async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> None:
-    link.require_scope("kb:write" if write else "kb:read")
-    grant = await db.fetchrow(
+async def get_grant(link: LinkContext) -> db.Row | None:
+    return await db.fetchrow(
         """
         SELECT mode, tools FROM link_grants
         WHERE tenant_id = $1 AND link_id = $2 AND resource_type = 'knowledge' AND resource_key = 'all'
@@ -26,14 +25,21 @@ async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> 
         link.tenant_id,
         link.link_id,
     )
+
+
+def grant_allows(grant: db.Row | None, tool: str, *, write: bool) -> bool:
     if grant is None:
-        return
+        return True
     mode = grant["mode"]
-    if mode in {"propose", "read_write"} or (mode == "read" and not write):
-        return
-    if mode == "custom" and tool in grant["tools"]:
-        return
-    raise Forbidden("This link's knowledge grant does not allow that operation.")
+    if mode == "custom":
+        return tool in grant["tools"]
+    return mode in {"propose", "read_write"} or (mode == "read" and not write)
+
+
+async def check_access(link: LinkContext, tool: str, *, write: bool = False) -> None:
+    link.require_scope("kb:write" if write else "kb:read")
+    if not grant_allows(await get_grant(link), tool, write=write):
+        raise Forbidden("This link's knowledge grant does not allow that operation.")
 
 
 async def search(tenant_id: UUID, query: str, limit: int) -> dict:
