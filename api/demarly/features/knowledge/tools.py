@@ -5,8 +5,9 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from pydantic_core import to_jsonable_python
 
+from demarly.core.links import LinkContext
 from demarly.errors import ApiError
-from demarly.mcp.registry import McpContext, McpToolError, mcp_tool
+from demarly.mcp.registry import McpContext, McpToolError, ToolSpec, mcp_tool
 
 from . import agent, journal, proposals
 from .schemas import Markdown, QueryText, Title
@@ -60,6 +61,11 @@ class KbAppendLogArgs(BaseModel):
     note: Note
 
 
+async def _discover_tools(link: LinkContext, candidates: list[ToolSpec]) -> set[str]:
+    grant = await agent.get_grant(link)
+    return {tool.name for tool in candidates if agent.grant_allows(grant, tool.name, write=tool.scope == "kb:write")}
+
+
 @asynccontextmanager
 async def _access(ctx: McpContext, tool: str, *, write: bool = False) -> AsyncIterator[None]:
     try:
@@ -72,6 +78,7 @@ async def _access(ctx: McpContext, tool: str, *, write: bool = False) -> AsyncIt
 @mcp_tool(
     name="kb_search",
     scope="kb:read",
+    discovery_filter=_discover_tools,
     read_only=True,
     description="Find relevant paragraphs in the shared knowledge base. Returns snippets and citation ids to cite.",
 )
@@ -87,6 +94,7 @@ async def kb_search(ctx: McpContext, args: KbSearchArgs) -> dict:
 @mcp_tool(
     name="kb_read",
     scope="kb:read",
+    discovery_filter=_discover_tools,
     read_only=True,
     description="Read page Markdown, its revision hash and cited records by page id, slug, or citation id. "
     "Use next_offset and next_record_offset to continue long results.",
@@ -99,6 +107,7 @@ async def kb_read(ctx: McpContext, args: KbReadArgs) -> dict:
 @mcp_tool(
     name="kb_list",
     scope="kb:read",
+    discovery_filter=_discover_tools,
     read_only=True,
     description="Browse the page tree or a parent's immediate children. Returns titles, ids, slugs and citation ids.",
 )
@@ -110,6 +119,7 @@ async def kb_list(ctx: McpContext, args: KbListArgs) -> dict:
 @mcp_tool(
     name="kb_grep",
     scope="kb:read",
+    discovery_filter=_discover_tools,
     read_only=True,
     description="Find literal text or a regular expression in Markdown lines. Returns line context and citation ids.",
 )
@@ -121,6 +131,7 @@ async def kb_grep(ctx: McpContext, args: KbGrepArgs) -> dict:
 @mcp_tool(
     name="kb_propose_edit",
     scope="kb:write",
+    discovery_filter=_discover_tools,
     read_only=False,
     description="Submit Markdown for user review. To edit, pass the page id or slug and the base_hash from kb_read. "
     "To create a page, pass its title and omit page and base_hash.",
@@ -134,6 +145,7 @@ async def kb_propose_edit(ctx: McpContext, args: KbProposeEditArgs) -> dict:
 @mcp_tool(
     name="kb_append_log",
     scope="kb:write",
+    discovery_filter=_discover_tools,
     read_only=False,
     description="Append a note to the knowledge change log. Returns the new log entry id.",
 )
