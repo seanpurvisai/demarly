@@ -3,6 +3,8 @@ import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
+import pytest
+
 from demarly.auth import current_principal
 from demarly.core import links
 from demarly.features.bridge import jobs, runs, service
@@ -158,6 +160,42 @@ async def test_failed_run_records_usage_and_revokes_token(client, db, drain_jobs
     assert row["state"] == "failed" and row["error"] == "The local harness ended before completing the handoff."
     assert row["usage"]["input_tokens"] == 7
     assert await links.verify_token(device.public_id, job["mcp"]["token"]) is None
+
+
+@pytest.mark.parametrize("kind", ["run.completed", "run.failed", "run.cancelled"])
+async def test_only_cancellation_confirms_stop_and_every_terminal_releases_the_slot(client, db, drain_jobs, kind):
+    connected = hello()
+    device = await connect(client, "Workstation", connected)
+    job = await dispatch(client, db, device, connected, drain_jobs)
+    run_id = job["run_id"]
+    await apply(db, device, connected, event(run_id, 1, "run.started"))
+    response = await client.post(f"/api/handoffs/{run_id}/cancel")
+    assert response.json()["state"] == "stop_requested"
+    async with db.transaction():
+        assert await runs.poll(device, connected) == [{"type": "stop", "run_id": run_id}]
+    terminal = event(run_id, 2, kind, output="Late answer", error="Late failure", usage={"input_tokens": 9})
+    ack = await apply(db, device, connected, terminal)
+    assert ack["type"] == "ack"
+    assert await apply(db, device, connected, terminal) == ack
+    assert await links.verify_token(device.public_id, job["mcp"]["token"]) is None
+    assert await runs.unavailable_runs(device, connected.instance_id, [UUID(run_id)]) == [
+        {"type": "discard", "run_id": run_id}
+    ]
+    late = event(run_id, 3, "run.cancelled")
+    assert (await apply(db, device, connected, late))["type"] == "discard"
+    row = (await client.get(f"/api/handoffs/{run_id}")).json()
+    assert row["usage"]["input_tokens"] == 9
+    if kind == "run.cancelled":
+        assert row["state"] == "cancelled" and "acknowledged" in row["status_note"]
+    else:
+        assert row["state"] == "stop_requested" and row["result"] is None
+        assert "did not cancel" in row["status_note"] == row["error"]
+        events = (await client.get(f"/api/handoffs/{run_id}/events")).json()
+        (report,) = [e["data"] for e in events if e["kind"] == "result" and e["data"].get("late")]
+        assert (
+            report.get("summary") == "Late answer" if kind == "run.completed" else report.get("error") == "Late failure"
+        )
+    await dispatch(client, db, device, connected, drain_jobs)
 
 
 async def test_reconnect_replay_and_expired_lease(client, db, drain_jobs):
