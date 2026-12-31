@@ -33,7 +33,7 @@ _CUE = re.compile(
     r"[ \t]*+(?:[,;][ \t]*+)?(?:\b(?:but|and|or)[ \t]+)?"
     rf"(?:(?P<audience>{_AUDIENCE})[ \t]*,?[ \t]*(?:(?:but|and)[ \t]+)?)?"
     r"\b(?:(?P<not>(?:not|no|neither)(?:[ \t]+(?:to|for|with|from|by|via|about))?)"
-    rf"|(?P<except>{_EXCEPT})|(?P<but>but)|(?P<leave>leave))[ \t]+(?P<paren>\([ \t]*)?$",
+    rf"|(?P<except>{_EXCEPT})|(?P<but>but)|(?P<leave>leave))(?:[ \t]*+:)?\s+(?P<paren>\([ \t]*)?$",
     re.I,
 )
 # "Do not ask @X" and "don't send the draft to @X" name who must not get the work.
@@ -49,8 +49,8 @@ _OUT = re.compile(r"[ \t]+out\b", re.I)
 _NOT_AN_EXCLUSION = re.compile(r"\b(?:why|if|whether or)[ \t]+$", re.I)
 _NEGATED_CLAUSE = re.compile(r"(?:\b(?:not|no|never|nobody|none|cannot)\b|n['\u2019]t\b)[^.,;:!?\r\n]*$", re.I)
 _JOIN = re.compile(
-    r"[ \t]*+(?P<comma>,\s*+)?(?P<word>(?:(?P<either>(?:and/)?or\b)|and\b|nor\b|&|/)"
-    r"[ \t]*+(?:(?:to|with|for|either)[ \t]+)?)?",
+    r"\s*+(?P<comma>,\s*+)?(?P<word>(?:(?P<either>(?:and/)?or\b)|and\b|nor\b|&|/|\+)"
+    r"\s*+(?:(?:to|with|for|either)\s+)?)?",
     re.I,
 )
 _ALTERNATIVE = re.compile(r"(?:[\w',\u2019-]+[ \t]+){0,3}")
@@ -161,13 +161,15 @@ def _scan(text: str, cards: list[Card]) -> list[_Mention]:
     found = []
     for match in _name_pattern(tuple(card.name for card in cards)).finditer(text):
         # A slash can join two recipients, but a path segment is not an address.
-        if match.start() and text[match.start() - 1] == "/" and (not found or found[-1].end != match.start() - 1):
+        slash = match.start() > 0 and text[match.start() - 1] == "/"
+        if slash and (not found or found[-1].end != match.start() - 1):
             continue
         everyone = match[0].lstrip("@").casefold() in _BROADCAST_NAMES
-        bare = not match[0].startswith("@")
+        # "Research/@Design" is a possible path. Only a leading @ makes it an address.
+        bare = not match[0].startswith("@") or (slash and found[-1].bare)
         card = cards[int(match.lastgroup[1:])] if match.lastgroup not in (None, "at") and not everyone else None
         if not bare or (card and not _POSSESSIVE.match(text, match.end())):
-            found.append(_Mention(match.start(), match.end(), card, bool(match["at"]) and everyone, bare))
+            found.append(_Mention(match.start(), match.end(), card, not bare and everyone, bare))
     return found
 
 

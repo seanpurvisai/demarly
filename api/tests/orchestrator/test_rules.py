@@ -190,12 +190,26 @@ def test_alternative_recipients_ask_which_one(text, expected):
 
 
 @pytest.mark.parametrize(
-    "names", ["@Research/@Design", "@Research,\n@Design", "(@Research and @Design)", "(Research, Design)"]
+    "names", [
+        "@Research/@Design",
+        "Research/@Design",
+        "@Research,\n@Design",
+        "@Research and\n@Design",
+        "@Research\nand @Design",
+        "(@Research and @Design)",
+        "(Research, Design)",
+    ]
 )
 def test_excluded_list_boundaries(names):
     cards = [card(name, link="active") for name in ("Research", "Design", "Forge", "Scout")]
     result = decide(f"@all except {names}: report one fact", ThreadContext(), cards)
     assert result.agent_ids == ["forge", "scout"] and result.brief == "report one fact"
+
+
+def test_multiline_exclusions_after_a_colon():
+    cards = [card(name, link="active") for name in ("Research", "Design", "Forge", "Scout")]
+    result = decide("@all except:\n@Research, @Design\n\nReport one fact", ThreadContext(), cards)
+    assert result.agent_ids == ["forge", "scout"] and result.brief == "Report one fact"
 
 
 def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
@@ -206,6 +220,9 @@ def test_bare_task_verb_after_alternatives_and_paths_are_not_recipients():
     assert result.brief == "research the market"
     path = decide("@Grok check docs/@Hermes and /@Research", ThreadContext(), cards)
     assert path.agent_id == "grok" and path.brief == "check docs/@Hermes and /@Research"
+    text = "Check Research/@Hermes for typos"
+    paths = mentions(text, cards)
+    assert not paths.targets and not paths.broadcast and paths.brief == text
 
 
 def test_bare_task_verb_after_an_address_is_not_cut():
