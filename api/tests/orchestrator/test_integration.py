@@ -293,6 +293,28 @@ async def test_formatted_exclusion_choices_keep_work_out_of_other_inboxes(
         assert len(await _inbox(tenant, agent)) == (name == allowed), name
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "@all report one fact except Desgin",
+        "Send a message to each agent except Desgin to request notes",
+        "Ask all agents except Desgin to report one fact",
+        "@all except @Research and Desgin to report one fact",
+    ],
+)
+async def test_misspelled_group_exclusions_cannot_broadcast(client, tenant, create_agent, drain_jobs, address):
+    agents = [await create_agent(name, "") for name in ("Design", "Research", "Ops")]
+    thread = await desk.create_thread(tenant, title="Unmatched name")
+    message = await desk.append_message(tenant, thread["id"], kind="user", body=address)
+    await route_message(tenant, thread["id"], message)
+    choice = (await desk.list_messages(tenant, thread["id"]))[-1]
+    assert choice["kind"] == "choice" and not choice["data"]["offer_all_agents"]
+    assert (await client.post(f"{API}/choices/{choice['id']}", json={"agent_id": "all"})).status_code == 400
+    await drain_jobs()
+    for agent in agents:
+        assert not await _inbox(tenant, agent)
+
+
 @pytest.mark.parametrize("pause_target", [False, True])
 async def test_choice_after_an_exclusion_cannot_reach_the_excluded_agent(
     client, db, tenant, create_agent, pause_target
