@@ -138,6 +138,12 @@ result, separately from requests that still need a decision. The owner should ch
 app before requesting another change. For approved or failed writes, `connectors_result` includes
 the same guidance. Neither a lost response nor a reported failure proves the app made no change.
 
+The write claim, tenant notification and provisional handoff warning commit before the provider
+call starts. The handoff timeline retains both the claim and the outcome. Only the outcome posts
+a Desk card and wakes the agent. Both `handoff_read` and `handoff_progress` return the most recent
+event for each approval so a confirmed result supersedes the provisional warning. Desk and
+Connections refresh their approval state when the event stream reconnects or requests a resync.
+
 `connectors_request` creates a setup card (`connector_request`). Connecting the named app completes
 pending, unexpired cards for that toolkit in the workspace, including cards filed under a legacy alias.
 The agent can read the `executed` result `{acknowledged: true, toolkit, connected: true}` with
