@@ -81,7 +81,7 @@ _NAME_SEPARATOR = re.compile(r"[\s_-]+")
 _TOKEN = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
 _ROSTER = re.compile(
     r"\b(?:who(?:'?s| is| are)\s+(?:connected|online|offline|paused|working|available)"
-    r"|which agents|agents are|(?:is anyone|is [\w-]+) (?:connected|online|offline|paused|working)"
+    r"|which agents|agents are|(?:is anyone|is [\w-]+) (?:currently )?(?:connected|online|offline|paused|working)"
     r"|(?:on the|our) roster)\b",
     re.I,
 )
@@ -94,6 +94,8 @@ _KB = re.compile(
     r"\b(?:(?:(?:in|on)\s+)?(?:the\s+)?(?:knowledge[\s-]?base|kb|wiki))\b",
     re.I,
 )
+_POLITE = re.compile(r"^(?:(?:please|(?:can|could|would) you)\s+){1,2}", re.I)
+_AGENT_STATUS = re.compile(r"is (.+) (?:connected|online|offline|paused|working)", re.I)
 _NEGATIVE_CAPABILITY = re.compile(r"\b(?:does not|doesn't|cannot|can't)\b", re.I)
 _STOP = frozenset(
     """
@@ -123,6 +125,7 @@ _STOP = frozenset(
 class ThreadContext:
     summary: str = ""
     open_handoff_agent_id: str | None = None
+    reply_choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -250,7 +253,7 @@ def _exclusion(
     first, last = items[0], items[-1]
     base = previous.end if previous else 0
     window = max(base, first.start - 200)
-    head = text[window:first.start]
+    head = text[window : first.start]
     if delivery := _NEGATED_DELIVERY.search(head):
         # "Do not use research" is a task. A bare name needs a verb that addresses someone.
         return _Exclusion(delivery=True) if not first.bare or delivery["person"] or delivery["to"] else None
@@ -418,8 +421,8 @@ def _cut(text: str, cuts: list[tuple[int, int, bool]]) -> str:
 def broadcast_brief(text: str) -> str:
     """Unwrap common delivery instructions so the selected agent answers for itself."""
     if match := _BROADCAST_MESSAGE.match(text):
-        return "Say what you know" + text[match.end():]
-    if (match := _BROADCAST_ASK.match(text)) and (brief := text[match.end():].strip()):
+        return "Say what you know" + text[match.end() :]
+    if (match := _BROADCAST_ASK.match(text)) and (brief := text[match.end() :].strip()):
         return brief[0].upper() + brief[1:]
     return text
 
@@ -449,6 +452,40 @@ def answer_intent(text: str) -> tuple[AnswerKind, str] | None:
         before = re.sub(r"^(?:please\s+)?(?:look up|find|search|check|what do we have)\s*", "", before, flags=re.I)
         return "kb", (after or before).strip(" ?")
     return None
+
+
+def _direct_lookup(text: str, kind: AnswerKind, cards: list[Card]) -> bool:
+    """While work is open, require a clear Desk request before taking a reply away from an agent."""
+    query = _POLITE.sub("", text).replace("\u2019", "'").rstrip(" ?.!")
+    query = re.sub(r"\bcurrently\s+| (?:right now|currently|today)$", "", query, flags=re.I)
+    if kind == "agents":
+        if match := _AGENT_STATUS.fullmatch(query):
+            subject = _NAME_SEPARATOR.sub(" ", match[1].casefold())
+            return subject == "anyone" or any(_NAME_SEPARATOR.sub(" ", c.name.casefold()) == subject for c in cards)
+        return bool(
+            _ROSTER.fullmatch(query)
+            or re.fullmatch(r"(?:who(?:'s| is) on|(?:show|list)(?: me)?) (?:the|our) roster", query, re.I)
+            or re.fullmatch(r"which agents are (?:connected|online|offline|paused|working|available)", query, re.I)
+        )
+    if kind == "status":
+        if _STATUS.fullmatch(query):
+            return True
+        query = re.sub(
+            r"^(?:show|list|do (?:i|we) have|what(?:'s| is| are)) (?:me )?(?:(?:my|the|our|any) )?",
+            "",
+            query,
+            flags=re.I,
+        )
+        return bool(_STATUS.fullmatch(query))
+    # A request to act on a lookup, such as "check the wiki and use that", is still a reply.
+    return bool(
+        re.match(
+            r"^(?:look up|find|search|check|show|pull up|do we have|what(?:'s| is| does| do)|where is)\b", query, re.I
+        )
+        and not re.search(
+            r"[,;]|\b(?:and|then)\s+(?:use|send|do|apply|write|tell|pick|choose|update|proceed|continue)\b", query, re.I
+        )
+    )
 
 
 def _tokens(text: str) -> set[str]:
@@ -528,9 +565,7 @@ def _mention_decision(to: Recipients, cards: list[Card]) -> Decision:
     return decision.model_copy(update={"candidates": candidates})
 
 
-def fixed_decision(
-    text: str, thread: ThreadContext, cards: list[Card], *, suggest_broadcast: bool = True
-) -> Decision | None:
+def fixed_decision(text: str, thread: ThreadContext, cards: list[Card]) -> Decision | None:
     text = text.strip()
     to = mentions(text, cards)
     if to.targets or to.broadcast or to.has_exclusions:
@@ -546,8 +581,12 @@ def fixed_decision(
             reason="mention",
             candidates=[item.candidate() for item in rank(text, cards)[:3]],
         )
-    if suggest_broadcast and (request := _BROADCAST_REQUEST.search(text)) and not intent:
-        negated = _NEGATED_DELIVERY.search(text[: request.start()]) is not None
+    replying = bool(thread.open_handoff_agent_id or thread.reply_choices)
+    # In an open thread "for all agents" can describe the task. Only an explicit request to
+    # contact them should replace the pending reply with a broadcast suggestion.
+    request = _BROADCAST_REQUEST.search(text)
+    negated = bool(request and _NEGATED_DELIVERY.search(text[: request.start()]))
+    if request and not intent and (not replying or _BROADCAST_ASK.match(text) or _BROADCAST_MESSAGE.match(text)):
         return Decision(
             action="clarify",
             brief=broadcast_brief(text),
@@ -557,12 +596,24 @@ def fixed_decision(
             suggest_all_agents=not negated,
             has_exclusions=negated,
         )
+    if intent and (not replying or _direct_lookup(text, intent[0], cards)):
+        return Decision(action="answer", brief=text, confidence=0.9, reason="command")
+    if thread.reply_choices:
+        return Decision(
+            action="clarify",
+            brief=text,
+            confidence=0.0,
+            reason="follow_up",
+            candidates=[
+                Candidate(agent_id=card.agent_id, name=card.name, score=0)
+                for card in cards
+                if card.agent_id in thread.reply_choices
+            ],
+        )
     if thread.open_handoff_agent_id:
         for card in cards:
             if card.agent_id == thread.open_handoff_agent_id:
                 return _target(card, text, "follow_up", 0.95)
-    if intent:
-        return Decision(action="answer", brief=text, confidence=0.9, reason="command")
     eligible = [card for card in cards if card.routable]
     if len(eligible) == 1:
         return _target(eligible[0], text, "single_agent", 0.93)
@@ -580,7 +631,7 @@ def decide(
 ) -> Decision:
     """Select one action without I/O. A model recommendation is optional evidence."""
     text = text.strip()
-    if fixed := fixed_decision(text, thread, cards, suggest_broadcast=not attempted_model):
+    if fixed := fixed_decision(text, thread, cards):
         return fixed
     ranked = rank(text, cards)
     choices = [item.candidate() for item in ranked[:3]]

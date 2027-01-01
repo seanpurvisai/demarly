@@ -16,24 +16,30 @@ from demarly.features.orchestrator.settings import env_config
 
 async def predictions(args: argparse.Namespace) -> list[dict]:
     rosters = {name: [Card.from_row(row) for row in rows] for name, rows in load_rosters(args.rosters).items()}
+    names_by_id = {name: {card.agent_id: card.name for card in cards} for name, cards in rosters.items()}
     config = env_config() if args.model else None
     if config is not None and config.mode != "model":
         raise SystemExit("--model requires ROUTER_MODEL_BASE_URL and ROUTER_MODEL.")
     result = []
     for case in load_cases(args.cases):
         data = case.get("thread") or {}
-        thread = ThreadContext(data.get("summary", ""), data.get("open_handoff_agent"))
+        thread = ThreadContext(
+            summary=data.get("summary", ""),
+            open_handoff_agent_id=data.get("open_handoff_agent"),
+            reply_choices=tuple(data.get("reply_choices", ())),
+        )
         text = case["message"]
         cards = rosters[case["roster"]]
         decision = (await evaluate(text, thread, cards, config)).decision if config else decide(text, thread, cards)
-        result.append(
-            {
-                "id": case["id"],
-                "action": decision.action,
-                "agent": decision.agent_name,
-                "confidence": decision.confidence,
-            }
-        )
+        row = {
+            "id": case["id"],
+            "action": decision.action,
+            "agent": None if decision.agent_ids else decision.agent_name,
+            "confidence": decision.confidence,
+        }
+        if decision.agent_ids:
+            row["agents"] = [names_by_id[case["roster"]][agent_id] for agent_id in decision.agent_ids]
+        result.append(row)
     return result
 
 

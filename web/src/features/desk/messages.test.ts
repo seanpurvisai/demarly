@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Handoff } from "@/features/handoffs/types";
 
-import { handoffFor, lastSeq, openHandoffs, replyTarget, optimisticEntry, transcriptReducer, emptyTranscript, type TranscriptState } from "./messages";
+import { handoffFor, lastSeq, openHandoffs, replyTargets, optimisticEntry, transcriptReducer, emptyTranscript, type TranscriptState } from "./messages";
 import type { Message } from "./types";
 
 const msg = (seq: number, over: Partial<Message> = {}): Message => ({
@@ -19,7 +19,7 @@ const msg = (seq: number, over: Partial<Message> = {}): Message => ({
 });
 
 const handoff = (over: Partial<Handoff> = {}): Handoff =>
-  ({ id: "h1", state: "working", open: true, state_version: 2, last_event_seq: 3, created_at: "2026-01-01T10:00:00Z", ...over }) as Handoff;
+  ({ id: "h1", agent_id: "agent", state: "working", open: true, state_version: 2, last_event_seq: 3, created_at: "2026-01-01T10:00:00Z", ...over }) as Handoff;
 
 const run = (actions: Parameters<typeof transcriptReducer>[1][], start: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, start);
@@ -151,13 +151,13 @@ describe("live handoffs", () => {
     expect(openHandoffs(s.handoffs).map((h) => h.id)).toEqual(["b", "a"]);
   });
 
-  it("sends the next plain message to the agent waiting for an answer, else the newest open handoff", () => {
+  it("chooses the oldest question or newest active handoff for one agent", () => {
     const q = (asked: string) => ({ id: "q", text: "?", asked_at: asked, answer: null, answered_at: null });
     const s = run([
       { type: "handoff", handoff: handoff({ id: "a", created_at: "2026-01-01T10:00:00Z" }) },
       { type: "handoff", handoff: handoff({ id: "b", created_at: "2026-01-01T11:00:00Z" }) },
     ]);
-    expect(replyTarget(s.handoffs)?.id).toBe("b");
+    expect(replyTargets(s.handoffs)[0]?.id).toBe("b");
     const asking = run(
       [
         { type: "handoff", handoff: handoff({ id: "c", state: "needs_input", question: q("2026-01-01T12:00:00Z"), created_at: "2026-01-01T09:00:00Z" }) },
@@ -165,11 +165,26 @@ describe("live handoffs", () => {
       ],
       s,
     );
-    expect(replyTarget(asking.handoffs)?.id).toBe("d");
+    expect(replyTargets(asking.handoffs)[0]?.id).toBe("d");
+  });
+
+  it("offers all plausible recipients and narrows a direct reply to the named agent", () => {
+    const a = handoff({ id: "a", agent_id: "scout", state: "needs_input" });
+    const b = handoff({ id: "b", agent_id: "forge", state: "needs_input" });
+    const c = handoff({ id: "c", agent_id: "quill" });
+    const d = handoff({ id: "d", agent_id: "quill", state: "queued", created_at: "2026-01-02T00:00:00Z" });
+    expect(replyTargets({ a, b, c, d })).toEqual([a, b]);
+    expect(replyTargets({ a, b, c, d }, "forge")).toEqual([b]);
+    expect(replyTargets({ a, b, c, d }, "quill")).toEqual([c]);
+    expect(replyTargets({ a, b, c, d }, "other")).toEqual([]);
+    expect(replyTargets({ a, c })).toEqual([a]);
+    expect(replyTargets({ c, d })).toEqual([c]);
+    expect(replyTargets({ c, a: handoff({ agent_id: "scout" }) })).toHaveLength(2);
+    expect(replyTargets({ a: handoff({ agent_id: null }) })).toEqual([]);
   });
 
   it("does not offer a handoff whose stop was requested", () => {
     const s = run([{ type: "handoff", handoff: handoff({ id: "a", state: "stop_requested" }) }]);
-    expect(replyTarget(s.handoffs)).toBeNull();
+    expect(replyTargets(s.handoffs)).toEqual([]);
   });
 });
