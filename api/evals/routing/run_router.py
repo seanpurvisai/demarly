@@ -23,7 +23,11 @@ async def predictions(args: argparse.Namespace) -> list[dict]:
     result = []
     for case in load_cases(args.cases):
         data = case.get("thread") or {}
-        thread = ThreadContext(data.get("summary", ""), data.get("open_handoff_agent"))
+        thread = ThreadContext(
+            summary=data.get("summary", ""),
+            open_handoff_agent_id=data.get("open_handoff_agent"),
+            reply_choices=tuple(data.get("reply_choices", ())),
+        )
         text = case["message"]
         cards = rosters[case["roster"]]
         decision = (await evaluate(text, thread, cards, config)).decision if config else decide(text, thread, cards)

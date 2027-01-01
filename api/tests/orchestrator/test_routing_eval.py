@@ -56,11 +56,9 @@ def test_recipient_error_rates_are_separate_from_missing_rows():
     assert "extra_recipient_rate\t0.333\t1/3" in report
 
 
-def test_runner_reports_group_recipients(tmp_path):
-    cases = load_cases(EVAL / "cases.groups.jsonl")
-    cases = [case for case in cases if "exclusion" not in case["tags"]]
-    case_file = tmp_path / "cases.jsonl"
-    case_file.write_text("".join(json.dumps(case) + "\n" for case in cases), encoding="utf-8")
+def test_runner_reports_group_recipients():
+    case_file = EVAL / "cases.groups.jsonl"
+    cases = load_cases(case_file)
     result = subprocess.run(
         [sys.executable, str(EVAL / "run_router.py"), "--cases", str(case_file)],
         cwd=API,
@@ -68,9 +66,10 @@ def test_runner_reports_group_recipients(tmp_path):
         capture_output=True,
         text=True,
     )
-    preds = {row["id"]: row for row in map(json.loads, result.stdout.splitlines())}
-    for case in cases:
-        row = preds[case["id"]]
-        assert row["agent"] is None
-        assert sorted(row["agents"]) == sorted(case["expected"]["agents"])
-        assert row["action"] == "delegate"
+    rows = list(map(json.loads, result.stdout.splitlines()))
+    for case, row in zip(cases, rows, strict=True):
+        assert row["id"] == case["id"]
+        assert is_correct(row, case["expected"]), case["id"]
+        if len(case["expected"].get("agents", [])) > 1:
+            assert row["agent"] is None
+            assert sorted(row["agents"]) == sorted(case["expected"]["agents"])

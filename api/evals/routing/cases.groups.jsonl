@@ -5,3 +5,8 @@
 {"id": "g05", "roster": "group", "message": "Ask @research, not @design, to check the timetable.", "expected": {"action": "delegate", "agents": ["research"]}, "tags": ["exclusion"]}
 {"id": "g06", "roster": "group", "message": "@everyone except @ops, report launch blockers.", "expected": {"action": "delegate", "agents": ["research", "design"]}, "tags": ["exclusion"]}
 {"id": "g07", "roster": "group", "message": "Do not ask @design to review the launch checklist.", "expected": {"action": "clarify"}, "tags": ["exclusion"]}
+{"id": "g08", "roster": "group", "message": "@research /@design Please summarize.", "expected": {"action": "delegate", "agents": ["research", "design"]}, "tags": ["explicit_group"]}
+{"id": "g09", "roster": "group", "message": "@research /@design/notes.md needs a summary.", "expected": {"action": "delegate", "agents": ["research"]}, "tags": ["path"]}
+{"id": "g10", "roster": "group", "message": "Ask @design or @research to review this schedule.", "expected": {"action": "clarify"}, "tags": ["alternatives"]}
+{"id": "g11", "roster": "group", "message": "Use public records and sources.", "thread": {"reply_choices": ["fixture-research", "fixture-design"]}, "expected": {"action": "clarify"}, "tags": ["followup", "ambiguous"]}
+{"id": "g12", "roster": "group", "message": "@design Use public records and sources.", "thread": {"reply_choices": ["fixture-research", "fixture-design"]}, "expected": {"action": "delegate", "agents": ["design"]}, "tags": ["followup", "mention"]}

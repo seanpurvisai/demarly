@@ -41,7 +41,9 @@ Optional `thread`:
 Tags, each on at least five rows: `mention`, `followup`, `single_agent`, `clear`, `overlap`, `ambiguous`, `status_query`, `kb_query`, `offline_target`, `no_fit`, `multi_step`, `terse`, `long`. Messages include typos, one-line notes, and pasted fragments. `ambiguous` and `no_fit` are always `clarify`. `offline_target` is `clarify`, or `delegate` when a mention or an open handoff names the unavailable agent.
 
 There are 132 canonical cases. The separate `cases.groups.jsonl` suite covers explicit recipients,
-broadcasts to active links (including an offline agent), duplicate mentions, and named exclusions.
+broadcasts to active links (including an offline agent), duplicate mentions, named exclusions,
+file paths, alternatives and replies to open questions. Use `thread.reply_choices` with the roster
+IDs of multiple agents waiting for a reply. For a single agent, use `thread.open_handoff_agent`.
 An exact delegation uses `expected.agents` to list every intended recipient. The legacy
 `acceptable_agents` field continues to list alternatives for a single recipient.
 
