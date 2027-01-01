@@ -21,6 +21,7 @@ import { ORCHESTRATOR_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 import { ComposerLoader } from "./composer-loader";
+import { replyTargets } from "./messages";
 import { filterAgents, findMentionQuery, hasBroadcastMention, insertMention, leadingMention, mentionHandle, suggestedAgents } from "./mentions";
 
 interface Attachment {
@@ -37,7 +38,7 @@ export type ComposerBlock = { title: string; body: string; action?: { label: str
 export function Composer({
   agents,
   agentsError,
-  openHandoff,
+  handoffs = {},
   block,
   onSend,
   autoFocus = false,
@@ -45,8 +46,7 @@ export function Composer({
 }: {
   agents: Agent[] | undefined;
   agentsError?: boolean;
-  /** The thread's open handoff that the next message would go to, if any. */
-  openHandoff: Handoff | null;
+  handoffs?: Record<string, Handoff>;
   block: ComposerBlock;
   onSend: (text: string) => void | Promise<void>;
   autoFocus?: boolean;
@@ -78,8 +78,11 @@ export function Composer({
   const disabled = !!block || noAgents || !!agentsError;
   const shortcuts = suggestAgents && !text && !disabled && !sending && !uploading ? suggestedAgents(workers) : [];
   const target = leadingMention(text, workers);
-  const recipient = target ?? workers.find((a) => a.id === openHandoff?.agent_id);
   const broadcast = hasBroadcastMention(text);
+  const indirect = !target && /(^|\s)@\S|^\s*\//.test(text);
+  const replies = broadcast || indirect ? [] : replyTargets(handoffs, target?.id);
+  const openHandoff = replies.length === 1 ? replies[0] : null;
+  const recipient = target ?? workers.find((a) => a.id === openHandoff?.agent_id);
   const mentionedUnknown = !target && !broadcast && /^\s*@\S/.test(text) && !picking;
 
   const focusAt = (position: number) => {
@@ -137,15 +140,18 @@ export function Composer({
 
   const hint = (() => {
     if (sample) return text.trim() ? "Messages here stay in this tab. No agents will be contacted." : null;
+    const multiple = broadcast || (target && /\s@\S/.test(text.trimStart()));
+    if (multiple && /\b(except|excluding|not|without|omit|skip|leave|or)\b/i.test(text)) return null;
     if (broadcast) return "Sends a separate handoff to every connected, unpaused agent.";
-    if (target && /\s@\S/.test(text)) return "Sends a separate handoff to each agent you mention.";
-    if (target) return `Starts a new handoff to ${target.name}.`;
+    if (multiple) return "Sends a separate handoff to each agent you mention.";
+    if (replies.length > 1) return "Mention an agent to reply directly, or choose one after sending.";
     if (openHandoff) {
-      const who = openHandoff.agent_name ?? "that agent";
+      const who = openHandoff.agent_name ?? "That agent";
       return openHandoff.state === "needs_input"
-        ? `${who} is waiting for an answer. Your next message goes to ${who} as the answer.`
-        : `${who} has an open handoff. Your next message goes to ${who} as a follow-up. Start with @agent to hand something else off.`;
+        ? `${who} is waiting for an answer. Mention another agent to reply to them instead.`
+        : `You can follow up on the open handoff with ${who}.`;
     }
+    if (target) return `Starts a new handoff to ${target.name}.`;
     return null;
   })();
 
