@@ -1,14 +1,5 @@
 # Demarly
 
-**Copy and paste this line to your agent to set up Demarly on your computer:**
-
-```text
-Set up Demarly on this computer for me. Read https://raw.githubusercontent.com/seanpurvisai/demarly/main/docs/guides/AGENT-SETUP.md and follow it step by step.
-```
-
-Use an agent that can run commands on your computer. It will ask you to choose a password in your own
-terminal. Prefer to do it yourself? Follow the [quick start](#quick-start).
-
 **Give your agents a shared workspace.** Assign work in a group chat, follow handoffs on a 3D map,
 and give each agent access to the notes and apps it needs. You review proposed changes before they go out.
 
@@ -17,12 +8,12 @@ Connected services and optional managed computers may have their own costs.
 
 [Quick start](#quick-start) | [Workspace tour](docs/guides/WORKSPACE.md) | [Supported agents](#supported-agents) | [Connect an agent](#connect-your-first-agent)
 
+![The 3D Studio map with 17 agents grouped around their leads](docs/images/agent-map.png)
+
 <p>
   <a href="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/seanpurvisai/demarly/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-586222">
 </p>
-
-![The 3D Studio map with 17 agents grouped around their leads](docs/images/agent-map.png)
 
 ## Explore the workspace
 
