@@ -8,7 +8,7 @@ import type { AdapterType } from "@/features/agents/types";
 
 import { handoffsApi } from "./api";
 import { refreshHandoffs } from "./hooks";
-import { STOP_NOTE, allowedActions, canWithdrawFromInbox, type StopCapability } from "./logic";
+import { STOP_NOTE, allowedActions, canWithdrawFromInbox, settledStopOutcome, stopResultMessage, type StopCapability } from "./logic";
 import type { Handoff } from "./types";
 
 /**
@@ -56,7 +56,7 @@ export function StopButton({
             const next = await handoffsApi.cancel(handoff.id);
             onChanged?.(next);
             await refreshHandoffs();
-            toast({ title: next.state === "stop_requested" ? STOP_NOTE : `${handoff.display_id} stopped`, tone: "neutral" });
+            toast({ title: stopResultMessage(next), tone: "neutral" });
           } catch (err) {
             throw new Error(err instanceof Error ? err.message : "The stop request did not go through.");
           }
@@ -67,7 +67,8 @@ export function StopButton({
 }
 
 /** The honest sentence under a handoff whose stop was requested. */
-export function StopNote({ handoff }: { handoff: Pick<Handoff, "state"> }) {
-  if (handoff.state !== "stop_requested") return null;
+export function StopNote({ handoff }: { handoff: Pick<Handoff, "state" | "error" | "status_note"> }) {
+  // Once the run has ended, the outcome replaces "may still be working".
+  if (handoff.state !== "stop_requested" || settledStopOutcome(handoff)) return null;
   return <p className="text-small text-muted-foreground">{STOP_NOTE}</p>;
 }
