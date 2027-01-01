@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allowedActions, canWithdrawFromInbox, costLabel, elapsedLabel, elapsedMs, mergeEvents, resultText, STOP_NOTE } from "./logic";
+import { allowedActions, canWithdrawFromInbox, costLabel, elapsedLabel, elapsedMs, mergeEvents, resultText, settledStopOutcome, stopResultMessage, STOP_NOTE } from "./logic";
 import type { Handoff, HandoffEvent } from "./types";
 
 const base = {
@@ -103,5 +103,37 @@ describe("events and results", () => {
     expect(resultText(h({ result: { summary: "S", text: "T" } }))).toBe("S");
     expect(resultText(h({ result: { text: "T" } }))).toBe("T");
     expect(resultText(h({ result: null }))).toBe("");
+  });
+});
+
+describe("a stop that did not take", () => {
+  const error = "The run completed, so the stop did not cancel it.";
+  const ended = { display_id: "HO-0001", error, status_note: error };
+
+  it("reports the outcome while stopping and after the handoff closes", () => {
+    for (const state of ["stop_requested", "cancelled"] as const) {
+      expect(settledStopOutcome(h({ ...ended, state }))).toBe(error);
+      expect(stopResultMessage(h({ ...ended, state }))).toBe(error);
+    }
+  });
+
+  it("keeps pending and confirmed stops as they were", () => {
+    const pending = h({ display_id: "HO-0001", state: "stop_requested", error: null, status_note: STOP_NOTE });
+    expect(settledStopOutcome(pending)).toBeNull();
+    expect(stopResultMessage(pending)).toBe(STOP_NOTE);
+    const confirmed = h({ ...ended, state: "cancelled", status_note: "Stopped. The agent acknowledged." });
+    expect(settledStopOutcome(confirmed)).toBeNull();
+    expect(stopResultMessage(confirmed)).toBe("Stopped. The agent acknowledged.");
+  });
+
+  it("keeps the timeout warning if a stop dialog outlives the acknowledgement window", () => {
+    const status_note = "Stopped. The agent did not acknowledge, so it may still be working in its own app.";
+    const closed = h({ display_id: "HO-0001", state: "cancelled", error: null, status_note });
+    expect(stopResultMessage(closed)).toBe(status_note);
+  });
+
+  it("does not claim to have stopped work that had already ended", () => {
+    expect(stopResultMessage(h({ display_id: "HO-0001", state: "done" }))).toBe("HO-0001 had already finished");
+    expect(stopResultMessage(h({ ...ended, state: "failed" }))).toBe("HO-0001 had already failed");
   });
 });

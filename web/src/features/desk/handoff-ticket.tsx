@@ -13,7 +13,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { AgentLogo } from "@/features/agents/agent-logo";
 import { agentLine, useAgentIndex } from "@/features/handoffs/agent-info";
 import { useNow } from "@/features/handoffs/hooks";
-import { allowedActions, elapsedLabel, isOpen } from "@/features/handoffs/logic";
+import { STOP_UNCONFIRMED_LABEL, allowedActions, elapsedLabel, isOpen, settledStopOutcome } from "@/features/handoffs/logic";
 import { SentDetails } from "@/features/handoffs/sent-details";
 import { StopButton, StopNote } from "@/features/handoffs/stop-button";
 import type { Handoff } from "@/features/handoffs/types";
@@ -35,7 +35,7 @@ export function ticketLine(h: Handoff, agentName: string): { text: string; tone:
     case "needs_input":
       return { text: `${agentName} is waiting for your answer.`, tone: "attention" };
     case "stop_requested":
-      return { text: h.progress?.text ?? "Waiting for the agent to confirm.", tone: "normal" };
+      return { text: settledStopOutcome(h) ?? h.progress?.text ?? "Waiting for the agent to confirm.", tone: "normal" };
     case "done":
       return { text: h.finished_at ? `Finished ${formatRelative(h.finished_at)}.` : "Finished.", tone: "normal" };
     case "failed":
@@ -57,6 +57,7 @@ export function HandoffTicket({ handoff, onChanged }: { handoff: Handoff; onChan
   const { name, where, agent } = agentLine(handoff, agents);
   const actions = allowedActions(handoff, agent?.adapter_capabilities);
   const line = ticketLine(handoff, name);
+  const stopOutcome = settledStopOutcome(handoff);
   const delivery = manualDeliveryNotice(handoff, name, agent);
   const panelId = `ticket-${handoff.id}`;
 
@@ -83,7 +84,7 @@ export function HandoffTicket({ handoff, onChanged }: { handoff: Handoff; onChan
             {where ? <span className="truncate">{where}</span> : null}
           </span>
         </span>
-        <StatusPill status={handoff.state} />
+        <StatusPill status={handoff.state} label={stopOutcome ? STOP_UNCONFIRMED_LABEL : undefined} animate={!stopOutcome} />
       </div>
       <div className="flex flex-col gap-1 px-4 pb-3">
         <p className="text-body font-medium break-words">{handoff.title}</p>
@@ -104,7 +105,7 @@ export function HandoffTicket({ handoff, onChanged }: { handoff: Handoff; onChan
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-rule bg-surface-muted/60 px-2 py-1.5">
         <span className="tabular px-2 text-caption text-muted-foreground" aria-label="Elapsed time">
-          {delivery ? "Waiting " : live ? "Running " : "Took "}
+          {delivery ? "Waiting " : stopOutcome && live ? "Open " : live ? "Running " : "Took "}
           {elapsedLabel(handoff, now) || "0 s"}
         </span>
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
