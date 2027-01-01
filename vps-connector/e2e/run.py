@@ -19,10 +19,12 @@ from uuid import uuid4
 import asyncpg
 import httpx
 from cryptography import x509
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from demarly.password_hash import hash_password
 from demarly.scripts.migrate import drop_database, ensure_database, migrate
 
 CONNECTOR = Path(__file__).resolve().parents[1]
@@ -31,12 +33,13 @@ PG_PORT = int(os.environ.get("VPS_E2E_DATABASE_PORT", "5433"))
 DB_NAME = os.environ.get("VPS_E2E_DATABASE_NAME", "demarly_vps")
 DSN = f"postgresql://demarly:demarly@localhost:{PG_PORT}/{DB_NAME}"
 API_PORT = int(os.environ.get("VPS_E2E_API_PORT", "8230"))
-LOCAL_API = f"https://127.0.0.1:{API_PORT}"
 DOCKER_API = f"https://host.docker.internal:{API_PORT}"
 RELEASE_DIR = Path(os.environ.get("VPS_E2E_RELEASE_DIR", CONNECTOR / "dist")).resolve()
 STATE = "/home/demarly/.config/demarly-vps"
 RUN = uuid4().hex[:10]
 OWNER_PASSWORD = secrets.token_urlsafe(32)
+OWNER_HASH = hash_password(OWNER_PASSWORD)
+TEST_KEY = Fernet.generate_key().decode("ascii")
 CONTAINER = f"demarly-vps-e2e-{RUN}"
 IMAGE = f"demarly-vps-e2e:{RUN}"
 WORK = CONNECTOR / ".e2e" / RUN
@@ -56,7 +59,25 @@ def inside(*args, body=None, check=True):
     return docker("exec", "-i", CONTAINER, *args, body=body, check=check)
 
 
-def tls():
+def api_address():
+    # Docker Desktop already forwards host.docker.internal to the host. Native Linux
+    # needs the bridge gateway. Bind only to that interface, never to every interface.
+    if sys.platform == "linux":
+        network = json.loads(docker("network", "inspect", "bridge").stdout)[0]
+        for config in network["IPAM"]["Config"] or []:
+            address = config.get("Gateway")
+            if address and ipaddress.ip_address(address).version == 4:
+                # Docker Desktop on Linux can put the bridge in its own VM.
+                with socket.socket() as probe:
+                    try:
+                        probe.bind((address, 0))
+                    except OSError:
+                        continue
+                return address
+    return "127.0.0.1"
+
+
+def tls(address):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Demarly local VPS E2E")])
     now = datetime.now(UTC)
@@ -66,14 +87,17 @@ def tls():
         .not_valid_after(now + timedelta(days=2))
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
         .add_extension(x509.SubjectAlternativeName([
-            x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("host.docker.internal"),
+            x509.IPAddress(ipaddress.ip_address(address)), x509.DNSName("host.docker.internal"),
         ]), critical=False)
         .sign(key, hashes.SHA256())
     )
     (WORK / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    # Only this public certificate is mounted into the unprivileged test container.
+    (WORK / "cert.pem").chmod(0o644)
     (WORK / "key.pem").write_bytes(key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
     ))
+    (WORK / "key.pem").chmod(0o600)
 
 
 def wait_for(reason, fn, *, seconds=30):
@@ -91,26 +115,33 @@ def wait_for(reason, fn, *, seconds=30):
 
 @contextmanager
 def api(http, index):
+    # Keep the same generated credentials across restarts and leave operator settings out.
     env = {
-        **os.environ, "DEMARLY_NO_ENV_FILE": "1", "DATABASE_URL": DSN,
+        **{k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR") if k in os.environ},
+        "DEMARLY_NO_ENV_FILE": "1", "DATABASE_URL": DSN,
         "DATA_DIR": str(WORK / "data"), "AUTH_MODE": "password", "AUTO_MIGRATE": "false",
-        "OWNER_PASSWORD": OWNER_PASSWORD, "OWNER_PASSWORD_HASH": "",
-        "STORAGE_BACKEND": "disk", "PUBLIC_API_URL": DOCKER_API, "DEMARLY_FEATURES": "",
-        "COMPOSIO_API_KEY": "", "ROUTER_MODEL_BASE_URL": "", "EMBEDDINGS_BASE_URL": "",
-        "ROUTER_MODEL": "", "EMBEDDINGS_MODEL": "", "JOBS_WORKER": "true", "JOBS_POLL_INTERVAL": "0.08",
+        "OWNER_PASSWORD_HASH": OWNER_HASH, "SECRETS_KEY": TEST_KEY,
+        "STORAGE_BACKEND": "disk", "PUBLIC_API_URL": DOCKER_API, "PUBLIC_WEB_URL": DOCKER_API,
+        "JOBS_WORKER": "true", "JOBS_POLL_INTERVAL": "0.08",
     }
     path = WORK / f"api-{index}.log"
     with path.open("wb") as log:
         proc = subprocess.Popen(
             [
-                sys.executable, "-m", "uvicorn", "demarly.main:create_app", "--factory", "--host", "0.0.0.0",
+                sys.executable, "-m", "uvicorn", "demarly.main:create_app", "--factory", "--host", http.base_url.host,
+                "--no-access-log", "--no-proxy-headers", "--timeout-graceful-shutdown", "5",
                 "--port", str(API_PORT), "--ssl-keyfile", str(WORK / "key.pem"),
                 "--ssl-certfile", str(WORK / "cert.pem"),
             ],
             cwd=ROOT / "api", env=env, stdout=log, stderr=subprocess.STDOUT,
         )
         try:
-            wait_for("the local API", lambda: http.get("/api/health").is_success)
+            def healthy():
+                if proc.poll() is not None:
+                    raise RuntimeError(f"Test API exited during startup (exit {proc.returncode}).")
+                return http.get("/api/health").is_success
+
+            wait_for("the local API", healthy)
             request(http, "POST", "/api/auth/login", json={"password": OWNER_PASSWORD})
             yield
         except BaseException:
@@ -119,7 +150,12 @@ def api(http, index):
         finally:
             if proc.poll() is None:
                 proc.terminate()
-                proc.wait(timeout=15)
+                try:
+                    proc.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise
 
 
 def request(http, method, path, **kwargs):
@@ -328,17 +364,21 @@ def exercise(http, artifact):
 def main():
     if WORK.resolve().parent != (CONNECTOR / ".e2e").resolve() or (CONNECTOR / ".e2e").resolve().parent != CONNECTOR:
         raise RuntimeError("The integration test requires its scratch directory inside vps-connector")
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", API_PORT))
+    address = api_address()
+    host_args = [] if address == "127.0.0.1" else ["--add-host", f"host.docker.internal:{address}"]
+    # Match the API's port reuse on immediate reruns while rejecting an active listener.
+    with socket.create_server((address, API_PORT)):
+        pass
     if not asyncio.run(ensure_database(DSN)):
         raise RuntimeError(f"{DB_NAME} already exists. Select a fresh test database name.")
     try:
-        asyncio.run(migrate(DSN))
-        WORK.mkdir(parents=True)
-        tls()
+        asyncio.run(migrate(DSN, directory=ROOT / "db" / "migrations"))
+        WORK.mkdir(mode=0o700, parents=True)
+        tls(address)
         print(docker("build", "-t", IMAGE, str(CONNECTOR / "e2e")).stdout.strip(), flush=True)
         docker(
             "run", "-d", "--init", "--name", CONTAINER, "--network", "bridge",
+            *host_args,
             "--mount", f"type=bind,source={ROOT / 'tools' / 'fake_agents'},target=/fake,readonly",
             "--mount", f"type=bind,source={RELEASE_DIR},target=/release,readonly",
             "--mount", f"type=bind,source={WORK / 'cert.pem'},target=/cert.pem,readonly",
@@ -351,7 +391,7 @@ def main():
         machine = inside("uname", "-m").stdout.strip()
         architecture = {"x86_64": "amd64", "aarch64": "arm64"}[machine]
         with httpx.Client(
-            base_url=LOCAL_API, verify=ssl.create_default_context(cafile=str(WORK / "cert.pem")),
+            base_url=f"https://{address}:{API_PORT}", verify=ssl.create_default_context(cafile=str(WORK / "cert.pem")),
             headers={"Origin": DOCKER_API}, trust_env=False, timeout=5,
         ) as http:
             exercise(http, f"/release/demarly-vps-linux-{architecture}")

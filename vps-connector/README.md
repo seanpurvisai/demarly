@@ -42,9 +42,20 @@ docker run --rm --mount "type=bind,source=$((Get-Location).Path),target=/repo" -
 ```
 
 The two static binaries and `SHA256SUMS` are written to `dist/`. Signing and hosting are
-release steps. For the Linux integration test, keep the local Postgres container running and
-leave port 8230 and database name `demarly_vps` free. From `api/` run
-`uv run python ../vps-connector/e2e/run.py`. Set `VPS_E2E_DATABASE_PORT` when using a separate
-local Postgres listener. The script builds its Ubuntu test image and cleans
-up its container, image and database. It exercises the detached service and crontab recovery with
-a fake Hermes system gateway and no published container ports.
+release steps.
+
+## Test the installer on Ubuntu
+
+Build the binaries first. With Docker and the local Postgres container running, run
+`uv run python ../vps-connector/e2e/run.py` from `api/`. The test needs an unused database name
+(`demarly_vps` by default) and an available API port (8230). It refuses to reuse an existing
+database. Override these with `VPS_E2E_DATABASE_NAME` and `VPS_E2E_API_PORT`. Use
+`VPS_E2E_DATABASE_PORT` for a different local Postgres listener or `VPS_E2E_RELEASE_DIR` for
+a directory containing both binaries and their checksum file.
+
+The test starts a temporary HTTPS API with per-run credentials. On native Linux the API
+listens on the Docker bridge gateway. On Docker Desktop it uses host loopback. No container
+ports are published. An unprivileged Ubuntu user installs the real connector against a fake
+Hermes gateway. The test covers service and crontab recovery, API restart, re-pairing,
+cancellation, revocation and uninstall. It removes its container, image, database and temporary
+files on exit.
