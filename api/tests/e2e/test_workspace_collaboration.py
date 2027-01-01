@@ -3,6 +3,8 @@
 import asyncio
 from contextlib import AsyncExitStack
 
+from demarly.features.connectors.fake_provider import FakeProvider
+from demarly.features.connectors.provider import set_provider
 from demarly.scripts.smoke import call, make_mailbox, mcp_client, post_thread, request, wait_for
 
 
@@ -57,14 +59,17 @@ async def test_group_shares_knowledge_but_keeps_separate_tasks_grants(live_api):
     page = await request(
         http, "POST", "/api/knowledge/pages", json={"title": "JuniperShip", "body_md": "JuniperShip received 62 units."}
     )
-    connection = await request(
-        http,
-        "POST",
-        "/api/connectors/connections",
-        json={"toolkit": "tasks", "return_url": str(http.base_url.join("/connectors"))},
-    )
-    assert connection["connection"]["status"] == "connected"
     async with AsyncExitStack() as stack:
+        # Use the stateful local Tasks provider even if the shell enables the demo catalog.
+        previous = set_provider(FakeProvider())
+        stack.callback(set_provider, previous)
+        connection = await request(
+            http,
+            "POST",
+            "/api/connectors/connections",
+            json={"toolkit": "tasks", "return_url": str(http.base_url.join("/connectors"))},
+        )
+        assert connection["connection"]["status"] == "connected"
         clients = {}
         for name, mode in (("Maple", "read"), ("Oak", "read_write"), ("Willow", None)):
             link, token, _ = await make_mailbox(http, name, "Check shipments")
