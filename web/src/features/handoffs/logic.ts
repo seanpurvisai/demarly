@@ -12,6 +12,33 @@ export const IN_FLIGHT_STATES: readonly HandoffState[] = ["sent", "accepted", "w
 
 export const STOP_NOTE = "Stop requested. The agent may still be working in its own app.";
 
+export const STOP_UNCONFIRMED_LABEL = "Stop unconfirmed";
+
+/**
+ * What happened when the run ended without confirming a stop, else null. The API records `error` for
+ * a requested stop only once the run is over, and keeps it as the note when the handoff later closes.
+ * A pending or confirmed stop has no such pair.
+ */
+export function settledStopOutcome(handoff: Pick<Handoff, "state" | "error" | "status_note">): string | null {
+  const { state, error, status_note } = handoff;
+  if (!error) return null;
+  return state === "stop_requested" || (state === "cancelled" && status_note === error) ? error : null;
+}
+
+/** The toast after asking to stop: only a confirmed stop says "stopped". */
+export function stopResultMessage(handoff: Pick<Handoff, "state" | "error" | "status_note" | "display_id">): string {
+  const outcome = settledStopOutcome(handoff);
+  if (outcome) return outcome;
+  const { state, display_id: id } = handoff;
+  if (state === "stop_requested") return STOP_NOTE;
+  // A stale dialog can receive a handoff that closed when its acknowledgement window expired.
+  if (state === "cancelled" && handoff.status_note) return handoff.status_note;
+  if (state === "done") return `${id} had already finished`;
+  if (state === "failed") return `${id} had already failed`;
+  if (state === "expired") return `${id} had already expired`;
+  return `${id} stopped`;
+}
+
 export function isOpen(state: string): boolean {
   return (OPEN_STATES as readonly string[]).includes(state);
 }
