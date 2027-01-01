@@ -4,14 +4,17 @@ A prediction is correct when:
 
 - the action matches the gold action, and
 - if that action is delegate, the agent is the gold agent or is listed in
-  acceptable_agents.
+  acceptable_agents for single-recipient cases, or the predicted names match
+  the complete expected agents list (order does not matter, duplicates fail).
+
+A singular agent prediction represents a list of one recipient.
 
 Gold clarify with a non-empty acceptable_agents also counts a delegate to one
 of those agents as correct. That is how an offline specialist with a real
 backup is marked: asking the user is right, and so is the backup. Ambiguous
 and no-fit rows leave acceptable_agents empty, so a guess there is wrong.
 
-wrong-agent: predicted delegate to an agent outside that set (the costly miss).
+wrong-agent: invalid delegation or a delegation with extra recipients.
 over-clarify: predicted clarify when the gold action is delegate or answer.
 
 Usage:
@@ -120,28 +123,52 @@ def prediction_agent(row: dict | None) -> str | None:
     return None
 
 
+def prediction_recipients(row: dict) -> tuple[str, ...] | None:
+    if "agents" not in row:
+        agent = prediction_agent(row)
+        return (agent,) if agent else None
+    agents = row["agents"]
+    if row.get("agent") is not None or not isinstance(agents, list) or not agents:
+        return None
+    if any(not isinstance(name, str) or not name.strip() for name in agents):
+        return None
+    return tuple(name.strip().lower() for name in agents)
+
+
+def recipient_errors(row: dict | None, expected: dict) -> tuple[bool, bool]:
+    """Report missing and extra recipients for a case with an exact group."""
+    gold = {name.strip().lower() for name in expected["agents"]}
+    recipients = prediction_recipients(row) if row and prediction_action(row) == "delegate" else None
+    actual = set(recipients or ())
+    missing = bool(gold - actual)
+    extra = bool(actual - gold) or (recipients is not None and len(recipients) > len(actual))
+    return missing, extra
+
+
 def is_correct(row: dict | None, expected: dict) -> bool:
     if row is None:
         return False
     action = prediction_action(row)
     gold = expected.get("action")
-    allowed = accepted_agents(expected)
+    if "agents" in expected:
+        return action == gold == "delegate" and not any(recipient_errors(row, expected))
     if action == "delegate":
-        agent = prediction_agent(row)
-        if agent is None or agent not in allowed:
-            return False
-        if gold == "delegate":
-            return True
-        # Offline specialist with an explicit backup agent.
-        return gold == "clarify" and bool(allowed)
+        recipients = prediction_recipients(row)
+        return gold in {"delegate", "clarify"} and (
+            recipients is not None and len(recipients) == 1 and recipients[0] in accepted_agents(expected)
+        )
     return action == gold
 
 
 def is_wrong_agent(row: dict | None, expected: dict) -> bool:
     if row is None or prediction_action(row) != "delegate":
         return False
-    agent = prediction_agent(row)
-    return agent not in accepted_agents(expected)
+    recipients = prediction_recipients(row)
+    if recipients is None:
+        return True
+    if "agents" in expected:
+        return recipient_errors(row, expected)[1]
+    return len(recipients) != 1 or recipients[0] not in accepted_agents(expected)
 
 
 def is_over_clarify(row: dict | None, expected: dict) -> bool:
@@ -167,6 +194,7 @@ def render(cases: list[dict], preds: dict[str, dict]) -> tuple[str, int, float, 
     correct = 0
     wrong_agent = 0
     over_clarify = 0
+    exact_cases = missing_recipients = extra_recipients = 0
     by_roster: dict[str, list[int]] = {}
     by_tag: dict[str, list[int]] = {}
     labels: list[str] = list(ACTIONS)
@@ -179,6 +207,11 @@ def render(cases: list[dict], preds: dict[str, dict]) -> tuple[str, int, float, 
         correct += int(ok)
         wrong_agent += int(is_wrong_agent(row, expected))
         over_clarify += int(is_over_clarify(row, expected))
+        if "agents" in expected:
+            exact_cases += 1
+            missing_recipient, extra_recipient = recipient_errors(row, expected)
+            missing_recipients += int(missing_recipient)
+            extra_recipients += int(extra_recipient)
 
         roster = str(case.get("roster", ""))
         bucket = by_roster.setdefault(roster, [0, 0])
@@ -205,9 +238,15 @@ def render(cases: list[dict], preds: dict[str, dict]) -> tuple[str, int, float, 
         f"accuracy\t{fmt(correct, total)}",
         f"wrong_agent_rate\t{fmt(wrong_agent, total)}",
         f"over_clarify_rate\t{fmt(over_clarify, total)}",
-        "",
-        "roster",
     ]
+    if exact_cases:
+        lines.extend(
+            [
+                f"missing_recipient_rate\t{fmt(missing_recipients, exact_cases)}",
+                f"extra_recipient_rate\t{fmt(extra_recipients, exact_cases)}",
+            ]
+        )
+    lines.extend(["", "roster"])
     for name in sorted(by_roster):
         hits, count = by_roster[name]
         lines.append(f"{name}\t{fmt(hits, count)}")
@@ -235,7 +274,7 @@ def render(cases: list[dict], preds: dict[str, dict]) -> tuple[str, int, float, 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score Demarly router predictions.")
-    parser.add_argument("predictions", type=Path, help="JSONL of id, action, agent, confidence")
+    parser.add_argument("predictions", type=Path, help="JSONL of id, action, agent or agents, confidence")
     parser.add_argument(
         "--cases",
         type=Path,
