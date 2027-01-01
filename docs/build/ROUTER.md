@@ -5,8 +5,10 @@ selects one action and uses the existing Desk and handoff services to record it.
 
 ## Decision order
 
-1. The first known `@name` wins, including inline mentions. Names match case-insensitively with
-   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins.
+1. Known `@name` mentions win, including inline mentions. Each mentioned agent gets one handoff, and
+   `@all` or `@everyone` addresses every connected, unpaused agent. Names match case-insensitively with
+   interchangeable spaces, hyphens, and underscores. The longest name at a mention wins. Agents the
+   message rules out are removed first (see [Exclusions](#exclusions)).
 2. `/status` shows in-flight handoffs and the Needs you list. `/agents` shows the worker roster and its
    statuses. `/ask <question>` and `/kb <question>` search the workspace knowledge base.
 3. A reply continues the open handoff for the selected agent. An unanswered question takes priority
@@ -22,6 +24,35 @@ selects one action and uses the existing Desk and handoff services to record it.
    text, thread summary, and agent data as untrusted. The recap keeps the newest complete messages
    that fit its 650-character budget. Invalid JSON, an ineligible target, a timeout,
    or confidence below the threshold falls back to the same keyword decision.
+
+### Exclusions
+
+Exclusions control who receives this handoff. Desk threads still share context. If you later address
+another agent in the same thread, it can receive a recap of recent messages and results. Use a
+separate thread for work that should stay out of that recap.
+
+- `not @X`, `@all except @X` (or `but`, `excluding`, `other than`), `@dot instead of @X`, and
+  `do not ask @X` or `do not send this to @X` rule X out, even if X is also mentioned as a recipient.
+  A list such as `not @X, @Y or @Z` rules out every name in it, with or without the later `@`s.
+- The `@` is also optional after `@all`, `everyone`, `the team` or `all agents`, in `do not ask X`, and in
+  `not X` within the address. These are read before the follow-up rule, so `Ask everyone except X to report`
+  never continues X's open handoff.
+- An exclusion with no recipient (`Do not ask @X to check this`) asks the owner. It never goes to the
+  open handoff, the only remaining agent, or the model. `@all except` a name that is not on the roster
+  also asks, as does a list that could run into the task (`@all except @X, research the market` when an
+  agent is called Research).
+- A group message that may rule an agent out also asks when more words follow the name, as in
+  `@all report except X today` or `everyone except X should report`.
+  If formatting makes the list unclear, the group choice omits all named agents.
+  An unfamiliar name can also be task content. For example, a broadcast to summarize notes
+  except pricing may ask for an individual recipient. Rephrase the task or use explicit mentions.
+- `@X or @Y` in the address asks which of them should take the task.
+- A choice card for either case leaves out the excluded agents and does not offer "All agents". Decisions
+  carry `has_exclusions`.
+- Exclusions next to the recipients are removed from the brief, with a routing verb before them (`ask @X,
+  not @Y, to`). Verbs after the address belong to the task. Elsewhere exclusions stay, because they can be
+  part of the task: `@dot invite the team except @X` reaches only dot, with its wording intact.
+- Other negations are ordinary task text: `do not publish it`, `not only @X`, `don't forget to ask @X`.
 
 Handoffs use the user's brief with a leading routing mention removed, the preceding thread summary,
 and knowledge citation IDs with a map of IDs to page titles. Knowledge answers show excerpted
