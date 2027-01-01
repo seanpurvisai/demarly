@@ -45,7 +45,7 @@ _NEGATED_DELIVERY = re.compile(
     r"(?P<to>(?:(?!(?:and|but|or|then|just|only|instead|without)\b)[\w'\u2019-]+[ \t]+){0,5}(?:to|with)[ \t]+)?))?$",
     re.I,
 )
-_OUT = re.compile(r"[ \t]+out\b", re.I)
+_OUT = re.compile(r"out\b", re.I)
 _NOT_AN_EXCLUSION = re.compile(r"\b(?:why|if|whether or)[ \t]+$", re.I)
 _NEGATED_CLAUSE = re.compile(r"(?:\b(?:not|no|never|nobody|none|cannot)\b|n['\u2019]t\b)[^.,;:!?\r\n]*$", re.I)
 _JOIN = re.compile(
@@ -69,7 +69,6 @@ _GROUP_TAIL = re.compile(_POSSIBLE_NAME + r"[.!?]?$", re.I)
 _JOIN_SPACE = re.compile(r"\s*")
 _POSSESSIVE = re.compile(r"['\u2019]s\b", re.I)
 _MENTION_TAIL = re.compile(r"[ \t]*[:,;]?[ \t]*")
-_CLOSING = re.compile(r"[ \t]*\)")
 _EXCLUSION_TAIL = re.compile(r"[ \t]*+(?:[:,;][ \t]*+)?(?:(?:but|and|just|only)[ \t]+(?=@))?", re.I)
 _ADDRESS_LEAD = re.compile(
     r"[\s,;:]*+(?P<verb>(?:(?:can|could|would|will) you[ \t]+)?(?:please[ \t]+)?(?:(?:ask|tell|have|get)\b[ \t]*+)?"
@@ -227,6 +226,24 @@ class _Exclusion:
     ambiguous: bool = False
 
 
+def _plain_cue(head: str) -> str:
+    """Ignore checkboxes and surrounding list markers in the short window before a name."""
+    text = re.sub(r"\[[xX ]?\]", "", head)
+    letters = list(re.finditer(r"[^\W_\d]", text))
+    return text[letters[0].start() : letters[-1].end()] if letters else ""
+
+
+def _skip_spaces(text: str, pos: int) -> int:
+    while pos < len(text) and text[pos] in " \t":
+        pos += 1
+    return pos
+
+
+def _closing_end(text: str, pos: int) -> int | None:
+    pos = _skip_spaces(text, pos)
+    return pos + 1 if text.startswith(")", pos) else None
+
+
 def _exclusion(
     text: str, items: list[_Mention], previous: _Mention | None, negated: bool, addressed: bool, group: bool
 ) -> _Exclusion | None:
@@ -242,7 +259,7 @@ def _exclusion(
         if group or not first.bare:
             # Quotes, Markdown and list markers can separate a name from its cue. If a name
             # could belong to an exclusion list, ask before delivery and leave it off the card.
-            plain = re.sub(r"^[\W_\d]+|[\W_\d]+$", "", re.sub(r"\[[xX ]?\]", "", head))
+            plain = _plain_cue(head)
             if _CUE.search(plain + " ") or _NEGATED_DELIVERY.search(plain + " "):
                 return _Exclusion(ambiguous=True)
             if negated and not first.broadcast and plain.casefold() in {"", "and", "or", "nor", "as well as"}:
@@ -259,8 +276,8 @@ def _exclusion(
     elif (negated and after_all) or _NEGATED_CLAUSE.search(head[: cue.start()]):
         return None  # "Do not ask anyone except @X" selects X.
     if cue["leave"]:
-        out = _OUT.match(text, end)
-        if not out:
+        word = _skip_spaces(text, end)
+        if word == end or not (out := _OUT.match(text, word)):
             return None
         end = out.end()
     else:
@@ -280,8 +297,8 @@ def _exclusion(
         # The final word might start the task: "@all except @X, research the market".
         if len(items) > 1 and last.bare and not listed:
             return _Exclusion(ambiguous=True)
-    if cue["paren"] and (closing := _CLOSING.match(text, end)):
-        end = closing.end()
+    if cue["paren"] and (closing := _closing_end(text, end)) is not None:
+        end = closing
     return _Exclusion((start, end) if address and not _POSSESSIVE.match(text, end) else None)
 
 
@@ -384,9 +401,9 @@ def _cut(text: str, cuts: list[tuple[int, int, bool]]) -> str:
     cursor = 0
     for start, end, exclusion in cuts:
         kept = text[cursor : max(cursor, start)].rstrip(" \t")
-        if exclusion and kept.endswith("(") and (closing := _CLOSING.match(text, end)):
+        if exclusion and kept.endswith("(") and (closing := _closing_end(text, end)) is not None:
             kept = kept[:-1].rstrip(" \t")
-            end = closing.end()
+            end = closing
         # Eat an adjacent address separator while retaining the original task's line breaks.
         parts.append(kept)
         tail = (_EXCLUSION_TAIL if exclusion else _MENTION_TAIL).match(text, end)
