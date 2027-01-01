@@ -11,7 +11,7 @@ import ssl
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -371,11 +371,16 @@ def main():
         pass
     if not asyncio.run(ensure_database(DSN)):
         raise RuntimeError(f"{DB_NAME} already exists. Select a fresh test database name.")
-    try:
+    # A Docker cleanup timeout must not prevent removal of the test credentials or database.
+    with ExitStack() as cleanup:
+        cleanup.callback(lambda: asyncio.run(drop_database(DSN)))
         asyncio.run(migrate(DSN, directory=ROOT / "db" / "migrations"))
         WORK.mkdir(mode=0o700, parents=True)
+        cleanup.callback(shutil.rmtree, WORK)
         tls(address)
+        cleanup.callback(docker, "image", "rm", IMAGE, check=False)
         print(docker("build", "-t", IMAGE, str(CONNECTOR / "e2e")).stdout.strip(), flush=True)
+        cleanup.callback(docker, "rm", "-f", CONTAINER, check=False)
         docker(
             "run", "-d", "--init", "--name", CONTAINER, "--network", "bridge",
             *host_args,
@@ -393,15 +398,11 @@ def main():
         with httpx.Client(
             base_url=f"https://{address}:{API_PORT}", verify=ssl.create_default_context(cafile=str(WORK / "cert.pem")),
             headers={"Origin": DOCKER_API}, trust_env=False, timeout=5,
+            # An idle TLS connection in this client would delay the API's planned shutdown.
+            limits=httpx.Limits(max_keepalive_connections=0),
         ) as http:
             exercise(http, f"/release/demarly-vps-linux-{architecture}")
-    finally:
-        docker("rm", "-f", CONTAINER, check=False)
-        docker("image", "rm", IMAGE, check=False)
-        asyncio.run(drop_database(DSN))
-        if WORK.is_dir():
-            shutil.rmtree(WORK)
-        print(f"Cleaned up the Ubuntu test container, its image and {DB_NAME}", flush=True)
+    print(f"Cleaned up the Ubuntu test container, its image and {DB_NAME}", flush=True)
 
 
 if __name__ == "__main__":
