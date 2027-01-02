@@ -29,7 +29,7 @@ RUN sh /src/build-bundle.sh /out
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS build
 WORKDIR /app/api
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
-RUN pip install --no-cache-dir uv==0.11.25
+RUN pip install --no-cache-dir uv==0.13.4
 COPY api/pyproject.toml api/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY deploy/cloudflare/r2-requirements.txt /tmp/r2-requirements.txt
